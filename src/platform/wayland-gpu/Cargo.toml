@@ -1,0 +1,13 @@
+[package]
+name = "companion-wayland-gpu"
+version = "0.1.0"
+edition = "2024"
+publish = false
+[dependencies]
+anyhow = "1"
+raw-window-handle = "0.6"
+wayland-client = { version = "0.31", features = ["system"] }
+smithay-client-toolkit = { version = "0.20", default-features = false }
+wgpu = { version = "30", default-features = false }
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

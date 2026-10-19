@@ -1,0 +1,10 @@
+{
+  "luau-lsp.platform.type": "standard",
+  "luau-lsp.analyzeLuaFiles": false,
+  "luau-lsp.sourcemap.enabled": false,
+  "luau-lsp.fflags.enableNewSolver": true,
+  "rust-analyzer.linkedProjects": [
+    "src/Cargo.toml"
+  ],
+  "rust-analyzer.check.command": "clippy"
+}

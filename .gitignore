@@ -1,0 +1,10 @@
+/build/
+/src/target/
+# Personal test assets and rendered captures stay local.
+*.vrm
+*.vrma
+# KERO snapshots are tracked; host runtime state is local.
+/.kero/.runtime/
+
+# Original animation generated from the tracked idle source.
+!/src/assets/idle.vrma

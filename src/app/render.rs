@@ -1,0 +1,417 @@
+use crate::model::Model;
+use anyhow::{Context, Result, bail, ensure};
+use bevy::{
+    asset::{AssetMetaCheck, LoadState},
+    camera::RenderTarget,
+    color::{ColorToPacked, LinearRgba, Srgba},
+    core_pipeline::tonemapping::{DebandDither, Tonemapping},
+    mesh::{
+        Mesh,
+        skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
+    },
+    prelude::{
+        App, AssetPlugin, AssetServer, Assets, Camera, Camera3d, ClearColor, ClearColorConfig,
+        Color, Commands, DefaultPlugins, DirectionalLight, EulerRot, Handle, Image, Mesh3d, Msaa,
+        On, OrthographicProjection, PluginGroup, Projection, Quat, Query, Res, ResMut, Resource,
+        Startup, Transform, Update, Vec3, WindowPlugin, default,
+    },
+    render::{
+        render_resource::PipelineCache,
+        render_resource::TextureFormat,
+        view::screenshot::{Screenshot, ScreenshotCaptured},
+    },
+    window::ExitCondition,
+};
+use bevy_shader_mtoon::MtoonSun;
+use bevy_vrm::{VrmPlugin, instance::VrmInstance, loader::Vrm};
+use image::RgbaImage;
+use std::time::{Duration, Instant};
+
+const WIDTH: u32 = 480;
+const HEIGHT: u32 = 560;
+
+#[derive(Resource)]
+struct Capture {
+    image: Option<Handle<Image>>,
+    model: Handle<Vrm>,
+    result: Option<Result<RgbaImage, String>>,
+    requested: bool,
+    ready_frames: u32,
+    pipelines_ready: bool,
+    enabled: bool,
+}
+
+pub struct Renderer {
+    pub(crate) app: App,
+    pub animated: bool,
+    pub vertical: f32,
+    camera_x: f32,
+}
+
+impl Renderer {
+    pub fn new(model: Model, clip: Option<crate::animation::Clip>, foot_ik: bool) -> Result<Self> {
+        let vertical =
+            (model.extent.y * 1.12).max(model.extent.x * HEIGHT as f32 / WIDTH as f32 * 1.12);
+        let mut app = App::new();
+        app.insert_resource(ClearColor(Color::NONE))
+            .add_plugins(
+                DefaultPlugins
+                    .set(AssetPlugin {
+                        file_path: model
+                            .path
+                            .parent()
+                            .context("model has no parent directory")?
+                            .to_str()
+                            .context("model directory is not UTF-8")?
+                            .to_owned(),
+                        meta_check: AssetMetaCheck::Never,
+                        ..default()
+                    })
+                    .set(WindowPlugin {
+                        primary_window: None,
+                        exit_condition: ExitCondition::DontExit,
+                        ..default()
+                    })
+                    .disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>()
+                    .disable::<bevy::app::TerminalCtrlCHandlerPlugin>(),
+            )
+            // Deliberately omit VrmPlugins: its SpringBonePlugin would animate the rest pose.
+            .add_plugins(VrmPlugin)
+            .register_type::<bevy_vrm::spring_bones::SpringBones>()
+            .register_type::<bevy_vrm::spring_bones::SpringBoneLogicState>()
+            .insert_resource(Capture {
+                image: None,
+                model: Handle::default(),
+                result: None,
+                requested: false,
+                ready_frames: 0,
+                pipelines_ready: false,
+                enabled: false,
+            });
+        let animated = clip.is_some();
+        app.insert_resource(crate::animation::Playback::new(clip, foot_ik))
+            .add_systems(Update, crate::animation::animate);
+        let model_name = model
+            .path
+            .file_name()
+            .context("model has no file name")?
+            .to_str()
+            .context("model filename is not UTF-8")?
+            .to_owned();
+        app.add_systems(
+            Startup,
+            move |mut commands: Commands,
+                  mut images: ResMut<Assets<Image>>,
+                  assets: Res<AssetServer>,
+                  mut capture: ResMut<Capture>| {
+                let target = images.add(Image::new_target_texture(
+                    WIDTH,
+                    HEIGHT,
+                    TextureFormat::Rgba8UnormSrgb,
+                    None,
+                ));
+                capture.image = Some(target.clone());
+                capture.model = assets.load(model_name.clone());
+                commands.spawn((
+                    VrmInstance(capture.model.clone()),
+                    Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
+                ));
+                let center = Quat::from_rotation_y(std::f32::consts::PI) * model.center;
+                let vertical = (model.extent.y * 1.12)
+                    .max(model.extent.x * HEIGHT as f32 / WIDTH as f32 * 1.12);
+                commands.spawn((
+                    Camera3d::default(),
+                    Camera {
+                        clear_color: ClearColorConfig::Custom(Color::NONE),
+                        ..default()
+                    },
+                    RenderTarget::Image(target.into()),
+                    Projection::Orthographic(OrthographicProjection {
+                        scaling_mode: bevy::camera::ScalingMode::FixedVertical {
+                            viewport_height: vertical,
+                        },
+                        ..OrthographicProjection::default_3d()
+                    }),
+                    Transform::from_translation(center + Vec3::Z * (model.extent.length() * 2.0))
+                        .looking_at(center, Vec3::Y),
+                    Tonemapping::None,
+                    DebandDither::Disabled,
+                    Msaa::Sample4,
+                ));
+                commands.spawn((
+                    DirectionalLight {
+                        illuminance: 10_000.0,
+                        shadow_maps_enabled: false,
+                        ..default()
+                    },
+                    Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, -0.35, -0.35, 0.0)),
+                    MtoonSun,
+                ));
+            },
+        )
+        .add_systems(Update, request_capture)
+        .add_systems(bevy::prelude::PostUpdate, prepare_skins);
+        while app.plugins_state() == bevy::app::PluginsState::Adding {
+            bevy::tasks::tick_global_task_pools_on_main_thread();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        app.finish();
+        app.cleanup();
+        if let Some(adapter) = app
+            .world()
+            .get_resource::<bevy::render::renderer::RenderAdapterInfo>()
+        {
+            eprintln!("Renderer: {} ({:?})", adapter.name, adapter.backend);
+        }
+        Ok(Self {
+            app,
+            animated,
+            vertical,
+            camera_x: 0.0,
+        })
+    }
+
+    pub fn locomotion(&mut self, x: f32, distance: f32, direction: f32, moving: bool, reset: bool) {
+        let world = self.app.world_mut();
+        let mut playback = world.resource_mut::<crate::animation::Playback>();
+        playback.travel = Some(crate::animation::Travel {
+            x,
+            distance,
+            direction,
+            moving,
+            reset,
+        });
+        let delta = x - self.camera_x;
+        let mut applied = false;
+        for mut transform in world
+            .query_filtered::<&mut Transform, bevy::prelude::With<Camera3d>>()
+            .iter_mut(world)
+        {
+            transform.translation.x += delta;
+            applied = true;
+        }
+        if applied {
+            self.camera_x = x;
+        }
+    }
+
+    pub fn update(&mut self, seconds: f32) -> Result<()> {
+        let cache = self
+            .app
+            .sub_app(bevy::render::RenderApp)
+            .world()
+            .resource::<PipelineCache>();
+        for pipeline in cache.pipelines() {
+            if let bevy::render::render_resource::CachedPipelineState::Err(error) = &pipeline.state
+            {
+                match error {
+                    bevy::shader::ShaderCacheError::ShaderNotLoaded(_)
+                    | bevy::shader::ShaderCacheError::ShaderImportNotYetAvailable => {}
+                    _ => bail!("render pipeline failed: {error}"),
+                }
+            }
+        }
+        let ready = cache.waiting_pipelines().next().is_none();
+        self.app
+            .world_mut()
+            .resource_mut::<Capture>()
+            .pipelines_ready = ready;
+        self.app
+            .world_mut()
+            .resource_mut::<crate::animation::Playback>()
+            .seconds = seconds;
+        self.app.update();
+        if let Some(Err(error)) = &self.app.world().resource::<Capture>().result {
+            bail!("{error}");
+        }
+        Ok(())
+    }
+
+    pub fn max_foot_error(&self) -> f32 {
+        self.app
+            .world()
+            .resource::<crate::animation::Playback>()
+            .max_error()
+    }
+
+    pub fn ready(&self) -> bool {
+        self.app.world().resource::<Capture>().ready_frames >= 20
+    }
+
+    pub fn source_view(&self) -> Option<bevy::render::render_resource::TextureView> {
+        let handle = self.app.world().resource::<Capture>().image.as_ref()?;
+        self.app
+            .sub_app(bevy::render::RenderApp)
+            .world()
+            .resource::<bevy::render::render_asset::RenderAssets<bevy::render::texture::GpuImage>>()
+            .get(handle)
+            .map(|image| image.texture_view.clone())
+    }
+
+    pub fn request_capture(&mut self) {
+        self.app.world_mut().resource_mut::<Capture>().enabled = true;
+    }
+
+    pub fn take_capture(&mut self) -> Option<Result<RgbaImage, String>> {
+        self.app.world_mut().resource_mut::<Capture>().result.take()
+    }
+}
+
+pub fn avatar(
+    model: Model,
+    clip: Option<crate::animation::Clip>,
+    foot_ik: bool,
+    seconds: f32,
+) -> Result<RgbaImage> {
+    let mut renderer = Renderer::new(model, clip, foot_ik)?;
+    renderer.request_capture();
+    let started = Instant::now();
+    loop {
+        renderer.update(seconds)?;
+        if let Some(image) = renderer.take_capture() {
+            let image = image.map_err(anyhow::Error::msg)?;
+            ensure!(
+                image.pixels().any(|p| p[3] != 0),
+                "renderer produced an empty image"
+            );
+            ensure!(
+                image.pixels().any(|p| p[3] == 0),
+                "renderer produced an opaque background"
+            );
+            eprintln!(
+                "Captured {}×{} at animation time {seconds:.3}s",
+                image.width(),
+                image.height()
+            );
+            return Ok(image);
+        }
+        ensure!(
+            started.elapsed() < Duration::from_secs(90),
+            "avatar rendering timed out"
+        );
+        std::thread::sleep(Duration::from_millis(16));
+    }
+}
+
+fn request_capture(
+    mut commands: Commands,
+    mut capture: ResMut<Capture>,
+    server: Res<AssetServer>,
+    meshes: Query<&Mesh3d>,
+) {
+    if let Some(LoadState::Failed(error)) = server.get_load_state(capture.model.id()) {
+        capture.result = Some(Err(format!("VRM load failed: {error}")));
+        return;
+    }
+    if !server.is_loaded_with_dependencies(capture.model.id())
+        || meshes.is_empty()
+        || !capture.pipelines_ready
+    {
+        capture.ready_frames = 0;
+        return;
+    }
+    // Allow extraction, GPU uploads and newly queued material pipelines to settle.
+    capture.ready_frames = capture.ready_frames.saturating_add(1).min(20);
+    if capture.ready_frames < 20 || !capture.enabled || capture.requested {
+        return;
+    }
+    let Some(target) = &capture.image else {
+        return;
+    };
+    commands.spawn(Screenshot::image(target.clone())).observe(
+        |event: On<ScreenshotCaptured>, mut capture: ResMut<Capture>| {
+            let converted = event
+                .image
+                .clone()
+                .try_into_dynamic()
+                .map(|image| {
+                    let mut pixels = image.to_rgba8();
+                    for pixel in pixels.pixels_mut() {
+                        pixel.0 = straight_pixel(pixel.0);
+                    }
+                    pixels
+                })
+                .map_err(|error| format!("GPU readback conversion failed: {error}"));
+            capture.result = Some(converted);
+        },
+    );
+    capture.requested = true;
+}
+
+#[derive(bevy::prelude::Component)]
+struct SkinReady;
+
+fn prepare_skins(
+    mut commands: Commands,
+    mut skins: Query<
+        (bevy::prelude::Entity, &mut Mesh3d, &mut SkinnedMesh),
+        bevy::prelude::Without<SkinReady>,
+    >,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+    mut capture: ResMut<Capture>,
+) {
+    for (entity, mut mesh_handle, mut skin) in &mut skins {
+        if skin.joints.len() <= 256 {
+            commands.entity(entity).insert(SkinReady);
+            continue;
+        }
+        let (Some(mesh), Some(poses)) = (
+            meshes.get(&mesh_handle.0),
+            bindposes.get(&skin.inverse_bindposes),
+        ) else {
+            continue;
+        };
+        match crate::skin::compact(mesh, &skin, poses) {
+            Ok(compact) => {
+                eprintln!(
+                    "Compacted skin: {} -> {} referenced joints (geometry and weights unchanged)",
+                    skin.joints.len(),
+                    compact.joints.len()
+                );
+                mesh_handle.0 = meshes.add(compact.mesh);
+                skin.joints = compact.joints;
+                skin.inverse_bindposes =
+                    bindposes.add(SkinnedMeshInverseBindposes::from(compact.bindposes));
+                commands.entity(entity).insert(SkinReady);
+            }
+            Err(error) => {
+                capture.result = Some(Err(format!("preparing skin: {error:#}")));
+            }
+        }
+    }
+}
+
+/// MSAA resolves coverage against transparent black in linear space. PNG/image
+/// pixels need straight alpha; the Wayland host then premultiplies encoded RGB
+/// for wl_shm. Dividing encoded sRGB directly would produce bright edge fringes.
+fn straight_pixel(pixel: [u8; 4]) -> [u8; 4] {
+    if pixel[3] == 0 {
+        return [0; 4];
+    }
+    if pixel[3] == 255 {
+        return pixel;
+    }
+    let mut linear = LinearRgba::from(Srgba::from_u8_array(pixel));
+    linear.red /= linear.alpha;
+    linear.green /= linear.alpha;
+    linear.blue /= linear.alpha;
+    Srgba::from(linear).to_u8_array()
+}
+
+#[cfg(test)]
+mod tests {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        resolved: [u8; 4],
+        straight: [u8; 4],
+    }
+    #[test]
+    fn resolved_msaa_edges_preserve_color_at_partial_coverage() {
+        let cases: Vec<Case> = serde_json::from_str(include_str!("../tests/resolve.json"))
+            .expect("valid MSAA fixtures");
+        for case in cases {
+            assert_eq!(super::straight_pixel(case.resolved), case.straight);
+        }
+    }
+}

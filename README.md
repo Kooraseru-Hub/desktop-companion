@@ -1,0 +1,121 @@
+# Desktop Companion
+
+A VRM desktop companion hosted by KDE Plasma's Wayland compositor. The supplied local `mambo.vrm` plays an original idle and walks inside a selected roaming frame using two-bone foot IK. No conventional application window or scripting runtime is created.
+
+## Build and launch
+
+Requires Rust/Cargo and a GPU supported by Bevy/wgpu. Desktop presentation requires a live Wayland compositor exposing `zwlr_layer_shell_v1` and a compatible GPU surface with premultiplied alpha. Linux/KDE is the initial platform host; Windows and macOS hosts are not implemented.
+
+For local development, run from the repository root:
+
+```sh
+./src/tools/dev.sh restart  # Build, copy into your user runtime directory, and restart
+./src/tools/dev.sh status
+./src/tools/dev.sh stop
+```
+
+`rebuild` is an alias for `restart`. Development updates should use this helper so the running copy matches the latest successful build. Compilation finishes before the current instance stops; build failures leave it running. The helper checks process identity before sending a shutdown signal and waits for the new surface to be presented.
+
+The executable, working directory, PID, log, and control lock live under `$XDG_RUNTIME_DIR/desktop-companion` (currently `/run/user/1000/desktop-companion`). This is private per-user temporary runtime storage, cleared with the login session. The model remains in the workspace and is passed by absolute path. No watcher, service, or extra resident manager is installed.
+
+For a foreground launch instead:
+
+```sh
+(cd src && cargo build --locked -j 4)
+./build/target/debug/desktop-companion --model ./mambo.vrm
+```
+
+Stop with Ctrl+C in the launching terminal, or send SIGTERM to this process. Signals arriving during startup rendering may be deferred until presentation starts. No service or automatic startup entry is installed.
+
+```sh
+./build/target/debug/desktop-companion --model ./mambo.vrm --capture ./build/mambo.png --run-for 30
+./build/target/debug/desktop-companion --model ./mambo.vrm --capture ./build/mambo.png --render-only
+```
+
+`--capture` saves the frame generated from the actual model. `--render-only` tests the avatar renderer without requiring a Wayland connection. `--run-for` limits the live desktop session, including render warmup. Relative model paths resolve against the working directory.
+
+The personal test model and rendered captures are Git-ignored. The model metadata credits Cygames and prohibits redistribution; obtain your own permitted local copy. It is never embedded in the binary or copied into tracked assets.
+
+## Implementation
+
+- `src/Cargo.toml`, `src/Cargo.lock`: pinned Rust application dependencies.
+- `src/.cargo/config.toml`: generated output goes to root `build/` when Cargo runs from `src/`.
+- `src/app/main.rs`: command line and lifecycle.
+- `src/app/model.rs`: container inspection, bounds, and VRM 0 rest-pose checks.
+- `src/app/render.rs`: headless Bevy, `bevy_vrm`, MToon, orthographic camera, transparent GPU render target, and readback with correct linear/sRGB alpha conversion.
+- `src/app/wayland.rs`: native Smithay layer-shell host and event-driven presentation.
+- `src/app/skin.rs`: in-memory compaction of unused skin joints to fit Bevy’s per-skin GPU limit.
+- `src/tests/`: presentation-format contract fixtures.
+- `src/tools/dev.sh`: build and manage the temporary per-user development instance.
+- `.luaurc`, `.luau-lsp/`, `.vscode/settings.json`: strict Luau configuration adapted from the template. No application Luau executes in this milestone.
+- `.kero/`: imported repository contracts and mounted language guidance.
+
+Bevy's winit backend is not enabled. The renderer has no primary window and renders to an image. The host creates a native `wl_surface` with the **layer-surface** role on the **overlay** layer, with KWin’s recognized `dock` scope so Peek at Desktop leaves it visible. It never requests an `xdg_toplevel`. Keyboard interactivity is `none`, the input region is empty (the entire character is click-through), and the exclusive zone is `-1` (no reserved space; ignore other exclusive zones). Before an area is selected, positioning is bottom-right with a 480 × 560 logical-pixel frame. Selecting an area switches to output-local top/left positioning.
+
+The engine stays alive and presents through a native GPU surface, capped at 30 FPS and paced by compositor frame callbacks. Normal presentation performs no per-frame CPU image readback; explicit PNG captures still use readback. A small isolated native bridge in `src/platform/wayland-gpu` owns the raw Wayland handle lifetime required by wgpu; application code retains its unsafe-code prohibition.
+
+The supplied model is VRM 0.0, exported by UniVRM 0.53.0, with two meshes, seven material primitives, six textures, and MToon materials. Its upper-arm bones are horizontal in the rest pose. Its two skins declare 440 and 439 joints, but reference only 109 and 110. Joint tables and inverse bind poses are compacted in memory for Bevy’s 256-joint limit; geometry and vertex weights remain unchanged. The loader’s initial joint-count warnings are expected before this adaptation. Mesh bounds determine framing. VRM 0 avatars whose upper arms are not horizontal fail explicitly rather than silently appearing in a different pose. General humanoid T-pose normalization is not implemented. The dependency also supports VRM 1.0, but other models and their pose/material fidelity require separate validation.
+
+## Validation
+
+```sh
+(cd src && cargo fmt --check)
+(cd src && cargo clippy --locked --all-targets -- -D warnings)
+(cd src && cargo test --locked)
+WAYLAND_DEBUG=client ./build/target/debug/desktop-companion --capture ./build/mambo.png --run-for 10 > ./build/wayland.log 2>&1
+```
+
+Inspect `build/wayland.log` for `get_layer_surface`, overlay layer `3`, `set_keyboard_interactivity(0)`, `set_exclusive_zone(-1)`, an empty `set_input_region`, and no `get_xdg_surface`/`get_toplevel` requests. The compositor, rather than window decorations or appearance, establishes the surface role.
+
+The existing VS Code Luau extension supplies its language server on this machine. Its `bin/server analyze --platform=standard --settings=.luau-lsp/settings.json` command can validate future Luau files. `.luaurc` enables strict typing, all lint categories, and type/lint errors. There is no application Luau to validate yet.
+
+The initial static milestone is recorded in [src/VALIDATION.md](src/VALIDATION.md); current animation checks are in [src/ANIMATION_VALIDATION.md](src/ANIMATION_VALIDATION.md).
+
+## Limits and next step
+
+The overlay is intended to stay above ordinary applications. It does not promise visibility above lock screens, security UI, other overlay surfaces, compositor effects, or every fullscreen policy. Layer-shell is compositor-dependent; Linux environments without it fail explicitly. X11, Windows, and macOS presentation need their own native hosts.
+
+The current host uses one compositor-selected output, integer buffer scaling, and a fixed logical viewport. Fractional scale uses compositor resampling. Monitor selection, multiple simultaneous surfaces, crisp rerendering on DPI changes, and output hotplug policy are future work. This milestone does not inspect other windows or interact with desktop objects.
+
+Rust owns native presentation, humanoid playback, and foot IK. A narrow typed Luau behavior API remains future work.
+
+## Architecture references
+
+- [Bevy headless rendering](https://github.com/bevyengine/bevy/blob/main/examples/app/headless_renderer.rs): existing engine rendering to an image without a window.
+- [bevy_vrm](https://github.com/unavi-xyz/bevy_vrm): VRM 0.x/1.0 loading and MToon materials. Only `VrmPlugin` is used; spring simulation is omitted. A [documented stable-Rust compatibility patch](src/vendor/bevy_vrm/PATCH.md) replaces three unstable library calls.
+- [Wayland layer-shell protocol](https://wayland.app/protocols/wlr-layer-shell-unstable-v1): surface roles, overlay stacking, exclusive zones, and keyboard policy.
+- [Smithay client toolkit](https://github.com/Smithay/client-toolkit): Rust Wayland client and layer-shell support.
+- [LayerShellQt](https://github.com/KDE/layer-shell-qt): KDE's Qt host alternative. It would add a Qt bridge here without removing avatar-renderer integration work.
+- [godot-vrm](https://github.com/V-Sekai/godot-vrm): fallback with VRM and MToon support; a Godot-to-layer-shell presentation bridge would still be required.
+- [Qt PipeWire Audio Manager](https://github.com/Kooraseru/Qt-Pipewire-Audio-Manager): reviewed for native application lifecycle, diagnostics, and cleanup patterns. Its Qt/QML application-window setup is not suitable for this surface role and is not reused.
+
+Bevy was selected because its existing VRM loader covers the actual VRM 0 model and its headless render target can feed a native layer-shell surface. A custom avatar renderer is unnecessary for this milestone. `bevy_vrm1` targets VRM 1.0 and does not cover the supplied asset directly. Three.js would add a JavaScript subsystem; Godot remains a fallback if model fidelity or engine integration proves insufficient.
+
+## Idle animation
+
+The default four-second idle is authored in `src/assets/idle.source.json`; regenerate its embedded VRMA with `(cd src && cargo run --locked --bin generate-idle)`. `src/app/clip.rs` reads binary, self-contained VRMA 1.0 humanoid rotation and hips translation tracks with STEP, LINEAR, and CUBICSPLINE interpolation. Playback loops using elapsed time and retargets the normalized humanoid motion onto the model. Expressions, look-at tracks, and general optional-bone compensation are not implemented.
+
+```sh
+./build/target/debug/desktop-companion --animation /absolute/path/idle.vrma
+./build/target/debug/desktop-companion --render-only --time 1.5 --capture ./build/idle.png
+./build/target/debug/desktop-companion --no-foot-ik
+./build/target/debug/desktop-companion --tpose
+```
+
+After animation sampling, an analytic two-bone solver plants idle feet and solves alternating walking stance/swing targets. A distance-driven procedural gait lifts swing feet and keeps stance feet fixed in world space. The camera follows the body while GPU presentation places it within the frame; the body reverses at its horizontal bounds. This is an initial IK gait with immediate turns, not a production walking clip. Terrain, hand targets, collision, and cloth/spring simulation remain future work. The idle has no third-party motion assets. Unity `.anim`, FBX, and BVH are not direct inputs; a permitted source clip must be converted to humanoid VRMA first. Identical Desktop Mate motions have not been obtained or verified.
+
+## Plasma tray controller
+
+```sh
+./src/tools/install-plasma.sh
+```
+
+Requires Plasma 6, Spectacle, Qt 6 development libraries, KDE Frameworks 6 Config, CMake, `kpackagetool6`, `kwriteconfig6`, and `qdbus6`. The installer builds the small Qt/QML adapter under `build/plasma`, installs it for the current user, and enables it in existing system trays. Native plugin updates take effect after reloading plasmashell. The controller uses Plasma Components, Kirigami, and the installed icon theme; its tray icon is `user-identity`.
+
+Open **Desktop Companion** in the tray. The **Mambo** switch starts/stops the temporary development process without compiling. **Choose roaming area…** opens Spectacle’s actual rectangular selector; drag, adjust, and accept, or press Escape to cancel. Width and height controls resize the selected frame live without restarting the renderer. No desktop-sized frame is chosen automatically; selecting the whole screen explicitly is allowed.
+
+Spectacle uses isolated temporary settings and a temporary capture, which is deleted after selection. It does not copy that capture to the clipboard or screenshot library. Area selection commits on acceptance; live resizing afterward uses the width/height controls. The companion is temporarily hidden while selecting. This adapter reads Spectacle’s installed `GuiConfig/selectionRect` setting rather than inventing a replacement selector; changes to Spectacle’s configuration schema may require adapting it.
+
+`~/.config/desktop-companionrc` persists the selected output, logical rectangle, and development helper path. The adapter publishes atomic frame updates to `$XDG_RUNTIME_DIR/desktop-companion/frame.json`; Rust validates and applies them while running. The renderer retains one bounded, click-through overlay surface. Frame dimensions influence avatar scale, horizontal travel bounds, and gait resets when a resize moves the boundary inward. The tray widget itself does not define the roaming surface geometry. Rust owns animation and rendering; C++ is confined to the native Plasma/Qt adapter. Luau behavior remains future work.
+
+One companion/controller is supported. Areas must fit on one connected output. Multi-output selection, hotplug recovery, multiple companions, and arbitrary desktop obstacle navigation are not implemented. Scale changes currently resample the fixed avatar render target. Local checks are recorded in [src/PLASMA_VALIDATION.md](src/PLASMA_VALIDATION.md).
