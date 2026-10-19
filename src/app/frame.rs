@@ -11,9 +11,20 @@ pub struct Frame {
     pub width: u32,
     pub height: u32,
     pub enabled: bool,
+    #[serde(default)]
+    pub foot_ik: Option<bool>,
+    #[serde(default)]
+    pub mouse_tracking: Option<bool>,
+    #[serde(default)]
+    pub look_transition: Option<f32>,
 }
 impl Frame {
     pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.look_transition
+                .is_none_or(|v| v.is_finite() && (0.2..=3.0).contains(&v)),
+            "look transition must be 0.2–3.0 seconds"
+        );
         ensure!(
             self.x >= 0 && self.y >= 0,
             "frame origin must be output-local and nonnegative"
@@ -50,45 +61,166 @@ impl Frame {
     }
 }
 
-/// Continuous, distance-driven travel. Resizing clamps the body into the new
-/// range immediately; the next gait sample replants its feet after that warp.
-#[derive(Default)]
+/// Independent behavior state: animation consumes its blend, heading and phase;
+/// optional IK never determines whether or how the character walks.
+#[derive(Deserialize)]
+struct Behavior {
+    speed: f32,
+    stride: f32,
+    idle_min: f32,
+    idle_max: f32,
+    distance_min: f32,
+    distance_max: f32,
+    turn_seconds: f32,
+    blend_seconds: f32,
+    minimum_span: f32,
+    reference_pixels_per_meter: f32,
+}
+#[derive(Clone, Copy, Debug)]
+enum Phase {
+    Idle(f32),
+    Walking(f32),
+    Returning,
+}
 pub struct Walk {
     pub x: f32,
     pub distance: f32,
     pub direction: f32,
     pub moving: bool,
     pub reset: bool,
+    pub yaw: f32,
+    pub blend: f32,
+    pub cycle: f32,
     initialized: bool,
+    phase: Phase,
+    random: u64,
+    behavior: Behavior,
+    scale: f32,
+    period: Option<f32>,
+    forced: Option<f32>,
+}
+impl Default for Walk {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            distance: 0.0,
+            direction: 1.0,
+            moving: false,
+            reset: false,
+            yaw: 0.0,
+            blend: 0.0,
+            cycle: 0.0,
+            initialized: false,
+            phase: Phase::Idle(0.5),
+            random: 0x18a5b70c6e341f29,
+            behavior: serde_json::from_str(include_str!("../assets/locomotion.json"))
+                .expect("locomotion settings"),
+            scale: 1.0,
+            period: None,
+            forced: None,
+        }
+    }
 }
 impl Walk {
+    pub fn configure_motion(&mut self, pixels_per_meter: f32, duration: f32) {
+        self.scale = self.behavior.reference_pixels_per_meter / pixels_per_meter;
+        self.period = Some(duration);
+    }
+    pub fn phase_name(&self) -> &'static str {
+        match self.phase {
+            Phase::Idle(_) => "idle",
+            Phase::Walking(_) if self.blend >= 1.0 => "walking",
+            _ => "turning",
+        }
+    }
+    fn random_between(&mut self, min: f32, max: f32) -> f32 {
+        self.random ^= self.random << 13;
+        self.random ^= self.random >> 7;
+        self.random ^= self.random << 17;
+        min + (max - min) * ((self.random >> 40) as f32 / 16777216.0)
+    }
     pub fn advance(&mut self, dt: f32, span: f32) {
+        let dt = dt.clamp(0.0, 0.1);
+        let span = span.max(0.0);
         self.reset = false;
+        self.moving = false;
         if !self.initialized {
             self.x = span * 0.5;
-            self.direction = 1.0;
             self.initialized = true;
             self.reset = true;
         }
-        let clamped = self.x.clamp(0.0, span.max(0.0));
-        if (clamped - self.x).abs() > 0.0001 {
-            self.reset = true;
+        let clamped = self.x.clamp(0.0, span);
+        if clamped != self.x {
             self.x = clamped;
-        }
-        self.moving = span > 0.12;
-        if !self.moving {
-            return;
-        }
-        let travel = dt.clamp(0.0, 0.1) * 0.16;
-        let next = self.x + self.direction * travel;
-        if next > span || next < 0.0 {
-            self.x = next.clamp(0.0, span);
-            self.direction = -self.direction;
             self.reset = true;
-        } else {
-            self.x = next;
+            self.phase = Phase::Returning;
         }
-        self.distance += travel;
+        if span < self.behavior.minimum_span {
+            self.phase = Phase::Returning;
+        }
+        match self.phase {
+            Phase::Idle(time) if time <= dt && span >= self.behavior.minimum_span => {
+                let edge = 0.048 * self.scale; // Mate's 12 logical pixel edge threshold.
+                self.direction = if let Some(direction) = self.forced.take() {
+                    direction
+                } else if self.x <= edge {
+                    1.0
+                } else if self.x >= span - edge || self.random_between(0.0, 1.0) < 0.5 {
+                    -1.0
+                } else {
+                    1.0
+                };
+                let length = self
+                    .random_between(self.behavior.distance_min, self.behavior.distance_max)
+                    * self.scale;
+                self.cycle = 0.0;
+                self.phase = Phase::Walking(length);
+            }
+            Phase::Idle(time) => self.phase = Phase::Idle((time - dt).max(0.0)),
+            Phase::Walking(remaining) => {
+                let available = if self.direction > 0.0 {
+                    span - self.x
+                } else {
+                    self.x
+                };
+                let travel = (dt * self.behavior.speed * self.scale)
+                    .min(remaining)
+                    .min(available)
+                    .max(0.0);
+                self.x = (self.x + self.direction * travel).clamp(0.0, span);
+                self.distance += travel;
+                self.moving = travel > 0.0;
+                if available <= travel + 0.0001 {
+                    self.forced = Some(-self.direction);
+                }
+                if remaining <= travel + 0.0001 || available <= travel + 0.0001 {
+                    self.phase = Phase::Returning;
+                } else {
+                    self.phase = Phase::Walking(remaining - travel);
+                }
+            }
+            Phase::Returning => {
+                if self.blend <= 0.0 {
+                    let delay = self.random_between(self.behavior.idle_min, self.behavior.idle_max);
+                    self.phase = Phase::Idle(delay);
+                }
+            }
+        }
+        if matches!(self.phase, Phase::Walking(_)) {
+            self.blend = (self.blend + dt / self.behavior.turn_seconds).min(1.0);
+        } else {
+            self.blend = (self.blend - dt / self.behavior.blend_seconds).max(0.0);
+        }
+        // Source controller transitions blend the directional root pose, not a
+        // separate frozen pivot. Window/path movement starts with WalkLeft/Right.
+        self.yaw = self.direction * std::f32::consts::FRAC_PI_2 * self.blend;
+        if self.blend > 0.0 {
+            self.cycle = (self.cycle
+                + dt / self
+                    .period
+                    .unwrap_or(self.behavior.stride / self.behavior.speed))
+            .rem_euclid(1.0);
+        }
     }
 }
 
@@ -104,12 +236,45 @@ mod tests {
     fn walking_stays_inside_resized_frames() {
         let cases: Vec<Case> = serde_json::from_str(include_str!("../tests/frames.json")).unwrap();
         let mut walk = Walk::default();
+        let mut idle_frames = 0;
+        let mut walking_frames = 0;
+        let mut turning_frames = 0;
         for case in cases {
             for _ in 0..case.steps {
+                let previous = (walk.x, walk.yaw, walk.initialized, walk.cycle);
                 walk.advance(1.0 / 30.0, case.width);
+                match walk.phase {
+                    Phase::Idle(_) => {
+                        idle_frames += 1;
+                        if previous.2 && !walk.reset {
+                            assert_eq!(walk.x, previous.0);
+                        }
+                    }
+                    Phase::Returning => {
+                        turning_frames += 1;
+                        if walk.blend > 0.0 && !walk.reset {
+                            assert_ne!(
+                                walk.cycle, previous.3,
+                                "stepping must continue through turns"
+                            );
+                        }
+                        if previous.2 && !walk.reset {
+                            assert!((walk.yaw - previous.1).abs() < 0.15);
+                        }
+                    }
+                    Phase::Walking(_) => {
+                        walking_frames += 1;
+                        assert!(
+                            (walk.yaw - walk.direction * std::f32::consts::FRAC_PI_2 * walk.blend)
+                                .abs()
+                                < 0.001
+                        );
+                    }
+                }
                 assert!(walk.x >= 0.0 && walk.x <= case.width);
                 assert!(walk.distance.is_finite());
             }
         }
+        assert!(idle_frames > 0 && walking_frames > 0 && turning_frames > 0);
     }
 }

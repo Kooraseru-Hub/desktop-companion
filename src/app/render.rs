@@ -1,5 +1,6 @@
 use crate::model::Model;
 use anyhow::{Context, Result, bail, ensure};
+use bevy::ecs::schedule::IntoScheduleConfigs;
 use bevy::{
     asset::{AssetMetaCheck, LoadState},
     camera::RenderTarget,
@@ -50,8 +51,9 @@ pub struct Renderer {
 
 impl Renderer {
     pub fn new(model: Model, clip: Option<crate::animation::Clip>, foot_ik: bool) -> Result<Self> {
+        // Reserve room for animated poses beyond the rest-pose bounds.
         let vertical =
-            (model.extent.y * 1.12).max(model.extent.x * HEIGHT as f32 / WIDTH as f32 * 1.12);
+            (model.extent.y * 1.28).max(model.extent.x * HEIGHT as f32 / WIDTH as f32 * 1.28);
         let mut app = App::new();
         app.insert_resource(ClearColor(Color::NONE))
             .add_plugins(
@@ -89,8 +91,20 @@ impl Renderer {
                 enabled: false,
             });
         let animated = clip.is_some();
-        app.insert_resource(crate::animation::Playback::new(clip, foot_ik))
-            .add_systems(Update, crate::animation::animate);
+        let mut playback = crate::animation::Playback::new(clip, foot_ik);
+        if let Some(path) = crate::motions::selection()?.mate_reference {
+            playback.reference = Some(crate::mate::Reference::load(
+                std::path::Path::new(&path),
+                &model.path,
+            )?);
+            eprintln!("Mate original-rig local poses enabled; VRMA walk retargeting bypassed");
+        }
+        app.insert_resource(playback)
+            .insert_resource(crate::look::Look::default())
+            .add_systems(
+                Update,
+                (crate::animation::animate, crate::look::update).chain(),
+            );
         let model_name = model
             .path
             .file_name()
@@ -124,8 +138,6 @@ impl Renderer {
                     Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
                 ));
                 let center = Quat::from_rotation_y(std::f32::consts::PI) * model.center;
-                let vertical = (model.extent.y * 1.12)
-                    .max(model.extent.x * HEIGHT as f32 / WIDTH as f32 * 1.12);
                 commands.spawn((
                     Camera3d::default(),
                     Camera {
@@ -178,16 +190,30 @@ impl Renderer {
         })
     }
 
-    pub fn locomotion(&mut self, x: f32, distance: f32, direction: f32, moving: bool, reset: bool) {
-        let world = self.app.world_mut();
-        let mut playback = world.resource_mut::<crate::animation::Playback>();
-        playback.travel = Some(crate::animation::Travel {
-            x,
-            distance,
-            direction,
-            moving,
-            reset,
+    pub fn look_at(&mut self, point: Option<[f32; 2]>) {
+        let target = point.and_then(|p| {
+            self.app
+                .world_mut()
+                .query_filtered::<&Transform, bevy::prelude::With<Camera3d>>()
+                .iter(self.app.world())
+                .next()
+                .map(|camera| {
+                    Vec3::new(
+                        camera.translation.x + p[0] * self.vertical * 480.0 / 560.0 * 0.5,
+                        camera.translation.y - p[1] * self.vertical * 0.5,
+                        camera.translation.z - 0.1,
+                    )
+                })
         });
+        let mut look = self.app.world_mut().resource_mut::<crate::look::Look>();
+        look.target = target;
+        look.horizontal = point.map_or(0.5, |p| (p[0] + 1.0) * 0.5);
+    }
+
+    pub fn locomotion(&mut self, travel: crate::animation::Travel) {
+        let x = travel.x;
+        let world = self.app.world_mut();
+        world.resource_mut::<crate::animation::Playback>().travel = Some(travel);
         let delta = x - self.camera_x;
         let mut applied = false;
         for mut transform in world
@@ -256,7 +282,10 @@ impl Renderer {
     }
 
     pub fn request_capture(&mut self) {
-        self.app.world_mut().resource_mut::<Capture>().enabled = true;
+        let mut capture = self.app.world_mut().resource_mut::<Capture>();
+        capture.enabled = true;
+        capture.requested = false;
+        capture.result = None;
     }
 
     pub fn take_capture(&mut self) -> Option<Result<RgbaImage, String>> {
@@ -269,8 +298,25 @@ pub fn avatar(
     clip: Option<crate::animation::Clip>,
     foot_ik: bool,
     seconds: f32,
+    preview_walk: bool,
 ) -> Result<RgbaImage> {
     let mut renderer = Renderer::new(model, clip, foot_ik)?;
+    if preview_walk {
+        let playback = renderer
+            .app
+            .world()
+            .resource::<crate::animation::Playback>();
+        let duration = playback
+            .reference
+            .as_ref()
+            .map_or(playback.walk_clip.duration, |r| r.walk_duration());
+        renderer.locomotion(crate::animation::Travel {
+            blend: 1.0,
+            cycle: (seconds / duration).rem_euclid(1.0),
+            direction: 1.0,
+            ..Default::default()
+        });
+    }
     renderer.request_capture();
     let started = Instant::now();
     loop {
@@ -532,4 +578,52 @@ mod preparation_tests {
             );
         }
     }
+}
+
+/// Deterministic visual regression recording; readbacks are confined to this tool.
+pub fn record_motion(
+    model: Model,
+    clip: Option<crate::animation::Clip>,
+    directory: &std::path::Path,
+) -> Result<()> {
+    std::fs::create_dir_all(directory)?;
+    let mut renderer = Renderer::new(model, clip, false)?;
+    let mut walk = crate::frame::Walk::default();
+    let playback = renderer
+        .app
+        .world()
+        .resource::<crate::animation::Playback>();
+    let duration = playback
+        .reference
+        .as_ref()
+        .map_or(playback.walk_clip.duration, |r| r.walk_duration());
+    walk.configure_motion(560.0 / renderer.vertical, duration);
+    let mut trace = Vec::new();
+    for frame in 0..180 {
+        let time = frame as f32 / 30.0;
+        walk.advance(1.0 / 30.0, 4.0);
+        renderer.request_capture();
+        let started = Instant::now();
+        loop {
+            renderer.locomotion(crate::animation::Travel::from(&walk));
+            renderer.update(time)?;
+            if let Some(image) = renderer.take_capture() {
+                image
+                    .map_err(anyhow::Error::msg)?
+                    .save(directory.join(format!("{frame:04}.png")))?;
+                break;
+            }
+            ensure!(
+                started.elapsed() < Duration::from_secs(90),
+                "recording frame timed out"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        trace.push(serde_json::json!({"frame":frame,"time":time,"x":walk.x,"yaw":walk.yaw,"blend":walk.blend,"cycle":walk.cycle,"phase":walk.phase_name()}));
+    }
+    std::fs::write(
+        directory.join("trace.json"),
+        serde_json::to_vec_pretty(&trace)?,
+    )?;
+    Ok(())
 }

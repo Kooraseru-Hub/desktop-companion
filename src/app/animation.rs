@@ -17,13 +17,14 @@ struct Rig {
     hips_height: f32,
     feet: [Vec3; 2],
     max_error: f32,
-    gait: Option<Gait>,
 }
 #[derive(Resource)]
 pub struct Playback {
     clip: Option<Clip>,
+    pub walk_clip: Clip,
+    pub reference: Option<crate::mate::Reference>,
     rig: Option<Rig>,
-    foot_ik: bool,
+    pub foot_ik: bool,
     pub seconds: f32,
     pub travel: Option<Travel>,
 }
@@ -34,6 +35,9 @@ impl Playback {
     pub fn new(clip: Option<Clip>, foot_ik: bool) -> Self {
         Self {
             clip,
+            reference: None,
+            walk_clip: Clip::from_bytes(include_bytes!("../assets/walk.vrma"))
+                .expect("embedded CC0 walking clip"),
             rig: None,
             foot_ik,
             seconds: 0.0,
@@ -62,6 +66,22 @@ pub fn animate(world: &mut World) {
                     )
                 })
                 .collect();
+            if let Some(reference) = &playback.reference {
+                let max = reference
+                    .rest()
+                    .iter()
+                    .filter_map(|(bone, source)| {
+                        joints.get(bone).map(|target| {
+                            source
+                                .translation
+                                .distance(target.rest.translation)
+                                .max(source.rotation.angle_between(target.rest.rotation))
+                        })
+                    })
+                    .fold(0.0_f32, f32::max);
+                assert!(max < 0.001, "reference rig bind mismatch: {max}");
+                eprintln!("Original-rig reference bind error: {max:.8}");
+            }
             let Some(hips) = joints.get(&Bone::Hips) else {
                 return;
             };
@@ -89,78 +109,73 @@ pub fn animate(world: &mut World) {
                 hips_height: position.y,
                 feet,
                 max_error: 0.0,
-                gait: None,
             });
         }
-        let Some(clip) = &playback.clip else {
-            return;
-        };
-        let Some(rig) = &playback.rig else {
-            return;
-        };
-        for joint in rig.joints.values() {
-            if let Some(mut transform) = world.get_mut::<Transform>(joint.entity) {
-                *transform = joint.rest;
-            }
-        }
-        let seconds = playback.seconds.rem_euclid(clip.duration);
-        for track in &clip.tracks {
-            let Some(joint) = rig.joints.get(&track.bone) else {
-                continue;
-            };
-            match track.sample(seconds) {
-                PoseValue::Rotation(normalized) => {
-                    let (_, rest_world, _) = joint.world.to_scale_rotation_translation();
-                    if let Some(mut transform) = world.get_mut::<Transform>(joint.entity) {
-                        transform.rotation = retarget(joint.rest.rotation, rest_world, normalized);
-                    }
-                }
-                PoseValue::Hips(source) => {
-                    // VRMA hips coordinates are normalized by rest hips height.
-                    let destination = joint.world.transform_point3(Vec3::ZERO)
-                        + (source - clip.rest_hips) * (rig.hips_height / clip.hips_height);
-                    let parent = parent_matrix(world, joint.entity);
-                    if let Some(mut transform) = world.get_mut::<Transform>(joint.entity) {
-                        transform.translation = parent.inverse().transform_point3(destination);
-                    }
-                }
-            }
-        }
-        let travel = playback.travel;
-        let mut targets = rig.feet;
-        let facing = travel.filter(|t| t.moving).map_or(Quat::IDENTITY, |t| {
-            Quat::from_rotation_y(t.direction * std::f32::consts::FRAC_PI_2)
-        });
-        if let Some(travel) = travel {
-            if let Some(hips) = rig.joints.get(&Bone::Hips) {
-                let parent = parent_matrix(world, hips.entity);
-                let current = matrix(world, hips.entity);
-                let (_, rotation, position) = current.to_scale_rotation_translation();
-                let displacement =
-                    Vec3::new(travel.x, if travel.moving { -0.035 } else { 0.0 }, 0.0);
-                let destination = facing * position + displacement;
-                let (_, parent_rotation, _) = parent.to_scale_rotation_translation();
-                if let Some(mut transform) = world.get_mut::<Transform>(hips.entity) {
-                    transform.translation = parent.inverse().transform_point3(destination);
-                    transform.rotation =
-                        (parent_rotation.inverse() * facing * rotation).normalize();
-                }
-            }
-            let base = rig.feet.map(|foot| facing * foot + Vec3::X * travel.x);
-            let rig = playback.rig.as_mut().expect("initialized rig");
-            if travel.reset || rig.gait.is_none() || !travel.moving {
-                rig.gait = Some(Gait::new(base));
-            }
-            targets = if travel.moving {
-                rig.gait
-                    .as_mut()
-                    .expect("initialized gait")
-                    .sample(travel, base)
-            } else {
-                base
-            };
-        }
+        let clip = playback.clip.as_ref().expect("idle clip checked above");
         let rig = playback.rig.as_ref().expect("initialized rig");
+        let travel = playback.travel.unwrap_or_default();
+        let (idle, walking) = if let Some(reference) = &playback.reference {
+            (
+                reference.sample(playback.seconds, false, travel.direction),
+                reference.sample(
+                    travel.cycle * reference.walk_duration(),
+                    true,
+                    travel.direction,
+                ),
+            )
+        } else {
+            (
+                sample(clip, playback.seconds.rem_euclid(clip.duration), rig),
+                sample(
+                    &playback.walk_clip,
+                    travel.cycle * playback.walk_clip.duration,
+                    rig,
+                ),
+            )
+        };
+        for (bone, joint) in &rig.joints {
+            let a = idle.get(bone).unwrap_or(&joint.rest);
+            let b = walking.get(bone).unwrap_or(&joint.rest);
+            if let Some(mut local) = world.get_mut::<Transform>(joint.entity) {
+                *local = joint.rest;
+                local.rotation = a.rotation.slerp(b.rotation, travel.blend);
+                local.translation = a.translation.lerp(b.translation, travel.blend);
+            }
+        }
+        let facing = Quat::from_rotation_y(travel.yaw);
+        if let Some(hips) = rig.joints.get(&Bone::Hips) {
+            let parent = parent_matrix(world, hips.entity);
+            let (_, rotation, mut position) =
+                matrix(world, hips.entity).to_scale_rotation_translation();
+            // Root placement owns the floor. Retargeted hips translation must
+            // not make the entire avatar chase an unrelated source rig's Y.
+            let lowest = [Bone::LeftFoot, Bone::RightFoot]
+                .iter()
+                .map(|bone| self::position(world, rig.joints[bone].entity).y)
+                .fold(f32::INFINITY, f32::min);
+            if playback.reference.is_none() {
+                position.y += rig.feet[0].y.min(rig.feet[1].y) - lowest;
+            }
+            let (_, parent_rotation, _) = parent.to_scale_rotation_translation();
+            if let Some(mut local) = world.get_mut::<Transform>(hips.entity) {
+                local.translation = parent
+                    .inverse()
+                    .transform_point3(facing * position + Vec3::X * travel.x);
+                local.rotation = (parent_rotation.inverse() * facing * rotation).normalize();
+            }
+        }
+        // IK is a correction of the already-sampled pose, never a gait source.
+        let targets: [Vec3; 2] = std::array::from_fn(|side| {
+            let bone = [Bone::LeftFoot, Bone::RightFoot][side];
+            let foot = &rig.joints[&bone];
+            if travel.blend <= f32::EPSILON && travel.yaw.abs() < 0.0001 {
+                rig.feet[side] + Vec3::X * travel.x
+            } else {
+                let mut target = position(world, foot.entity);
+                target.y = target.y.max(rig.feet[side].y);
+                target
+            }
+        });
         if playback.foot_ik {
             let mut max_error = 0.0_f32;
             for (side, chain) in [
@@ -183,6 +198,11 @@ pub fn animate(world: &mut World) {
                 let middle = position(world, lower.entity);
                 let end = position(world, foot.entity);
                 let target = targets[side];
+                if target.distance(end) < 0.000001 {
+                    continue;
+                }
+                let (_, authored_orientation, _) =
+                    matrix(world, foot.entity).to_scale_rotation_translation();
                 if let Some(knee) = crate::ik::knee(
                     root,
                     target,
@@ -194,12 +214,11 @@ pub fn animate(world: &mut World) {
                     let knee = position(world, lower.entity);
                     let end = position(world, foot.entity);
                     rotate_towards(world, lower.entity, end - knee, target - knee);
-                    let (_, rest_orientation, _) = foot.world.to_scale_rotation_translation();
                     let (_, parent_orientation, _) =
                         parent_matrix(world, foot.entity).to_scale_rotation_translation();
                     if let Some(mut transform) = world.get_mut::<Transform>(foot.entity) {
                         transform.rotation =
-                            (parent_orientation.inverse() * facing * rest_orientation).normalize();
+                            (parent_orientation.inverse() * authored_orientation).normalize();
                     }
                     max_error = max_error.max(position(world, foot.entity).distance(target));
                 }
@@ -214,57 +233,49 @@ pub fn animate(world: &mut World) {
     });
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Travel {
     pub x: f32,
-    pub distance: f32,
+    pub yaw: f32,
+    pub blend: f32,
+    pub cycle: f32,
     pub direction: f32,
-    pub moving: bool,
-    pub reset: bool,
+    pub idle: bool,
 }
-struct Step {
-    planted: Vec3,
-    start: Vec3,
-    goal: Vec3,
-    swing: bool,
-}
-struct Gait {
-    feet: [Step; 2],
-}
-impl Gait {
-    fn new(feet: [Vec3; 2]) -> Self {
+impl From<&crate::frame::Walk> for Travel {
+    fn from(walk: &crate::frame::Walk) -> Self {
         Self {
-            feet: feet.map(|position| Step {
-                planted: position,
-                start: position,
-                goal: position,
-                swing: false,
-            }),
+            x: walk.x,
+            yaw: walk.yaw,
+            blend: walk.blend,
+            cycle: walk.cycle,
+            direction: walk.direction,
+            idle: walk.phase_name() == "idle",
         }
     }
-    fn sample(&mut self, travel: Travel, base: [Vec3; 2]) -> [Vec3; 2] {
-        std::array::from_fn(|side| {
-            let phase = (travel.distance / 0.22 + side as f32 * 0.5).rem_euclid(1.0);
-            let step = &mut self.feet[side];
-            if phase < 0.4 {
-                if !step.swing {
-                    step.start = step.planted;
-                    step.goal = base[side] + Vec3::X * travel.direction * 0.11;
-                    step.swing = true;
-                }
-                let t = phase / 0.4;
-                let smooth = t * t * (3.0 - 2.0 * t);
-                step.start.lerp(step.goal, smooth)
-                    + Vec3::Y * (std::f32::consts::PI * t).sin() * 0.045
-            } else {
-                if step.swing {
-                    step.planted = step.goal;
-                    step.swing = false;
-                }
-                step.planted
+}
+
+fn sample(clip: &Clip, seconds: f32, rig: &Rig) -> HashMap<Bone, Transform> {
+    let mut pose = HashMap::with_capacity(clip.tracks.len());
+    for track in &clip.tracks {
+        let Some(joint) = rig.joints.get(&track.bone) else {
+            continue;
+        };
+        let local = pose.entry(track.bone).or_insert(joint.rest);
+        match track.sample(seconds) {
+            PoseValue::Rotation(normalized) => {
+                let (_, rest_world, _) = joint.world.to_scale_rotation_translation();
+                local.rotation = retarget(joint.rest.rotation, rest_world, normalized);
             }
-        })
+            PoseValue::Hips(source) => {
+                let destination = joint.world.transform_point3(Vec3::ZERO)
+                    + (source - clip.rest_hips) * (rig.hips_height / clip.hips_height);
+                let parent = joint.world * joint.rest.to_matrix().inverse();
+                local.translation = parent.inverse().transform_point3(destination);
+            }
+        }
     }
+    pose
 }
 
 fn rotate_towards(world: &mut World, entity: Entity, from: Vec3, to: Vec3) {
@@ -278,15 +289,15 @@ fn rotate_towards(world: &mut World, entity: Entity, from: Vec3, to: Vec3) {
             (parent_rotation.inverse() * Quat::from_rotation_arc(from, to) * rotation).normalize();
     }
 }
-fn position(world: &World, entity: Entity) -> Vec3 {
+pub(crate) fn position(world: &World, entity: Entity) -> Vec3 {
     matrix(world, entity).transform_point3(Vec3::ZERO)
 }
-fn parent_matrix(world: &World, entity: Entity) -> Mat4 {
+pub(crate) fn parent_matrix(world: &World, entity: Entity) -> Mat4 {
     world
         .get::<ChildOf>(entity)
         .map_or(Mat4::IDENTITY, |parent| matrix(world, parent.parent()))
 }
-fn matrix(world: &World, entity: Entity) -> Mat4 {
+pub(crate) fn matrix(world: &World, entity: Entity) -> Mat4 {
     let mut result = Mat4::IDENTITY;
     let mut cursor = Some(entity);
     while let Some(entity) = cursor {
@@ -316,6 +327,9 @@ mod tests {
         maximum_foot_error: f32,
         rig: HashMap<Bone, [f32; 3]>,
         walking: WalkingFixture,
+        arms: HashMap<Bone, [f32; 3]>,
+        walk_samples: Vec<f32>,
+        minimum_rotation_change: f32,
     }
     #[derive(Deserialize)]
     struct WalkingFixture {
@@ -359,6 +373,20 @@ mod tests {
             }
             feet.push(parent);
         }
+        let mut parent = hips;
+        let mut arm_entities = Vec::new();
+        for bone in [Bone::LeftUpperArm, Bone::LeftLowerArm] {
+            let entity = world
+                .spawn((
+                    bone,
+                    Transform::from_translation(Vec3::from_array(fixture.arms[&bone])),
+                    GlobalTransform::IDENTITY,
+                    ChildOf(parent),
+                ))
+                .id();
+            arm_entities.push(entity);
+            parent = entity;
+        }
         let entities: Vec<Entity> = world.query::<Entity>().iter(&world).collect();
         for entity in entities {
             let global = GlobalTransform::from(matrix(&world, entity));
@@ -390,19 +418,49 @@ mod tests {
                     > fixture.maximum_foot_error),
             "disabling IK must expose the authored hips displacement"
         );
+        // A walk remains a whole-body FK animation with the IK layer disabled.
+        let mut rotations = Vec::new();
+        for cycle in fixture.walk_samples {
+            let mut playback = world.resource_mut::<Playback>();
+            playback.travel = Some(Travel {
+                blend: 1.0,
+                cycle,
+                ..Default::default()
+            });
+            animate(&mut world);
+            let floor = targets.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
+            let lowest = feet
+                .iter()
+                .map(|foot| position(&world, *foot).y)
+                .fold(f32::INFINITY, f32::min);
+            assert!(
+                (lowest - floor).abs() < fixture.maximum_foot_error,
+                "walk root must keep the support foot at the fixed floor without IK"
+            );
+            rotations.push((
+                world.get::<Transform>(arm_entities[0]).unwrap().rotation,
+                world.get::<Transform>(feet[0]).unwrap().rotation,
+            ));
+        }
+        assert!(
+            rotations
+                .windows(2)
+                .any(|r| r[0].0.angle_between(r[1].0) > fixture.minimum_rotation_change),
+            "walk must swing an arm without IK"
+        );
+        assert!(
+            rotations
+                .windows(2)
+                .any(|r| r[0].1.angle_between(r[1].1) > fixture.minimum_rotation_change),
+            "walk must animate feet without IK"
+        );
         world.resource_mut::<Playback>().foot_ik = true;
         let mut walk = crate::frame::Walk::default();
         for frame in 0..fixture.walking.steps {
             walk.advance(fixture.walking.dt, fixture.walking.span);
             let mut playback = world.resource_mut::<Playback>();
             playback.seconds = frame as f32 * fixture.walking.dt;
-            playback.travel = Some(Travel {
-                x: walk.x,
-                distance: walk.distance,
-                direction: walk.direction,
-                moving: walk.moving,
-                reset: walk.reset,
-            });
+            playback.travel = Some(Travel::from(&walk));
             animate(&mut world);
             assert!(
                 world.resource::<Playback>().max_error() < fixture.walking.maximum_foot_error,

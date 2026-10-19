@@ -9,3 +9,7 @@ target_compile_options(companionbackend PRIVATE -Wall -Wextra -Wpedantic -Werror
 target_link_libraries(companionbackend PRIVATE Qt6::Core Qt6::Gui Qt6::Qml KF6::ConfigCore)
 set_target_properties(companionbackend PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/package/contents/backend")
 file(COPY package/ DESTINATION "${CMAKE_BINARY_DIR}/package")
+find_package(Qt6 REQUIRED COMPONENTS DBus)
+add_executable(companion-cursor backend/cursor.cpp)
+target_compile_options(companion-cursor PRIVATE -Wall -Wextra -Wpedantic -Werror)
+target_link_libraries(companion-cursor PRIVATE Qt6::Core Qt6::DBus)

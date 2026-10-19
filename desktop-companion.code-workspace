@@ -1,0 +1,17 @@
+{
+  "folders": [
+    { "name": "Desktop Companion", "path": "." },
+    { "name": "Mate-Engine (reference)", "path": "../Mate-Engine" }
+  ],
+  "settings": {
+    "files.watcherExclude": {
+      "**/Library/**": true,
+      "**/Temp/**": true,
+      "**/build/**": true
+    },
+    "search.exclude": {
+      "**/Library/**": true,
+      "**/Temp/**": true
+    }
+  }
+}

@@ -1,0 +1,243 @@
+//! Additive idle tracking applied after the base pose, with no accumulated rotations.
+use bevy::{
+    math::{Quat, Vec3},
+    prelude::{Entity, Resource, Transform, World},
+};
+use serde_vrm::vrm1::vrmc_vrm::humanoid::HumanBoneName as Bone;
+use std::collections::HashMap;
+#[derive(Resource)]
+pub struct Look {
+    pub target: Option<Vec3>,
+    pub horizontal: f32,
+    pub enabled: bool,
+    pub transition_seconds: f32,
+    idle_elapsed: f32,
+    velocity: f32,
+    last: f32,
+    weight: f32,
+    head: Quat,
+    eyes: Quat,
+    spine: Quat,
+}
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            target: None,
+            horizontal: 0.5,
+            enabled: true,
+            transition_seconds: 0.65,
+            idle_elapsed: 0.0,
+            velocity: 0.0,
+            last: 0.0,
+            weight: 0.0,
+            head: Quat::IDENTITY,
+            eyes: Quat::IDENTITY,
+            spine: Quat::IDENTITY,
+        }
+    }
+}
+
+fn follow(current: Quat, target: Quat, speed: f32, dt: f32) -> Quat {
+    current.slerp(target, 1.0 - (-speed * dt).exp()).normalize()
+}
+fn angles(direction: Vec3, yaw_limit: f32, pitch_limit: f32) -> Quat {
+    let yaw = direction
+        .x
+        .atan2(direction.z)
+        .clamp(-yaw_limit.to_radians(), yaw_limit.to_radians());
+    let pitch = direction
+        .y
+        .atan2(direction.x.hypot(direction.z))
+        .clamp(-pitch_limit.to_radians(), pitch_limit.to_radians());
+    Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-pitch)
+}
+fn add(world: &mut World, entity: Entity, rotation: Quat, weight: f32) {
+    let (_, parent, _) =
+        crate::animation::parent_matrix(world, entity).to_scale_rotation_translation();
+    if let Some(mut local) = world.get_mut::<Transform>(entity) {
+        local.rotation =
+            (parent.inverse() * Quat::IDENTITY.slerp(rotation, weight) * parent * local.rotation)
+                .normalize();
+    }
+}
+pub fn update(world: &mut World) {
+    let playback = world.resource::<crate::animation::Playback>();
+    let seconds = playback.seconds;
+    let idle = playback.travel.is_none_or(|travel| travel.idle);
+    world.resource_scope(|world, mut look: bevy::prelude::Mut<Look>| {
+        let dt = (seconds - look.last).clamp(0.0, 0.1);
+        look.last = seconds;
+        look.idle_elapsed = if idle { look.idle_elapsed + dt } else { 0.0 };
+        let target_weight =
+            if idle && look.idle_elapsed >= 0.15 && look.target.is_some() && look.enabled {
+                1.0
+            } else {
+                0.0
+            };
+        // Exact critically damped step: continuous angular influence and velocity
+        // when acquiring/releasing the cursor, including rapid state changes.
+        let omega = 2.0 / look.transition_seconds.clamp(0.2, 3.0);
+        let offset = look.weight - target_weight;
+        let change = (look.velocity + omega * offset) * dt;
+        let decay = (-omega * dt).exp();
+        look.weight = (target_weight + (offset + change) * decay).clamp(0.0, 1.0);
+        look.velocity = (look.velocity - omega * change) * decay;
+        if target_weight == 0.0 && look.weight < 0.001 {
+            look.weight = 0.0;
+            look.velocity = 0.0;
+            look.head = Quat::IDENTITY;
+            look.eyes = Quat::IDENTITY;
+            look.spine = Quat::IDENTITY;
+            return;
+        }
+        let bones: HashMap<Bone, Entity> = world
+            .query::<(Entity, &Bone)>()
+            .iter(world)
+            .map(|(e, b)| (*b, e))
+            .collect();
+        let Some(&head) = bones.get(&Bone::Head) else {
+            return;
+        };
+        let target = look
+            .target
+            .unwrap_or(crate::animation::position(world, head) + Vec3::Z);
+        let target_spine =
+            Quat::from_rotation_y(((look.horizontal.clamp(0.0, 1.0) - 0.5) * 30.0).to_radians());
+        look.spine = follow(
+            look.spine,
+            if idle { target_spine } else { Quat::IDENTITY },
+            25.0,
+            dt,
+        );
+        for (bone, weight) in [
+            (Bone::Spine, 1.0),
+            (Bone::Chest, 0.8),
+            (Bone::UpperChest, 0.6),
+        ] {
+            if let Some(&entity) = bones.get(&bone) {
+                add(world, entity, look.spine, weight * look.weight);
+            }
+        }
+        let direction = target - crate::animation::position(world, head);
+        // Aim relative to the animated parent's orientation; torso motion is not added twice.
+        let (_, parent, _) =
+            crate::animation::parent_matrix(world, head).to_scale_rotation_translation();
+        let forward = parent * Vec3::NEG_Z;
+        let torso_yaw = forward.x.atan2(forward.z);
+        let local_direction = Quat::from_rotation_y(-torso_yaw) * direction;
+        let aim = angles(local_direction, 45.0, 30.0);
+        look.head = follow(look.head, if idle { aim } else { Quat::IDENTITY }, 10.0, dt);
+        let world_aim =
+            Quat::from_rotation_y(torso_yaw) * look.head * Quat::from_rotation_y(-torso_yaw);
+        add(world, head, world_aim, look.weight);
+        let (_, head_world, _) =
+            crate::animation::matrix(world, head).to_scale_rotation_translation();
+        let forward = head_world * Vec3::NEG_Z;
+        let yaw = forward.x.atan2(forward.z);
+        let eye_direction = Quat::from_rotation_y(-yaw) * direction;
+        let eye_aim = angles(eye_direction, 12.0, 12.0);
+        look.eyes = follow(
+            look.eyes,
+            if idle { eye_aim } else { Quat::IDENTITY },
+            10.0,
+            dt,
+        );
+        let eye_world = Quat::from_rotation_y(yaw) * look.eyes * Quat::from_rotation_y(-yaw);
+        for bone in [Bone::LeftEye, Bone::RightEye] {
+            if let Some(&entity) = bones.get(&bone) {
+                add(world, entity, eye_world, look.weight);
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::prelude::ChildOf;
+    use serde::Deserialize;
+    #[derive(Deserialize)]
+    struct Case {
+        direction: [f32; 3],
+        yaw_limit: f32,
+        pitch_limit: f32,
+        yaw: f32,
+        pitch: f32,
+    }
+    #[derive(Deserialize)]
+    struct Fixture {
+        angles: Vec<Case>,
+        target: [f32; 3],
+        steps: usize,
+        dt: f32,
+        tolerance: f32,
+    }
+    #[test]
+    fn tracking_limits_fade_and_base_pose_do_not_accumulate() {
+        let fixture: Fixture = serde_json::from_str(include_str!("../tests/look.json")).unwrap();
+        for case in fixture.angles {
+            let forward = angles(
+                Vec3::from_array(case.direction),
+                case.yaw_limit,
+                case.pitch_limit,
+            ) * Vec3::Z;
+            assert!((forward.x.atan2(forward.z).to_degrees() - case.yaw).abs() < fixture.tolerance);
+            assert!((forward.y.asin().to_degrees() - case.pitch).abs() < fixture.tolerance);
+        }
+        let mut world = World::new();
+        let root = world
+            .spawn(Transform::from_rotation(Quat::from_rotation_y(
+                std::f32::consts::PI,
+            )))
+            .id();
+        let spine = world
+            .spawn((
+                Bone::Spine,
+                Transform::from_xyz(0.0, 0.8, 0.0),
+                ChildOf(root),
+            ))
+            .id();
+        let head = world
+            .spawn((
+                Bone::Head,
+                Transform::from_xyz(0.0, 0.6, 0.0),
+                ChildOf(spine),
+            ))
+            .id();
+        world.insert_resource(crate::animation::Playback::new(None, false));
+        world.insert_resource(Look {
+            target: Some(Vec3::from_array(fixture.target)),
+            horizontal: 1.0,
+            ..Default::default()
+        });
+        for frame in 1..=fixture.steps {
+            world.get_mut::<Transform>(spine).unwrap().rotation = Quat::IDENTITY;
+            world.get_mut::<Transform>(head).unwrap().rotation = Quat::IDENTITY;
+            world.resource_mut::<crate::animation::Playback>().seconds = frame as f32 * fixture.dt;
+            update(&mut world);
+        }
+        let (_, rotation, _) =
+            crate::animation::matrix(&world, head).to_scale_rotation_translation();
+        assert!(
+            (rotation * Vec3::NEG_Z).x > 0.0,
+            "idle head should face the cursor on the right"
+        );
+        world.resource_mut::<crate::animation::Playback>().travel =
+            Some(crate::animation::Travel {
+                blend: 1.0,
+                ..Default::default()
+            });
+        for frame in 1..=fixture.steps {
+            world.get_mut::<Transform>(spine).unwrap().rotation = Quat::IDENTITY;
+            world.get_mut::<Transform>(head).unwrap().rotation = Quat::IDENTITY;
+            world.resource_mut::<crate::animation::Playback>().seconds =
+                (fixture.steps + frame) as f32 * fixture.dt;
+            update(&mut world);
+        }
+        assert_eq!(
+            world.get::<Transform>(head).unwrap().rotation,
+            Quat::IDENTITY,
+            "walking must fade tracking away"
+        );
+    }
+}

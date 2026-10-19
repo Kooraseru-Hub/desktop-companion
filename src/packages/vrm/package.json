@@ -1,0 +1,8 @@
+{
+  "api_version": 1,
+  "id": "org.desktop-companion.vrm",
+  "version": "0.1.0",
+  "kind": "model",
+  "extensions": ["vrm"],
+  "entry": "builtin:vrm"
+}

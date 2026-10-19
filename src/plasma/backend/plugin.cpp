@@ -19,6 +19,9 @@ class FrameController : public QObject {
     Q_PROPERTY(bool selecting READ selecting NOTIFY selectingChanged)
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    Q_PROPERTY(bool footIk READ footIk NOTIFY footIkChanged)
+    Q_PROPERTY(bool mouseTracking READ mouseTracking NOTIFY mouseTrackingChanged)
+    Q_PROPERTY(double lookTransition READ lookTransition NOTIFY lookTransitionChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(QRectF area READ area NOTIFY areaChanged)
 public:
@@ -33,6 +36,36 @@ public:
     }
     ~FrameController() override {
         if (m_selection) { m_selection->kill(); m_selection->waitForFinished(2000); }
+    }
+    bool mouseTracking() const {
+        KConfig config("desktop-companionrc", KConfig::SimpleConfig);
+        return KConfigGroup(&config,"Animation").readEntry("MouseTracking",true);
+    }
+    double lookTransition() const {
+        KConfig config("desktop-companionrc", KConfig::SimpleConfig);
+        return KConfigGroup(&config,"Animation").readEntry("LookTransition",0.65);
+    }
+    Q_INVOKABLE void setMouseTracking(bool enabled) {
+        KConfig config("desktop-companionrc", KConfig::SimpleConfig);
+        KConfigGroup(&config,"Animation").writeEntry("MouseTracking",enabled);config.sync();publish();
+        Q_EMIT mouseTrackingChanged();
+    }
+    Q_INVOKABLE void setLookTransition(double seconds) {
+        if(seconds<0.2 || seconds>3.0) return;
+        KConfig config("desktop-companionrc", KConfig::SimpleConfig);
+        KConfigGroup(&config,"Animation").writeEntry("LookTransition",seconds);config.sync();publish();
+        Q_EMIT lookTransitionChanged();
+    }
+    bool footIk() const {
+        KConfig config("desktop-companionrc", KConfig::SimpleConfig);
+        return KConfigGroup(&config, "Animation").readEntry("FootIK", false);
+    }
+    Q_INVOKABLE void setFootIk(bool enabled) {
+        KConfig config("desktop-companionrc", KConfig::SimpleConfig);
+        KConfigGroup(&config, "Animation").writeEntry("FootIK", enabled);
+        config.sync();
+        publish();
+        Q_EMIT footIkChanged();
     }
     bool selecting() const { return m_selection != nullptr; }
     bool running() const { return m_running; }
@@ -113,6 +146,9 @@ public:
         Q_EMIT selectingChanged();
     }
 Q_SIGNALS:
+    void footIkChanged();
+    void mouseTrackingChanged();
+    void lookTransitionChanged();
     void selectingChanged();
     void runningChanged();
     void busyChanged();
@@ -130,7 +166,7 @@ private:
         const auto rect = group.readEntry("area", QRectF());
         if (!rect.isValid()) return;
         const QJsonObject frame{{"output", group.readEntry("output", QString())}, {"x", qRound(rect.x())}, {"y", qRound(rect.y())},
-            {"width", qRound(rect.width())}, {"height", qRound(rect.height())}, {"enabled", enabled}};
+            {"width", qRound(rect.width())}, {"height", qRound(rect.height())}, {"enabled", enabled}, {"foot_ik", footIk()}, {"mouse_tracking", mouseTracking()}, {"look_transition", lookTransition()}};
         const auto data = QJsonDocument(frame).toJson(QJsonDocument::Compact);
         QSaveFile file(runtime() + "/frame.json");
         if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) setError(tr("Could not update the companion frame."));

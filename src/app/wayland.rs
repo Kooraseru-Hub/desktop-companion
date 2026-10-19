@@ -72,6 +72,14 @@ impl Host {
         }
         let mut state = State {
             presenter: None,
+            cursor: match crate::cursor::Cursor::start() {
+                Ok(c) => Some(c),
+                Err(e) => {
+                    eprintln!("Cursor tracking unavailable: {e:#}");
+                    None
+                }
+            },
+            output_origin: (0, 0),
             renderer,
             layer: None,
             shell: self.shell,
@@ -82,6 +90,7 @@ impl Host {
             last_frame_poll: Instant::now() - Duration::from_secs(1),
             last_update: Instant::now(),
             walk: Walk::default(),
+            last_behavior: "",
             registry: RegistryState::new(&self.globals),
             outputs: OutputState::new(&self.globals, &qh),
             configured: false,
@@ -154,6 +163,8 @@ impl Host {
 // GPU presentation drops before its engine, layer role, and connection.
 struct State {
     presenter: Option<Presenter>,
+    cursor: Option<crate::cursor::Cursor>,
+    output_origin: (i32, i32),
     renderer: Renderer,
     layer: Option<LayerSurface>,
     shell: LayerShell,
@@ -164,6 +175,7 @@ struct State {
     last_frame_poll: Instant,
     last_update: Instant,
     walk: Walk,
+    last_behavior: &'static str,
     registry: RegistryState,
     outputs: OutputState,
     configured: bool,
@@ -202,6 +214,11 @@ impl State {
                 "frame extends beyond the selected output"
             );
         }
+        self.output_origin = self
+            .outputs
+            .info(&output)
+            .and_then(|i| i.logical_position)
+            .unwrap_or((0, 0));
         let name = self
             .outputs
             .info(&output)
@@ -302,18 +319,33 @@ impl State {
         let pixels_per_meter = height / self.renderer.vertical;
         let span = (self.size.0 as f32 - width).max(0.0) / pixels_per_meter;
         if self.frame.is_some() && self.renderer.animated {
+            let playback = self
+                .renderer
+                .app
+                .world()
+                .resource::<crate::animation::Playback>();
+            let duration = playback
+                .reference
+                .as_ref()
+                .map_or(playback.walk_clip.duration, |r| r.walk_duration());
+            self.walk.configure_motion(pixels_per_meter, duration);
             self.walk.advance(dt, span);
-            self.renderer.locomotion(
-                self.walk.x,
-                self.walk.distance,
-                self.walk.direction,
-                self.walk.moving,
-                self.walk.reset,
-            );
+            let phase = self.walk.phase_name();
+            if phase != self.last_behavior {
+                eprintln!(
+                    "Behavior: {phase}; x={:.3}m, facing={:.1}deg",
+                    self.walk.x,
+                    self.walk.yaw.to_degrees()
+                );
+                self.last_behavior = phase;
+            }
+            self.renderer
+                .locomotion(crate::animation::Travel::from(&self.walk));
         }
         if self.frame.is_none() {
             self.walk = Walk::default();
-            self.renderer.locomotion(0.0, 0.0, 1.0, false, true);
+            self.renderer
+                .locomotion(crate::animation::Travel::default());
         }
         let scale = self.scale as f32;
         let viewport = [
@@ -322,6 +354,29 @@ impl State {
             width * scale,
             height * scale,
         ];
+        if let Some(enabled) = self.frame.as_ref().and_then(|frame| frame.foot_ik) {
+            self.renderer
+                .app
+                .world_mut()
+                .resource_mut::<crate::animation::Playback>()
+                .foot_ik = enabled;
+        }
+        let point = self.cursor.as_ref().and_then(|c| c.point()).map(|p| {
+            let (fx, fy) = self.frame.as_ref().map_or((0, 0), |f| (f.x, f.y));
+            let x = p.x - (self.output_origin.0 + fx) as f32 - self.walk.x * pixels_per_meter;
+            let y = p.y - (self.output_origin.1 + fy) as f32 - (self.size.1 as f32 - height);
+            [x / width * 2.0 - 1.0, y / height * 2.0 - 1.0]
+        });
+        if let Some(frame) = &self.frame {
+            let mut look = self
+                .renderer
+                .app
+                .world_mut()
+                .resource_mut::<crate::look::Look>();
+            look.enabled = frame.mouse_tracking.unwrap_or(true);
+            look.transition_seconds = frame.look_transition.unwrap_or(0.65);
+        }
+        self.renderer.look_at(point);
         self.renderer.update(self.started.elapsed().as_secs_f32())?;
         ensure!(
             self.frames > 0 || self.started.elapsed() < Duration::from_secs(90),

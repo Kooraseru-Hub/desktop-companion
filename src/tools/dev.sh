@@ -56,6 +56,9 @@ case "${1:-restart}" in
         if [[ "${1:-restart}" != start ]]; then
             (cd -- "$source_dir" && cargo build --locked --bin desktop-companion -j 4)
         fi
+        cmake -S "$source_dir/plasma" -B "$project_dir/build/plasma" -DCMAKE_BUILD_TYPE=Debug
+        cmake --build "$project_dir/build/plasma" --target companion-cursor -j 4
+        install -m 700 -- "$project_dir/build/plasma/companion-cursor" "$runtime_dir/companion-cursor"
         install -m 700 -- "$project_dir/build/target/debug/desktop-companion" "$runtime_dir/desktop-companion.next"
         stop
         mv -f -- "$runtime_dir/desktop-companion.next" "$binary"

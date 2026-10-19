@@ -8,3 +8,5 @@
 
 # Original animation generated from the tracked idle source.
 !/src/assets/idle.vrma
+# CC0 walking clip; provenance is recorded alongside it.
+!/src/assets/walk.vrma

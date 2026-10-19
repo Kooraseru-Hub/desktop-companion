@@ -91,18 +91,15 @@ Rust owns native presentation, humanoid playback, and foot IK. A narrow typed Lu
 
 Bevy was selected because its existing VRM loader covers the actual VRM 0 model and its headless render target can feed a native layer-shell surface. A custom avatar renderer is unnecessary for this milestone. `bevy_vrm1` targets VRM 1.0 and does not cover the supplied asset directly. Three.js would add a JavaScript subsystem; Godot remains a fallback if model fidelity or engine integration proves insufficient.
 
-## Idle animation
+## Animation and mouse tracking
 
-The default four-second idle is authored in `src/assets/idle.source.json`; regenerate its embedded VRMA with `(cd src && cargo run --locked --bin generate-idle)`. `src/app/clip.rs` reads binary, self-contained VRMA 1.0 humanoid rotation and hips translation tracks with STEP, LINEAR, and CUBICSPLINE interpolation. Playback loops using elapsed time and retargets the normalized humanoid motion onto the model. Expressions, look-at tracks, and general optional-bone compensation are not implemented.
+The active Mambo profile uses Mate-Engine idle/walk poses evaluated against her original rig, with native locomotion, directional transitions and idle head/eye tracking. It bypasses the experimental VRMA walk retargeting. The user-bound reference poses live in the animation library selected by `playback.json`; the companion has no Unity runtime dependency. The comparison workflow and its measured errors are documented in [LOCOMOTION_VALIDATION.md](src/LOCOMOTION_VALIDATION.md).
 
-```sh
-./build/target/debug/desktop-companion --animation /absolute/path/idle.vrma
-./build/target/debug/desktop-companion --render-only --time 1.5 --capture ./build/idle.png
-./build/target/debug/desktop-companion --no-foot-ik
-./build/target/debug/desktop-companion --tpose
-```
+The tray popup exposes **Follow mouse while idle** and **Look transition**. Tracking waits for locomotion to finish and blends in smoothly; controls apply live. KDE/KWin supplies global cursor position through the small Qt DBus helper, preserving the overlay's empty input region. This input adapter is currently KDE-specific.
 
-After animation sampling, an analytic two-bone solver plants idle feet and solves alternating walking stance/swing targets. A distance-driven procedural gait lifts swing feet and keeps stance feet fixed in world space. The camera follows the body while GPU presentation places it within the frame; the body reverses at its horizontal bounds. This is an initial IK gait with immediate turns, not a production walking clip. Terrain, hand targets, collision, and cloth/spring simulation remain future work. The idle has no third-party motion assets. Unity `.anim`, FBX, and BVH are not direct inputs; a permitted source clip must be converted to humanoid VRMA first. Identical Desktop Mate motions have not been obtained or verified.
+For models without the local reference profile, the authored fallback idle remains in `src/assets/idle.source.json` and the VRMA importer remains available. Optional foot IK corrects a sampled pose; it does not generate the active walk. Terrain, collisions, hand targets and spring/cloth simulation remain future work. General Unity `.anim`/`.me`, FBX, BVH and MMD imports are not implemented.
+
+Open `desktop-companion.code-workspace` to inspect the companion and the adjacent pinned Mate-Engine reference checkout together.
 
 ## Plasma tray controller
 
@@ -119,3 +116,7 @@ Spectacle uses isolated temporary settings and a temporary capture, which is del
 `~/.config/desktop-companionrc` persists the selected output, logical rectangle, and development helper path. The adapter publishes atomic frame updates to `$XDG_RUNTIME_DIR/desktop-companion/frame.json`; Rust validates and applies them while running. The renderer retains one bounded, click-through overlay surface. Frame dimensions influence avatar scale, horizontal travel bounds, and gait resets when a resize moves the boundary inward. The tray widget itself does not define the roaming surface geometry. Rust owns animation and rendering; C++ is confined to the native Plasma/Qt adapter. Luau behavior remains future work.
 
 One companion/controller is supported. Areas must fit on one connected output. Multi-output selection, hotplug recovery, multiple companions, and arbitrary desktop obstacle navigation are not implemented. Scale changes currently resample the fixed avatar render target. Local checks are recorded in [src/PLASMA_VALIDATION.md](src/PLASMA_VALIDATION.md).
+
+Animation import, user-library storage, commands and format support boundaries are documented in [ANIMATION_IMPORT.md](src/ANIMATION_IMPORT.md). The final product is Unity-free; Unity Editor tooling is development-only. General Unity Humanoid and MMD importing are not implemented yet; the local Mate profile uses development-evaluated original-rig poses. See the [package architecture](src/PACKAGES.md).
+
+The local Mate-Engine walk export and native playback checks are recorded in [LOCOMOTION_VALIDATION.md](src/LOCOMOTION_VALIDATION.md).

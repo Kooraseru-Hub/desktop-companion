@@ -1,8 +1,14 @@
 mod animation;
 mod clip;
+#[cfg(target_os = "linux")]
+mod cursor;
 mod frame;
 mod ik;
+mod look;
+mod mate;
 mod model;
+mod motions;
+mod packages;
 #[cfg(target_os = "linux")]
 mod present;
 mod render;
@@ -19,7 +25,10 @@ struct Options {
     render_only: bool,
     run_for: Option<std::time::Duration>,
     animation: Option<PathBuf>,
+    walk_animation: Option<PathBuf>,
     tpose: bool,
+    preview_walk: bool,
+    record_motion: Option<PathBuf>,
     foot_ik: bool,
     seconds: f32,
 }
@@ -31,8 +40,11 @@ fn options() -> Result<Options> {
         render_only: false,
         run_for: None,
         animation: None,
+        walk_animation: None,
         tpose: false,
-        foot_ik: true,
+        preview_walk: false,
+        record_motion: None,
+        foot_ik: false,
         seconds: 0.0,
     };
     let mut args = std::env::args_os().skip(1);
@@ -47,11 +59,28 @@ fn options() -> Result<Options> {
             Some("--animation") => {
                 options.animation = Some(
                     args.next()
-                        .context("--animation requires a VRMA path")?
+                        .context("--animation requires a file path or library ID")?
                         .into(),
                 )
             }
+            Some("--walk-animation") => {
+                options.walk_animation = Some(
+                    args.next()
+                        .context("--walk-animation requires a file path or library ID")?
+                        .into(),
+                );
+            }
             Some("--tpose") => options.tpose = true,
+            Some("--preview-walk") => options.preview_walk = true,
+            Some("--record-motion") => {
+                options.record_motion = Some(
+                    args.next()
+                        .context("--record-motion requires a directory")?
+                        .into(),
+                );
+                options.render_only = true;
+            }
+            Some("--foot-ik") => options.foot_ik = true,
             Some("--no-foot-ik") => options.foot_ik = false,
             Some("--time") => {
                 options.seconds = args
@@ -74,7 +103,7 @@ fn options() -> Result<Options> {
             }
             Some("--help" | "-h") => {
                 println!(
-                    "desktop-companion [--model FILE.vrm] [--animation FILE.vrma | --tpose] [--no-foot-ik] [--capture FILE.png] [--render-only --time SECONDS] [--run-for SECONDS]\nRun from the repository root. Stop with Ctrl+C or SIGTERM. Requires Wayland layer-shell; no window fallback."
+                    "desktop-companion --list-packages | --list-animations | --import-animation FILE ID | --set-walk-animation FILE_OR_ID\n desktop-companion [--model FILE.vrm] [--animation FILE_OR_ID | --tpose] [--walk-animation FILE_OR_ID] [--foot-ik | --no-foot-ik] [--capture FILE.png] [--render-only --time SECONDS] [--run-for SECONDS]\nRun from the repository root. Stop with Ctrl+C or SIGTERM. Requires Wayland layer-shell; no window fallback."
                 );
                 std::process::exit(0);
             }
@@ -82,13 +111,16 @@ fn options() -> Result<Options> {
         }
     }
     ensure!(
-        !options.render_only || options.capture.is_some(),
+        !options.render_only || options.capture.is_some() || options.record_motion.is_some(),
         "--render-only requires --capture"
     );
     Ok(options)
 }
 
 fn main() -> Result<()> {
+    if motions::command()? {
+        return Ok(());
+    }
     let options = options()?;
     #[cfg(target_os = "linux")]
     let host = if options.render_only {
@@ -101,26 +133,50 @@ fn main() -> Result<()> {
         options.render_only,
         "Desktop hosting is currently implemented for Linux Wayland only"
     );
-    let model = model::inspect(&options.model)?;
+    let model = packages::model(&options.model)?;
     let clip = if options.tpose {
         None
     } else {
-        let bytes = if let Some(path) = &options.animation {
-            std::fs::read(path).with_context(|| format!("reading animation {}", path.display()))?
+        Some(if let Some(path) = &options.animation {
+            motions::load(path)?
         } else {
-            include_bytes!("../assets/idle.vrma").to_vec()
-        };
-        Some(clip::Clip::from_bytes(&bytes)?)
+            clip::Clip::from_bytes(include_bytes!("../assets/idle.vrma"))?
+        })
     };
-    if options.render_only {
-        let pixels = render::avatar(model, clip, options.foot_ik, options.seconds)?;
+    if let Some(directory) = options.record_motion {
+        render::record_motion(model, clip, &directory)?;
+    } else if options.render_only {
+        let pixels = render::avatar(
+            model,
+            clip,
+            options.foot_ik,
+            options.seconds,
+            options.preview_walk,
+        )?;
         if let Some(path) = options.capture {
             pixels
                 .save(&path)
                 .with_context(|| format!("saving {}", path.display()))?;
         }
     } else {
-        let renderer = render::Renderer::new(model, clip, options.foot_ik)?;
+        let mut renderer = render::Renderer::new(model, clip, options.foot_ik)?;
+        let walk_animation = options
+            .walk_animation
+            .or(motions::selection()?.walk.map(PathBuf::from));
+        if let Some(path) = walk_animation
+            && renderer
+                .app
+                .world()
+                .resource::<animation::Playback>()
+                .reference
+                .is_none()
+        {
+            renderer
+                .app
+                .world_mut()
+                .resource_mut::<animation::Playback>()
+                .walk_clip = motions::load(&path)?;
+        }
         #[cfg(target_os = "linux")]
         if let Some(host) = host {
             host.show(renderer, options.run_for, options.capture)?;

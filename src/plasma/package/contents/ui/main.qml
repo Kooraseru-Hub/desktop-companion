@@ -67,6 +67,28 @@ PlasmoidItem {
                 onValueModified: controller.setArea(Qt.rect(controller.area.x, controller.area.y, controller.area.width, value))
             }
         }
+        PlasmaComponents.Switch {
+            text: i18n("Follow mouse while idle")
+            checked: controller.mouseTracking
+            onToggled: controller.setMouseTracking(checked)
+        }
+        RowLayout {
+            enabled: controller.mouseTracking
+            PlasmaComponents.Label { text: i18n("Look transition:") }
+            PlasmaComponents.SpinBox {
+                from: 2; to: 30; stepSize: 1
+                value: Math.round(controller.lookTransition * 10)
+                textFromValue: function(value, locale) { return i18n("%1 s", Number(value / 10).toLocaleString(locale, 'f', 1)); }
+                onValueModified: controller.setLookTransition(value / 10)
+            }
+        }
+        PlasmaComponents.Switch {
+            text: i18n("Foot ground IK")
+            checked: controller.footIk
+            onToggled: controller.setFootIk(checked)
+            PlasmaComponents.ToolTip.text: i18n("Apply ground correction after the walking animation")
+            PlasmaComponents.ToolTip.visible: hovered
+        }
         Kirigami.InlineMessage {
             Layout.fillWidth: true
             visible: controller.error.length > 0
