@@ -69,7 +69,7 @@ Inspect `build/wayland.log` for `get_layer_surface`, overlay layer `3`, `set_key
 
 The existing VS Code Luau extension supplies its language server on this machine. Its `bin/server analyze --platform=standard --settings=.luau-lsp/settings.json` command can validate future Luau files. `.luaurc` enables strict typing, all lint categories, and type/lint errors. There is no application Luau to validate yet.
 
-The initial static milestone is recorded in [src/VALIDATION.md](src/VALIDATION.md); current animation checks are in [src/ANIMATION_VALIDATION.md](src/ANIMATION_VALIDATION.md).
+The initial static milestone is recorded in [src/VALIDATION.md](src/VALIDATION.md); current animation checks are in [src/ANIMATION_VALIDATION.md](src/ANIMATION_VALIDATION.md). Memory measurements and the first reduction are recorded in [src/MEMORY_VALIDATION.md](src/MEMORY_VALIDATION.md).
 
 ## Limits and next step
 
