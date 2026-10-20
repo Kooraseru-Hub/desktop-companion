@@ -1,8 +1,13 @@
 //! User-selected logical output coordinates; never inferred as the whole desktop.
+#[cfg(target_os = "linux")]
 use anyhow::{Result, ensure};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+#[cfg(target_os = "linux")]
+use serde::Serialize;
+#[cfg(target_os = "linux")]
 use std::path::PathBuf;
 
+#[cfg(target_os = "linux")]
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Frame {
     pub output: String,
@@ -18,6 +23,7 @@ pub struct Frame {
     #[serde(default)]
     pub look_transition: Option<f32>,
 }
+#[cfg(target_os = "linux")]
 impl Frame {
     pub fn validate(&self) -> Result<()> {
         ensure!(
@@ -39,12 +45,14 @@ impl Frame {
         );
         Ok(())
     }
+    #[cfg(target_os = "linux")]
     pub fn path() -> Option<PathBuf> {
         Some(
             PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?)
                 .join("desktop-companion/frame.json"),
         )
     }
+    #[cfg(target_os = "linux")]
     pub fn read() -> Result<Option<Self>> {
         let Some(path) = Self::path() else {
             return Ok(None);

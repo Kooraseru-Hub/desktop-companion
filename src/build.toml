@@ -1,13 +1,15 @@
 # Application build dependencies, compiler and outputs are source-owned.
-# The source container builds both Rust and Plasma without a running desktop.
+# Linux uses a source container. Windows builds the native Rust host on MSVC.
 [build]
 runner = "ubuntu-24.04"
 matrix = [
     { name = "linux-x64", runner = "ubuntu-24.04" },
     { name = "linux-arm64", runner = "ubuntu-24.04-arm" },
+    { name = "windows-x64", runner = "windows-2025", profile = "rust", rust_version = "1.98.0", msvc_arch = "x64" },
+    { name = "windows-arm64", runner = "windows-11-arm", profile = "rust", rust_version = "1.98.0", msvc_arch = "arm64" },
 ]
 commands = [["bash", "src/ci/build.sh"]]
-package_paths = ["build/bin", "build/plasma/package"]
+package_paths = ["build/distribution"]
 
 [images]
 enabled = false

@@ -1,3 +1,8 @@
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 mod animation;
 mod clip;
 #[cfg(target_os = "linux")]
@@ -15,12 +20,16 @@ mod render;
 mod skin;
 #[cfg(target_os = "linux")]
 mod wayland;
+#[cfg(target_os = "windows")]
+mod windows;
 
 use anyhow::{Context, Result, bail, ensure};
 use std::path::PathBuf;
 
 struct Options {
     model: PathBuf,
+    #[cfg(target_os = "windows")]
+    model_explicit: bool,
     capture: Option<PathBuf>,
     render_only: bool,
     run_for: Option<std::time::Duration>,
@@ -30,12 +39,16 @@ struct Options {
     preview_walk: bool,
     record_motion: Option<PathBuf>,
     foot_ik: bool,
+    #[cfg(target_os = "windows")]
+    foot_ik_explicit: bool,
     seconds: f32,
 }
 
 fn options() -> Result<Options> {
     let mut options = Options {
         model: PathBuf::from("mambo.vrm"),
+        #[cfg(target_os = "windows")]
+        model_explicit: false,
         capture: None,
         render_only: false,
         run_for: None,
@@ -45,13 +58,19 @@ fn options() -> Result<Options> {
         preview_walk: false,
         record_motion: None,
         foot_ik: false,
+        #[cfg(target_os = "windows")]
+        foot_ik_explicit: false,
         seconds: 0.0,
     };
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--model") => {
-                options.model = args.next().context("--model requires a path")?.into()
+                options.model = args.next().context("--model requires a path")?.into();
+                #[cfg(target_os = "windows")]
+                {
+                    options.model_explicit = true;
+                }
             }
             Some("--capture") => {
                 options.capture = Some(args.next().context("--capture requires a PNG path")?.into())
@@ -80,8 +99,20 @@ fn options() -> Result<Options> {
                 );
                 options.render_only = true;
             }
-            Some("--foot-ik") => options.foot_ik = true,
-            Some("--no-foot-ik") => options.foot_ik = false,
+            Some("--foot-ik") => {
+                options.foot_ik = true;
+                #[cfg(target_os = "windows")]
+                {
+                    options.foot_ik_explicit = true;
+                }
+            }
+            Some("--no-foot-ik") => {
+                options.foot_ik = false;
+                #[cfg(target_os = "windows")]
+                {
+                    options.foot_ik_explicit = true;
+                }
+            }
             Some("--time") => {
                 options.seconds = args
                     .next()
@@ -103,7 +134,7 @@ fn options() -> Result<Options> {
             }
             Some("--help" | "-h") => {
                 println!(
-                    "desktop-companion --list-packages | --list-animations | --import-animation FILE ID | --set-walk-animation FILE_OR_ID\n desktop-companion [--model FILE.vrm] [--animation FILE_OR_ID | --tpose] [--walk-animation FILE_OR_ID] [--foot-ik | --no-foot-ik] [--capture FILE.png] [--render-only --time SECONDS] [--run-for SECONDS]\nRun from the repository root. Stop with Ctrl+C or SIGTERM. Requires Wayland layer-shell; no window fallback."
+                    "desktop-companion --list-packages | --list-animations | --import-animation FILE ID | --set-walk-animation FILE_OR_ID\n desktop-companion [--model FILE.vrm] [--animation FILE_OR_ID | --tpose] [--walk-animation FILE_OR_ID] [--foot-ik | --no-foot-ik] [--capture FILE.png] [--render-only --time SECONDS] [--run-for SECONDS]\nWindows: native notification-area controls and click-through overlay. Linux: Wayland layer-shell. --windows-host-check exercises hidden Windows host setup without GPU/model requirements."
                 );
                 std::process::exit(0);
             }
@@ -118,17 +149,29 @@ fn options() -> Result<Options> {
 }
 
 fn main() -> Result<()> {
+    #[cfg(target_os = "windows")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--windows-host-check")) {
+        ensure!(
+            std::env::args_os().len() == 2,
+            "--windows-host-check takes no arguments"
+        );
+        return companion_windows_host::probe();
+    }
     if motions::command()? {
         return Ok(());
     }
     let options = options()?;
+    #[cfg(target_os = "windows")]
+    if !options.render_only {
+        return windows::run(options);
+    }
     #[cfg(target_os = "linux")]
     let host = if options.render_only {
         None
     } else {
         Some(wayland::Host::connect()?)
     };
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     ensure!(
         options.render_only,
         "Desktop hosting is currently implemented for Linux Wayland only"

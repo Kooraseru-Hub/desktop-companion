@@ -1570,6 +1570,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "companion-windows-host"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "windows-sys",
+]
+
+[[package]]
 name = "concurrent-queue"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1758,6 +1766,7 @@ dependencies = [
  "calloop",
  "calloop-wayland-source",
  "companion-wayland-gpu",
+ "companion-windows-host",
  "gltf",
  "image",
  "serde",

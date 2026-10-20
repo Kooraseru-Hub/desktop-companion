@@ -1,10 +1,53 @@
 # Desktop Companion
 
-A VRM desktop companion hosted by KDE Plasma's Wayland compositor. The supplied local `mambo.vrm` plays an original idle and walks inside a selected roaming frame using two-bone foot IK. No conventional application window or scripting runtime is created.
+A VRM desktop companion with native Windows and KDE Plasma/Wayland hosts. The renderer plays idle and walking animations in a transparent, click-through overlay. Native tray controls manage the companion without a conventional application window or scripting runtime.
 
 ## Build and launch
 
-Requires Rust/Cargo and a GPU supported by Bevy/wgpu. Desktop presentation requires a live Wayland compositor exposing `zwlr_layer_shell_v1` and a compatible GPU surface with premultiplied alpha. Linux/KDE is the initial platform host; Windows and macOS hosts are not implemented.
+Requires Rust/Cargo and a GPU supported by Bevy/wgpu. Linux presentation requires a live Wayland compositor exposing `zwlr_layer_shell_v1` and a compatible GPU surface with premultiplied alpha. Windows uses native notification-area and layered-window APIs. macOS hosting is not implemented.
+
+## Windows
+
+Build with Rust 1.98 and the Visual Studio C++ build tools for your native architecture:
+
+```powershell
+cargo build --locked --manifest-path src/Cargo.toml --bin desktop-companion
+./src/target/debug/desktop-companion.exe
+```
+
+These commands run from the repository root. Open **Desktop Companion** in the
+Windows notification area, including its overflow panel if Windows places it there.
+**Choose VRM model...** opens the native file picker. The menu also controls visibility,
+cursor tracking, foot IK, optional roaming and exit. With no model selected the
+process stays idle in the tray. Release builds use the Windows GUI subsystem and
+do not create a console window. No service, startup entry or administrator privilege
+is required.
+
+Windows controller settings live in `%LOCALAPPDATA%/desktop-companion/settings.json`.
+A model replacement commits only after the candidate produces a visible, transparent
+frame; a recoverable load failure leaves the previous avatar active. The default
+position is the bottom-right of the primary monitor's work area. Roaming that work
+area requires explicitly enabling **Roam primary monitor work area**. Windows region
+selection and a Quick Settings panel are not implemented.
+
+The overlay never activates or accepts input. Unlike the Linux GPU presenter,
+the initial Windows presenter uses one bounded GPU readback at a time and uploads
+premultiplied BGRA through `UpdateLayeredWindow`. This is a functional baseline,
+not a zero-copy Windows compositor. It resamples the fixed 480-by-560 render target
+for monitor DPI. Actual avatar/GPU behavior still requires a permitted local VRM
+model; none is distributed with the executable.
+
+Direct3D 12 is the Windows default. `WGPU_BACKEND` remains available for explicit
+backend diagnostics. On the tested Adreno GPU, Vulkan's 128 MiB storage-binding
+limit cannot accommodate Mambo's morph buffer; that is a render error, not skipped
+coverage. See [Windows validation](src/WINDOWS_VALIDATION.md) for measured checks.
+
+`--windows-host-check` exercises hidden native window creation, bitmap upload and
+cleanup without showing an overlay, opening menus, taking focus or requiring a GPU.
+It validates native host plumbing, not avatar rendering. `--run-for SECONDS` also
+bounds an ordinary Windows tray session.
+
+## Linux
 
 For local development, run from the repository root:
 
@@ -44,6 +87,8 @@ The personal test model and rendered captures are Git-ignored. The model metadat
 - `src/app/model.rs`: container inspection, bounds, and VRM 0 rest-pose checks.
 - `src/app/render.rs`: headless Bevy, `bevy_vrm`, MToon, orthographic camera, transparent GPU render target, and readback with correct linear/sRGB alpha conversion.
 - `src/app/wayland.rs`: native Smithay layer-shell host and event-driven presentation.
+- `src/app/windows.rs`: Windows controller and render lifecycle.
+- `src/platform/windows-host/`: isolated Windows FFI, tray controls and layered presentation.
 - `src/app/skin.rs`: in-memory compaction of unused skin joints to fit Bevy’s per-skin GPU limit.
 - `src/tests/`: presentation-format contract fixtures.
 - `src/tools/dev.sh`: build and manage the temporary per-user development instance.
@@ -131,10 +176,11 @@ The local Mate-Engine walk export and native playback checks are recorded in [LO
 
 This repository follows the [template architecture](.kero/data/contracts/repository/template-architecture.md).
 Application dependencies, both native build systems and compiler/environment choices
-remain under `src/`. `src/build.toml` selects Linux x64 and ARM64 builds; its commands
-use the source-owned `src/ci/Dockerfile` to run formatting, unit tests, Clippy, Rust
-compilation and Plasma compilation without starting a compositor. Exported artifacts
-live under `build/`; the personal test model is excluded from the build context.
+remain under `src/`. `src/build.toml` selects Linux and Windows x64 and ARM64 builds.
+Linux uses the source-owned `src/ci/Dockerfile`; Windows uses `src/ci/windows.ps1`
+on native MSVC runners. Both run formatting, unit tests, Clippy and compilation;
+Linux also builds Plasma. Exported artifacts live under `build/distribution/`;
+the personal test model is excluded from the build context.
 See [the application CI instructions](src/ci/README.md).
 
 `.github/workflows/ci.yml` owns validation, artifact generation, evidence and gated
@@ -147,4 +193,5 @@ The optional **Template conformance** workflow reads the current upstream contra
 and reports structural drift independently of CI. Remove
 `.github/workflows/template.yml` to opt out. A passing structural assessment does
 not establish compositor behavior, GPU rendering or native platform support.
-Windows and macOS desktop hosts remain unsupported.
+macOS desktop hosting remains unsupported. A build or hidden-host check does not
+establish visual GPU acceptance on either supported platform.

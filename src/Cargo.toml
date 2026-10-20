@@ -33,6 +33,9 @@ wayland-client = "0.31"
 calloop = { version = "0.14", features = ["signals"] }
 calloop-wayland-source = "0.4"
 
+[target.'cfg(target_os = "windows")'.dependencies]
+companion-windows-host = { path = "platform/windows-host" }
+
 [profile.dev]
 debug = 0
 

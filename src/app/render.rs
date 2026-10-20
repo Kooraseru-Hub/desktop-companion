@@ -54,10 +54,22 @@ impl Renderer {
         // Reserve room for animated poses beyond the rest-pose bounds.
         let vertical =
             (model.extent.y * 1.28).max(model.extent.x * HEIGHT as f32 / WIDTH as f32 * 1.28);
+        let gpu = bevy::render::settings::WgpuSettings::default();
+        #[cfg(target_os = "windows")]
+        let gpu = bevy::render::settings::WgpuSettings {
+            // Prefer the native Windows backend. Adreno's Vulkan storage-binding
+            // limit is too small for some VRM morph buffers. Keep explicit user overrides.
+            backends: Some(wgpu::Backends::from_env().unwrap_or(wgpu::Backends::DX12)),
+            ..gpu
+        };
         let mut app = App::new();
         app.insert_resource(ClearColor(Color::NONE))
             .add_plugins(
                 DefaultPlugins
+                    .set(bevy::render::RenderPlugin {
+                        render_creation: gpu.into(),
+                        ..default()
+                    })
                     .set(AssetPlugin {
                         file_path: model
                             .path
@@ -89,7 +101,14 @@ impl Renderer {
                 ready_frames: 0,
                 pipelines_ready: false,
                 enabled: false,
-            });
+            })
+            .insert_resource(bevy::render::error_handler::RenderErrorHandler(
+                |error, world, _| {
+                    world.resource_mut::<Capture>().result =
+                        Some(Err(format!("GPU rendering failed: {}", error.description)));
+                    bevy::render::error_handler::RenderErrorPolicy::StopRendering
+                },
+            ));
         let animated = clip.is_some();
         let mut playback = crate::animation::Playback::new(clip, foot_ik);
         if let Some(path) = crate::motions::selection()?.mate_reference {
@@ -271,6 +290,7 @@ impl Renderer {
         self.app.world().resource::<Capture>().ready_frames >= 20
     }
 
+    #[cfg(target_os = "linux")]
     pub fn source_view(&self) -> Option<bevy::render::render_resource::TextureView> {
         let handle = self.app.world().resource::<Capture>().image.as_ref()?;
         self.app
@@ -394,23 +414,35 @@ fn request_capture(
 #[derive(bevy::prelude::Component)]
 struct SkinReady;
 
+type SkinSource<'a> = (
+    bevy::prelude::Entity,
+    &'a mut Mesh3d,
+    Option<&'a mut SkinnedMesh>,
+    Option<&'a bevy_shader_mtoon::OutlineSync>,
+);
+
 fn prepare_skins(
     mut commands: Commands,
-    mut skins: Query<
-        (bevy::prelude::Entity, &mut Mesh3d, Option<&mut SkinnedMesh>),
-        bevy::prelude::Without<SkinReady>,
-    >,
+    mut skins: Query<SkinSource<'_>, bevy::prelude::Without<SkinReady>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
     mut capture: ResMut<Capture>,
 ) {
-    for (entity, mut mesh_handle, skin) in &mut skins {
+    for (entity, mut mesh_handle, skin, outline) in &mut skins {
+        // MToon's outline system reads vertex attributes on subsequent updates.
+        // Its sources must retain MAIN_WORLD data even after GPU extraction.
+        let usage = if outline.is_some() {
+            bevy::asset::RenderAssetUsages::MAIN_WORLD
+                | bevy::asset::RenderAssetUsages::RENDER_WORLD
+        } else {
+            bevy::asset::RenderAssetUsages::RENDER_WORLD
+        };
         let Some(mut skin) = skin.filter(|skin| skin.joints.len() > 256) else {
             // Rigid meshes and already-small skins use their original geometry.
             let Some(mut mesh) = meshes.get_mut(&mesh_handle.0) else {
                 continue;
             };
-            mesh.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
+            mesh.asset_usage = usage;
             commands.entity(entity).insert(SkinReady);
             continue;
         };
@@ -423,9 +455,9 @@ fn prepare_skins(
         match crate::skin::compact(mesh, &skin, poses) {
             Ok(mut compact) => {
                 // Skin indices/bounds are finalized before extraction. Animation
-                // updates bones, so retaining these large morph/vertex arrays in
-                // the main world serves no purpose after their GPU upload.
-                compact.mesh.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
+                // updates bones. Only CPU consumers such as MToon outline
+                // generation require the geometry to survive GPU extraction.
+                compact.mesh.asset_usage = usage;
                 eprintln!(
                     "Compacted skin: {} -> {} referenced joints (geometry and weights unchanged)",
                     skin.joints.len(),
@@ -502,85 +534,107 @@ mod preparation_tests {
     }
 
     #[test]
-    fn preparation_uploads_only_drawn_meshes_and_preserves_morphs_without_cpu_copies() {
+    fn preparation_preserves_cpu_geometry_only_for_outline_sources() {
         let fixture: Fixture =
             serde_json::from_str(include_str!("../tests/mesh-preparation.json")).unwrap();
-        for case in fixture.cases {
-            let mut app = App::new();
-            app.init_resource::<Assets<Mesh>>()
-                .init_resource::<Assets<SkinnedMeshInverseBindposes>>()
-                .insert_resource(Capture {
-                    image: None,
-                    model: Handle::default(),
-                    result: None,
-                    requested: false,
-                    ready_frames: 0,
-                    pipelines_ready: false,
-                    enabled: false,
-                })
-                .add_systems(Update, prepare_skins);
-            let mut mesh = Mesh::new(
-                PrimitiveTopology::TriangleList,
-                RenderAssetUsages::MAIN_WORLD,
-            );
-            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, fixture.positions.clone());
-            mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, fixture.weights.clone());
-            mesh.insert_attribute(
-                Mesh::ATTRIBUTE_JOINT_INDEX,
-                bevy::mesh::VertexAttributeValues::Uint16x4(vec![case.indices]),
-            );
-            mesh.set_morph_targets(vec![MorphAttributes::new(
-                Vec3::from_array(fixture.morph_position),
-                Vec3::ZERO,
-                Vec3::ZERO,
-            )]);
-            let original = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);
-            let entity = app.world_mut().spawn(Mesh3d(original.clone())).id();
-            if case.joints > 0 {
-                let joints = (0..case.joints)
-                    .map(|_| app.world_mut().spawn_empty().id())
-                    .collect();
-                let bindposes = app
-                    .world_mut()
-                    .resource_mut::<Assets<SkinnedMeshInverseBindposes>>()
-                    .add(SkinnedMeshInverseBindposes::from(vec![
-                        Mat4::IDENTITY;
-                        case.joints
-                    ]));
-                app.world_mut().entity_mut(entity).insert(SkinnedMesh {
-                    joints,
-                    inverse_bindposes: bindposes,
-                });
-            }
-            app.update();
-            let world = app.world_mut();
-            assert!(world.resource::<Capture>().result.is_none());
-            let drawn = world.entity(entity).get::<Mesh3d>().unwrap().0.clone();
-            assert_eq!(drawn.id() != original.id(), case.replacement);
-            let mut meshes = world.resource_mut::<Assets<Mesh>>();
-            if case.replacement {
-                assert_eq!(
-                    meshes.get(&original).unwrap().asset_usage,
+        for case in &fixture.cases {
+            for outline in [false, true] {
+                let mut app = App::new();
+                app.init_resource::<Assets<Mesh>>()
+                    .init_resource::<Assets<SkinnedMeshInverseBindposes>>()
+                    .insert_resource(Capture {
+                        image: None,
+                        model: Handle::default(),
+                        result: None,
+                        requested: false,
+                        ready_frames: 0,
+                        pipelines_ready: false,
+                        enabled: false,
+                    })
+                    .add_systems(Update, prepare_skins);
+                let mut mesh = Mesh::new(
+                    PrimitiveTopology::TriangleList,
                     RenderAssetUsages::MAIN_WORLD,
-                    "an original replaced mesh must never allocate unused GPU buffers"
                 );
+                mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, fixture.positions.clone());
+                mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, fixture.weights.clone());
+                mesh.insert_attribute(
+                    Mesh::ATTRIBUTE_JOINT_INDEX,
+                    bevy::mesh::VertexAttributeValues::Uint16x4(vec![case.indices]),
+                );
+                mesh.set_morph_targets(vec![MorphAttributes::new(
+                    Vec3::from_array(fixture.morph_position),
+                    Vec3::ZERO,
+                    Vec3::ZERO,
+                )]);
+                let original = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);
+                let entity = app.world_mut().spawn(Mesh3d(original.clone())).id();
+                if outline {
+                    app.world_mut()
+                        .entity_mut(entity)
+                        .insert(bevy_shader_mtoon::OutlineSync);
+                }
+                if case.joints > 0 {
+                    let joints = (0..case.joints)
+                        .map(|_| app.world_mut().spawn_empty().id())
+                        .collect();
+                    let bindposes = app
+                        .world_mut()
+                        .resource_mut::<Assets<SkinnedMeshInverseBindposes>>()
+                        .add(SkinnedMeshInverseBindposes::from(vec![
+                            Mat4::IDENTITY;
+                            case.joints
+                        ]));
+                    app.world_mut().entity_mut(entity).insert(SkinnedMesh {
+                        joints,
+                        inverse_bindposes: bindposes,
+                    });
+                }
+                app.update();
+                let world = app.world_mut();
+                assert!(world.resource::<Capture>().result.is_none());
+                let drawn = world.entity(entity).get::<Mesh3d>().unwrap().0.clone();
+                assert_eq!(drawn.id() != original.id(), case.replacement);
+                let mut meshes = world.resource_mut::<Assets<Mesh>>();
+                if case.replacement {
+                    assert_eq!(
+                        meshes.get(&original).unwrap().asset_usage,
+                        RenderAssetUsages::MAIN_WORLD,
+                        "an original replaced mesh must never allocate unused GPU buffers"
+                    );
+                }
+                let mut mesh = meshes.get_mut(&drawn).unwrap();
+                assert_eq!(
+                    mesh.asset_usage,
+                    if outline {
+                        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD
+                    } else {
+                        RenderAssetUsages::RENDER_WORLD
+                    }
+                );
+                if outline {
+                    assert!(mesh.attribute(Mesh::ATTRIBUTE_POSITION).is_some());
+                    assert_eq!(
+                        mesh.morph_targets().unwrap()[0].position,
+                        Vec3::from_array(fixture.morph_position)
+                    );
+                } else {
+                    let gpu = mesh.take_gpu_data().unwrap();
+                    assert!(
+                        mesh.try_morph_targets().is_err(),
+                        "ordinary meshes release CPU geometry on extraction"
+                    );
+                    assert_eq!(
+                        gpu.morph_targets().unwrap()[0].position,
+                        Vec3::from_array(fixture.morph_position)
+                    );
+                }
             }
-            let mut mesh = meshes.get_mut(&drawn).unwrap();
-            assert_eq!(mesh.asset_usage, RenderAssetUsages::RENDER_WORLD);
-            let gpu = mesh.take_gpu_data().unwrap();
-            assert!(
-                mesh.try_morph_targets().is_err(),
-                "CPU morph arrays must be released after extraction"
-            );
-            assert_eq!(
-                gpu.morph_targets().unwrap()[0].position,
-                Vec3::from_array(fixture.morph_position)
-            );
         }
     }
 }
 
-/// Deterministic visual regression recording; readbacks are confined to this tool.
+/// Deterministic visual regression recording using explicit GPU readbacks.
 pub fn record_motion(
     model: Model,
     clip: Option<crate::animation::Clip>,
