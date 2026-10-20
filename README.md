@@ -99,7 +99,13 @@ The tray popup exposes **Follow mouse while idle** and **Look transition**. Trac
 
 For models without the local reference profile, the authored fallback idle remains in `src/assets/idle.source.json` and the VRMA importer remains available. Optional foot IK corrects a sampled pose; it does not generate the active walk. Terrain, collisions, hand targets and spring/cloth simulation remain future work. General Unity `.anim`/`.me`, FBX, BVH and MMD imports are not implemented.
 
-Open `desktop-companion.code-workspace` to inspect the companion and the adjacent pinned Mate-Engine reference checkout together.
+Open `desktop-companion.code-workspace` to inspect the companion and the adjacent
+[Mate-Engine upstream source](https://github.com/shinyflvre/Mate-Engine) together.
+The **Mate-Engine (reference)** folder maps to `../Mate-Engine`, an independent Git
+checkout with that upstream as `origin`. Its sparse checkout includes source and
+project configuration while leaving large binary assets out. It is development
+reference material, not an application dependency or redistributed content. This
+checkout does not change the historical animation-validation baseline.
 
 ## Plasma tray controller
 
