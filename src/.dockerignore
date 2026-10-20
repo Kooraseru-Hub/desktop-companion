@@ -1,0 +1,7 @@
+target
+.git
+**/*.vrm
+**/*.vrma
+!assets/idle.vrma
+!assets/walk.vrma
+tools/unity-reference

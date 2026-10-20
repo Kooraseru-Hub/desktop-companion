@@ -1,0 +1,83 @@
+{
+  "package": {
+    "cases": {
+      "root": "build/tests/package",
+      "files": {
+        "example.txt": "template integration fixture\n"
+      },
+      "commands": []
+    }
+  },
+  "toolchains": {
+    "cases": {
+      "root": "build/tests/toolchains",
+      "files": {
+        "rust/Cargo.toml": "[package]\nname = \"template-toolchain-fixture\"\nversion = \"0.0.0\"\nedition = \"2021\"\n",
+        "rust/src/main.rs": "fn main() {\n    println!(\"Rust toolchain fixture passed\");\n}\n",
+        "cpp/CMakeLists.txt": "cmake_minimum_required(VERSION 3.20)\nproject(template_toolchain_fixture LANGUAGES CXX)\nadd_executable(fixture main.cpp)\n",
+        "cpp/main.cpp": "#include <iostream>\nint main() {\n    std::cout << \"C++ toolchain fixture passed\\n\";\n    return 0;\n}\n"
+      },
+      "commands": [
+        {
+          "argv": [
+            "cargo",
+            "run",
+            "--manifest-path",
+            "{root}/rust/Cargo.toml",
+            "--target-dir",
+            "build/cargo"
+          ],
+          "code": 0,
+          "stdout_contains": "Rust toolchain fixture passed"
+        },
+        {
+          "argv": [
+            "cmake",
+            "-S",
+            "{root}/cpp",
+            "-B",
+            "{root}/cmake"
+          ],
+          "code": 0
+        },
+        {
+          "argv": [
+            "cmake",
+            "--build",
+            "{root}/cmake",
+            "--config",
+            "Release"
+          ],
+          "code": 0
+        },
+        {
+          "argv": [
+            "{root}/cmake/fixture"
+          ],
+          "windows_argv": [
+            "{root}/cmake/Release/fixture.exe"
+          ],
+          "code": 0,
+          "stdout_contains": "C++ toolchain fixture passed"
+        }
+      ]
+    }
+  },
+  "native": {
+    "cases": [
+      {
+        "name": "selected checkout relative executable",
+        "argv": [
+          "build/source-lune",
+          "--version"
+        ],
+        "windows_argv": [
+          "build/source-lune.exe",
+          "--version"
+        ],
+        "code": 0,
+        "stdout_contains": "lune"
+      }
+    ]
+  }
+}

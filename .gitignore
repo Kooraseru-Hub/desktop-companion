@@ -10,3 +10,11 @@
 !/src/assets/idle.vrma
 # CC0 walking clip; provenance is recorded alongside it.
 !/src/assets/walk.vrma
+
+# Infrastructure caches and local tooling.
+/.cache/
+__pycache__/
+*.nonce
+.env
+.env.*
+!.env.example

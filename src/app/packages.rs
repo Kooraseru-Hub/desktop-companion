@@ -1,24 +1,30 @@
-//! Common package entry points; built-ins use the same descriptor/dispatch path.
+//! Application-owned importer API and trusted bundled capability registrations.
 use crate::{clip::Clip, model::Model};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::{collections::HashSet, path::Path};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Model,
     Motion,
 }
-#[derive(Deserialize, Serialize)]
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Entry {
+    pub mode: String,
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Descriptor {
-    pub api_version: u32,
     pub id: String,
-    pub version: String,
-    pub kind: Kind,
-    pub extensions: Vec<String>,
-    pub entry: String,
+    pub provides: Vec<String>,
+    pub requires: Vec<String>,
+    pub permissions: Vec<String>,
+    pub entry: Entry,
 }
 
 pub trait ModelPackage {
@@ -40,52 +46,189 @@ impl MotionPackage for Vrma {
     }
 }
 
-pub fn descriptors() -> Result<Vec<Descriptor>> {
-    let packages: Vec<Descriptor> = [
-        include_str!("../packages/vrm/package.json"),
-        include_str!("../packages/vrma/package.json"),
-    ]
-    .into_iter()
-    .map(serde_json::from_str)
-    .collect::<std::result::Result<_, _>>()?;
-    for package in &packages {
-        ensure!(package.api_version == 1, "unsupported package API");
-        ensure!(!package.extensions.is_empty(), "package has no file types");
-    }
-    Ok(packages)
+type ModelImporter = fn(&Path) -> Result<Model>;
+type MotionImporter = fn(&[u8]) -> Result<Clip>;
+
+struct Registration {
+    descriptor: Descriptor,
+    name: &'static str,
+    capability: &'static str,
+    kind: Kind,
+    extensions: &'static [&'static str],
+    model: Option<ModelImporter>,
+    motion: Option<MotionImporter>,
 }
 
-fn select(path: &Path, kind: Kind) -> Result<Option<Descriptor>> {
-    let extension = path.extension().and_then(|s| s.to_str()).unwrap_or("");
-    let mut candidates = descriptors()?.into_iter().filter(|p| {
-        p.kind == kind
-            && p.extensions
+impl Registration {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.descriptor.id.trim().is_empty(),
+            "empty plugin identifier"
+        );
+        ensure!(
+            self.descriptor.entry.mode == "builtin",
+            "unsupported execution mode"
+        );
+        ensure!(
+            self.descriptor.entry.name == self.name,
+            "unregistered built-in entry"
+        );
+        ensure!(
+            self.descriptor.provides == [self.capability],
+            "capability does not match host API"
+        );
+        ensure!(
+            self.descriptor.requires.is_empty(),
+            "unavailable required capability"
+        );
+        ensure!(
+            self.descriptor.permissions.is_empty(),
+            "plugin permission is not authorized"
+        );
+        ensure!(
+            !self.extensions.is_empty(),
+            "registration has no file types"
+        );
+        ensure!(
+            match self.kind {
+                Kind::Model => self.model.is_some() && self.motion.is_none(),
+                Kind::Motion => self.motion.is_some() && self.model.is_none(),
+            },
+            "registration does not implement its declared API"
+        );
+        Ok(())
+    }
+}
+
+fn registrations() -> Result<Vec<Registration>> {
+    // Only application-controlled registrations establish built-in authority.
+    // No descriptor from an installed directory is loaded or executed here.
+    let registrations = vec![
+        Registration {
+            descriptor: serde_json::from_str(include_str!("../plugins/builtin/vrm/plugin.json"))?,
+            name: "vrm",
+            capability: "model.import.vrm",
+            kind: Kind::Model,
+            extensions: &["vrm"],
+            model: Some(|path| Vrm.import_model(path)),
+            motion: None,
+        },
+        Registration {
+            descriptor: serde_json::from_str(include_str!("../plugins/builtin/vrma/plugin.json"))?,
+            name: "vrma",
+            capability: "motion.import.vrma",
+            kind: Kind::Motion,
+            extensions: &["vrma"],
+            model: None,
+            motion: Some(|bytes| Vrma.import_motion(bytes)),
+        },
+    ];
+    let mut identifiers = HashSet::new();
+    for registration in &registrations {
+        registration.validate()?;
+        ensure!(
+            identifiers.insert(registration.descriptor.id.clone()),
+            "duplicate plugin identifier"
+        );
+    }
+    Ok(registrations)
+}
+
+pub fn descriptors() -> Result<Vec<Descriptor>> {
+    Ok(registrations()?
+        .into_iter()
+        .map(|entry| entry.descriptor)
+        .collect())
+}
+
+fn select_from(
+    path: &Path,
+    kind: Kind,
+    registrations: Vec<Registration>,
+) -> Result<Option<Registration>> {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("");
+    let mut candidates = registrations.into_iter().filter(|entry| {
+        entry.kind == kind
+            && entry
+                .extensions
                 .iter()
-                .any(|e| e.eq_ignore_ascii_case(extension))
+                .any(|value| value.eq_ignore_ascii_case(extension))
     });
     let selected = candidates.next();
     ensure!(
         candidates.next().is_none(),
-        "multiple packages claim this file type; explicit provider selection is required"
+        "multiple plugins claim this file type; explicit provider selection is required"
     );
     Ok(selected)
 }
 
 pub fn model(path: &Path) -> Result<Model> {
-    let package =
-        select(path, Kind::Model)?.context("no installed model package handles this file type")?;
-    match package.entry.as_str() {
-        "builtin:vrm" => Vrm.import_model(path),
-        _ => bail!("package entry is not executable by this host"),
-    }
+    let registration = select_from(path, Kind::Model, registrations()?)?
+        .context("no installed model plugin handles this file type")?;
+    let import = registration.model.context("model API is not registered")?;
+    import(path)
 }
 
 pub fn motion(path: &Path, bytes: &[u8]) -> Result<Option<Clip>> {
-    let Some(package) = select(path, Kind::Motion)? else {
+    let Some(registration) = select_from(path, Kind::Motion, registrations()?)? else {
         return Ok(None);
     };
-    match package.entry.as_str() {
-        "builtin:vrma" => Ok(Some(Vrma.import_motion(bytes)?)),
-        _ => bail!("package entry is not executable by this host"),
+    let import = registration
+        .motion
+        .context("motion API is not registered")?;
+    Ok(Some(import(bytes)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_providers_match_host_interfaces() -> Result<()> {
+        let descriptors = descriptors()?;
+        assert_eq!(descriptors.len(), 2);
+        assert_eq!(descriptors[0].provides, ["model.import.vrm"]);
+        assert_eq!(descriptors[1].provides, ["motion.import.vrma"]);
+        Ok(())
+    }
+
+    #[test]
+    fn metadata_cannot_grant_execution_or_permissions() -> Result<()> {
+        let mut entry = registrations()?.remove(0);
+        entry.descriptor.permissions.push("shell.admin".into());
+        assert!(entry.validate().is_err());
+        entry.descriptor.permissions.clear();
+        entry.descriptor.entry.mode = "worker".into();
+        assert!(entry.validate().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn unsupported_capability_and_missing_interface_are_rejected() -> Result<()> {
+        let mut entry = registrations()?.remove(0);
+        entry.descriptor.provides = vec!["host.unrestricted".into()];
+        assert!(entry.validate().is_err());
+        entry.descriptor.provides = vec![entry.capability.into()];
+        entry.model = None;
+        assert!(entry.validate().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn selection_is_case_insensitive_and_rejects_ambiguity() -> Result<()> {
+        assert!(select_from(Path::new("model.VRM"), Kind::Model, registrations()?)?.is_some());
+        assert!(select_from(Path::new("model.unknown"), Kind::Model, registrations()?)?.is_none());
+        let mut entries = registrations()?;
+        entries.extend(registrations()?);
+        assert!(select_from(Path::new("model.vrm"), Kind::Model, entries).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_motion_content_is_rejected() {
+        assert!(motion(Path::new("motion.vrma"), b"not a glTF document").is_err());
     }
 }

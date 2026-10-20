@@ -6,6 +6,7 @@
   "lintErrors": true,
   "typeErrors": true,
   "aliases": {
-    "lune": "./.luau-lsp/lune/"
+    "lune": "./.luau-lsp/lune/",
+    "testing": "./libraries/testing/test"
   }
 }

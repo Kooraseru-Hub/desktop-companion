@@ -120,3 +120,25 @@ One companion/controller is supported. Areas must fit on one connected output. M
 Animation import, user-library storage, commands and format support boundaries are documented in [ANIMATION_IMPORT.md](src/ANIMATION_IMPORT.md). The final product is Unity-free; Unity Editor tooling is development-only. General Unity Humanoid and MMD importing are not implemented yet; the local Mate profile uses development-evaluated original-rig poses. See the [package architecture](src/PACKAGES.md).
 
 The local Mate-Engine walk export and native playback checks are recorded in [LOCOMOTION_VALIDATION.md](src/LOCOMOTION_VALIDATION.md).
+
+## Template infrastructure and CI
+
+This repository follows the [template architecture](.kero/data/contracts/repository/template-architecture.md).
+Application dependencies, both native build systems and compiler/environment choices
+remain under `src/`. `src/build.toml` selects Linux x64 and ARM64 builds; its commands
+use the source-owned `src/ci/Dockerfile` to run formatting, unit tests, Clippy, Rust
+compilation and Plasma compilation without starting a compositor. Exported artifacts
+live under `build/`; the personal test model is excluded from the build context.
+See [the application CI instructions](src/ci/README.md).
+
+`.github/workflows/ci.yml` owns validation, artifact generation, evidence and gated
+publication. `config/project.toml` controls publication separately from compilation.
+Publication is configured off during this conversion; enabling it requires the
+repository protection and Pages setup described in the template documentation.
+The release selection is empty and no public release is requested.
+
+The optional **Template conformance** workflow reads the current upstream contract
+and reports structural drift independently of CI. Remove
+`.github/workflows/template.yml` to opt out. A passing structural assessment does
+not establish compositor behavior, GPU rendering or native platform support.
+Windows and macOS desktop hosts remain unsupported.

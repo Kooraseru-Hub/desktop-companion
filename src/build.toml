@@ -1,0 +1,14 @@
+# Application build dependencies, compiler and outputs are source-owned.
+# The source container builds both Rust and Plasma without a running desktop.
+[build]
+runner = "ubuntu-24.04"
+matrix = [
+    { name = "linux-x64", runner = "ubuntu-24.04" },
+    { name = "linux-arm64", runner = "ubuntu-24.04-arm" },
+]
+commands = [["bash", "src/ci/build.sh"]]
+package_paths = ["build/bin", "build/plasma/package"]
+
+[images]
+enabled = false
+names = []

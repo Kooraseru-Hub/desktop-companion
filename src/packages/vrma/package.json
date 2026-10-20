@@ -1,8 +1,0 @@
-{
-  "api_version": 1,
-  "id": "org.desktop-companion.vrma",
-  "version": "0.1.0",
-  "kind": "motion",
-  "extensions": ["vrma"],
-  "entry": "builtin:vrma"
-}
