@@ -8,12 +8,29 @@ Requires Rust/Cargo and a GPU supported by Bevy/wgpu. Linux presentation require
 
 ## Windows
 
-Build with Rust 1.98 and the Visual Studio C++ build tools for your native architecture:
+Use MSYS2 Bash or Git Bash, with native Windows Rust/MSVC and the Visual Studio
+C++ build tools installed. From the repository root:
 
-```powershell
-cargo build --locked --manifest-path src/Cargo.toml --bin desktop-companion
-./build/target/debug/desktop-companion.exe
+```bash
+bash src/tools/windows.sh start
+# Or select Mambo explicitly. MSYS2 home can differ from the Windows user profile.
+bash src/tools/windows.sh start --model "$(cygpath -u "$USERPROFILE")/Downloads/mambo.vrm"
 ```
+
+The helper builds current source before launching, with generated output under
+root `build/`. It selects Windows rustup Cargo and does not use PowerShell. Exit an
+existing companion through its tray menu before rebuilding its executable;
+Windows locks a running executable. The helper never terminates an instance.
+
+```bash
+bash src/tools/windows.sh check    # Hidden native checks, no model/GPU required
+bash src/tools/windows.sh test     # Formatting, workspace tests and Clippy
+bash src/tools/windows.sh preview  # Offscreen flyout PNG under build/reports/
+bash src/tools/windows.sh decode "path/to/animation.anim" 0.5
+```
+
+`decode` inspects Unity source curves. Native Mate skeletal playback remains
+unfinished, so a successful decode is not an animation playback test.
 
 These commands run from the repository root. Open **Desktop Companion** in the
 Windows notification area, including its overflow panel if Windows places it there.
