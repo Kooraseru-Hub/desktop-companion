@@ -32,13 +32,26 @@ pub fn root() -> Result<PathBuf> {
     Ok(base.join("desktop-companion/animations"))
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Selection {
     pub version: u32,
+    #[serde(default)]
+    pub idle: Option<String>,
     pub walk: Option<String>,
     #[serde(default)]
     pub mate_reference: Option<String>,
+}
+
+impl Default for Selection {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            idle: None,
+            walk: None,
+            mate_reference: None,
+        }
+    }
 }
 
 pub fn selection() -> Result<Selection> {
@@ -46,6 +59,7 @@ pub fn selection() -> Result<Selection> {
     if !path.exists() {
         return Ok(Selection {
             version: 1,
+            idle: None,
             walk: None,
             mate_reference: None,
         });
@@ -216,6 +230,7 @@ pub fn command() -> Result<bool> {
             };
             let selected = Selection {
                 version: 1,
+                idle: None,
                 walk: Some(value),
                 mate_reference: None,
             };

@@ -26,6 +26,7 @@ mod windows;
 use anyhow::{Context, Result, bail, ensure};
 use std::path::PathBuf;
 
+#[derive(Clone)]
 struct Options {
     model: PathBuf,
     #[cfg(target_os = "windows")]
@@ -157,6 +158,23 @@ fn main() -> Result<()> {
         );
         return companion_windows_host::probe();
     }
+    #[cfg(target_os = "windows")]
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new("--windows-controls-preview"))
+    {
+        let path = std::env::args_os()
+            .nth(2)
+            .context("--windows-controls-preview requires a PNG path")?;
+        ensure!(
+            std::env::args_os().len() == 3,
+            "--windows-controls-preview requires exactly one path"
+        );
+        let (width, height, pixels) = companion_windows_host::controls_preview()?;
+        image::RgbaImage::from_raw(width, height, pixels)
+            .context("invalid controls preview")?
+            .save(path)?;
+        return Ok(());
+    }
     if motions::command()? {
         return Ok(());
     }
@@ -177,14 +195,17 @@ fn main() -> Result<()> {
         "Desktop hosting is currently implemented for Linux Wayland only"
     );
     let model = packages::model(&options.model)?;
+    let selected_idle = motions::selection()?.idle.map(PathBuf::from);
     let clip = if options.tpose {
         None
     } else {
-        Some(if let Some(path) = &options.animation {
-            motions::load(path)?
-        } else {
-            clip::Clip::from_bytes(include_bytes!("../assets/idle.vrma"))?
-        })
+        Some(
+            if let Some(path) = options.animation.as_ref().or(selected_idle.as_ref()) {
+                motions::load(path)?
+            } else {
+                clip::Clip::from_bytes(include_bytes!("../assets/idle.vrma"))?
+            },
+        )
     };
     if let Some(directory) = options.record_motion {
         render::record_motion(model, clip, &directory)?;

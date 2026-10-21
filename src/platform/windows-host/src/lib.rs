@@ -2,6 +2,8 @@
 //! All HWND, icon and GDI ownership stays here; the application receives safe values.
 #![cfg(target_os = "windows")]
 
+mod flyout;
+
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     cell::{Cell, RefCell},
@@ -31,7 +33,6 @@ const ID: GUID = GUID::from_u128(0x131a83af_2cc4_4ca4_812c_c1c426be6185);
 const CLASS: &[u16] = &[
     68, 101, 115, 107, 116, 111, 112, 67, 111, 109, 112, 97, 110, 105, 111, 110, 0,
 ];
-const SETTINGS_CLASS: windows_sys::core::PCWSTR = windows_sys::w!("DesktopCompanionSettings");
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
@@ -52,20 +53,32 @@ pub enum Event {
     Roaming,
     Quit,
     OpenMenu,
-    OpenFrameRate,
+    OpenControls,
+    ChooseArea,
+    ResetArea,
+    Area(Rect),
+    ResizeArea { width: u32, height: u32 },
+    LookTransition { milliseconds: u32, commit: bool },
+    ChooseIdle,
+    ChooseWalk,
+    ChooseReference,
+    ResetAnimations,
     FrameLimit { value: u32, commit: bool },
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct Controls {
     pub running: bool,
     pub tracking: bool,
     pub foot_ik: bool,
     pub roaming: bool,
     pub frame_limit: u32,
+    pub look_transition_ms: u32,
+    pub area: Option<Rect>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Rect {
     pub x: i32,
     pub y: i32,
@@ -80,17 +93,7 @@ struct State {
     icon: Cell<HICON>,
     tray: Cell<bool>,
     overlay: Cell<HWND>,
-    frame_window: Cell<HWND>,
-    slider: Cell<HWND>,
-    label: Cell<HWND>,
-}
-
-fn frame_label(value: u32) -> Vec<u16> {
-    wide(&if value == 0 {
-        "Frame limit: Unlimited".into()
-    } else {
-        format!("Frame limit: {value} FPS")
-    })
+    ui: flyout::State,
 }
 
 unsafe extern "system" fn procedure(
@@ -108,44 +111,8 @@ unsafe extern "system" fn procedure(
     }
     let state = unsafe { (GetWindowLongPtrW(window, GWLP_USERDATA) as *const State).as_ref() };
     if let Some(state) = state {
-        if message == WM_HSCROLL
-            && window == state.frame_window.get()
-            && lparam as HWND == state.slider.get()
-        {
-            let value = unsafe {
-                SendMessageW(
-                    state.slider.get(),
-                    WM_USER, /* TBM_GETPOS in the Windows SDK */
-                    0,
-                    0,
-                )
-            } as u32;
-            unsafe {
-                SetWindowTextW(state.label.get(), frame_label(value).as_ptr());
-            }
-            state.events.borrow_mut().push(Event::FrameLimit {
-                value,
-                commit: (wparam & 0xffff) as u32 == TB_ENDTRACK,
-            });
-            return 0;
-        }
-        if message == WM_CLOSE && window == state.frame_window.get() {
-            let value = unsafe {
-                SendMessageW(
-                    state.slider.get(),
-                    WM_USER, /* TBM_GETPOS in the Windows SDK */
-                    0,
-                    0,
-                )
-            } as u32;
-            state.events.borrow_mut().push(Event::FrameLimit {
-                value,
-                commit: true,
-            });
-            unsafe {
-                ShowWindow(window, SW_HIDE);
-            }
-            return 0;
+        if let Some(result) = flyout::message(state, window, message, wparam, lparam) {
+            return result;
         }
         if message == CALLBACK {
             let notification = (lparam as u32) & 0xffff;
@@ -154,7 +121,14 @@ unsafe extern "system" fn procedure(
                 || notification == NIN_SELECT
                 || notification == (NIN_SELECT | 1)
             {
-                state.events.borrow_mut().push(Event::OpenMenu);
+                state
+                    .events
+                    .borrow_mut()
+                    .push(if notification == WM_CONTEXTMENU {
+                        Event::OpenMenu
+                    } else {
+                        Event::OpenControls
+                    });
             }
             return 0;
         }
@@ -340,9 +314,7 @@ impl Host {
                 icon: Cell::new(ptr::null_mut()),
                 tray: Cell::new(false),
                 overlay: Cell::new(ptr::null_mut()),
-                frame_window: Cell::new(ptr::null_mut()),
-                slider: Cell::new(ptr::null_mut()),
-                label: Cell::new(ptr::null_mut()),
+                ui: flyout::State::default(),
             }),
             bitmap: None,
             controls: Controls::default(),
@@ -443,7 +415,10 @@ impl Host {
     }
 
     pub fn controls(&mut self, controls: Controls) {
-        self.controls = controls;
+        if self.controls != controls {
+            self.controls = controls;
+            flyout::sync(self);
+        }
     }
 
     pub fn pump(&mut self) -> Result<Vec<Event>> {
@@ -452,6 +427,9 @@ impl Host {
             while PeekMessageW(&mut message, ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
                 if message.message == WM_QUIT {
                     self._state.events.borrow_mut().push(Event::Quit);
+                }
+                if flyout::keyboard(self, &message) {
+                    continue;
                 }
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
@@ -468,8 +446,8 @@ impl Host {
             } else {
                 event
             };
-            if event == Event::OpenFrameRate {
-                self.frame_rate_window()?;
+            if event == Event::OpenControls {
+                flyout::toggle(self)?;
             } else {
                 events.push(event);
             }
@@ -486,8 +464,9 @@ impl Host {
                 (2, "Choose VRM model...", false),
                 (3, "Follow cursor", self.controls.tracking),
                 (4, "Foot IK", self.controls.foot_ik),
-                (6, "Roam primary monitor work area", self.controls.roaming),
-                (7, "Frame rate...", false),
+                (6, "Roaming", self.controls.roaming),
+                (8, "Choose roaming area...", false),
+                (7, "Quick controls...", false),
                 (5, "Exit", false),
             ] {
                 if AppendMenuW(
@@ -523,150 +502,88 @@ impl Host {
                 4 => Some(Event::FootIk),
                 5 => Some(Event::Quit),
                 6 => Some(Event::Roaming),
-                7 => Some(Event::OpenFrameRate),
+                7 => Some(Event::OpenControls),
+                8 => Some(Event::ChooseArea),
                 _ => None,
             })
         }
     }
 
-    fn frame_rate_controls(&self) -> Result<()> {
+    pub fn status(&self, model: &str, animations: &str) {
+        flyout::status(self, model, animations);
+    }
+
+    /// Selection is user initiated. Escape/focus loss keeps the existing area.
+    pub fn choose_area(&self) -> Result<()> {
+        flyout::select(self)
+    }
+
+    pub fn resolve_area(&self, area: Option<Rect>) -> Result<Rect> {
+        let Some(rect) = area else {
+            return self.work_area();
+        };
+        self.validate_area(rect)?;
+        Ok(rect)
+    }
+
+    pub fn validate_area(&self, rect: Rect) -> Result<()> {
+        ensure!(
+            (160..=8192).contains(&rect.width) && (180..=8192).contains(&rect.height),
+            "Choose an area at least 160 by 180 pixels, no larger than 8192 pixels"
+        );
+        let native = RECT {
+            left: rect.x,
+            top: rect.y,
+            right: rect
+                .x
+                .checked_add_unsigned(rect.width)
+                .context("area horizontal overflow")?,
+            bottom: rect
+                .y
+                .checked_add_unsigned(rect.height)
+                .context("area vertical overflow")?,
+        };
         unsafe {
-            if self._state.frame_window.get().is_null() {
-                let initialization = INITCOMMONCONTROLSEX {
-                    dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
-                    dwICC: ICC_BAR_CLASSES,
-                };
-                check(
-                    InitCommonControlsEx(&initialization),
-                    "initializing native slider",
-                )?;
-                let instance = GetModuleHandleW(ptr::null());
-                let class = WNDCLASSW {
-                    lpfnWndProc: Some(procedure),
-                    hInstance: instance,
-                    hbrBackground: (COLOR_WINDOW + 1) as HBRUSH,
-                    lpszClassName: SETTINGS_CLASS,
-                    ..Default::default()
-                };
-                if RegisterClassW(&class) == 0 {
-                    ensure!(
-                        GetLastError() == ERROR_CLASS_ALREADY_EXISTS,
-                        "registering frame controls failed"
-                    );
-                }
-                let area = self.work_area()?;
-                let width = (440.0 * self.scale()) as i32;
-                let height = (180.0 * self.scale()) as i32;
-                let window = CreateWindowExW(
-                    WS_EX_TOOLWINDOW,
-                    SETTINGS_CLASS,
-                    wide("Desktop Companion frame rate").as_ptr(),
-                    WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
-                    area.x + (area.width as i32 - width) / 2,
-                    area.y + (area.height as i32 - height) / 2,
-                    width,
-                    height,
-                    self.owner,
-                    ptr::null_mut(),
-                    instance,
-                    (&*self._state as *const State).cast(),
-                );
-                ensure!(!window.is_null(), "creating frame-rate controls failed");
-                let scale = self.scale();
-                let x = (20.0 * scale) as i32;
-                let label = CreateWindowExW(
-                    0,
-                    wide("STATIC").as_ptr(),
-                    frame_label(self.controls.frame_limit).as_ptr(),
-                    WS_CHILD | WS_VISIBLE,
-                    x,
-                    x,
-                    width - x * 2,
-                    (24.0 * scale) as i32,
-                    window,
-                    ptr::null_mut(),
-                    instance,
-                    ptr::null(),
-                );
-                let slider = CreateWindowExW(
-                    0,
-                    TRACKBAR_CLASSW,
-                    ptr::null(),
-                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | TBS_HORZ | TBS_NOTICKS,
-                    x,
-                    (52.0 * scale) as i32,
-                    width - x * 2,
-                    (40.0 * scale) as i32,
-                    window,
-                    ptr::null_mut(),
-                    instance,
-                    ptr::null(),
-                );
-                if label.is_null() || slider.is_null() {
-                    DestroyWindow(window);
-                    bail!("creating native frame-rate slider failed");
-                }
-                self._state.frame_window.set(window);
-                self._state.label.set(label);
-                self._state.slider.set(slider);
-                SendMessageW(
-                    label,
-                    WM_SETFONT,
-                    GetStockObject(DEFAULT_GUI_FONT) as usize,
-                    1,
-                );
-                SendMessageW(slider, TBM_SETRANGEMIN, 0, 0);
-                SendMessageW(slider, TBM_SETRANGEMAX, 1, 1000);
-                SendMessageW(slider, TBM_SETPAGESIZE, 0, 10);
-                let hint = CreateWindowExW(
-                    0,
-                    wide("STATIC").as_ptr(),
-                    wide("Left end: Unlimited. Arrow keys fine tune.").as_ptr(),
-                    WS_CHILD | WS_VISIBLE,
-                    x,
-                    (100.0 * scale) as i32,
-                    width - x * 2,
-                    (24.0 * scale) as i32,
-                    window,
-                    ptr::null_mut(),
-                    instance,
-                    ptr::null(),
-                );
-                if !hint.is_null() {
-                    SendMessageW(
-                        hint,
-                        WM_SETFONT,
-                        GetStockObject(DEFAULT_GUI_FONT) as usize,
-                        1,
-                    );
-                }
-            }
-            SetWindowTextW(
-                self._state.label.get(),
-                frame_label(self.controls.frame_limit).as_ptr(),
+            let monitor = MonitorFromRect(&native, MONITOR_DEFAULTTONULL);
+            ensure!(
+                !monitor.is_null(),
+                "Selected display is disconnected; choose a new area"
             );
-            SendMessageW(
-                self._state.slider.get(),
-                TBM_SETPOS,
-                1,
-                self.controls.frame_limit as isize,
+            let mut info = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            check(
+                GetMonitorInfoW(monitor, &mut info),
+                "reading selected display",
+            )?;
+            ensure!(
+                native.left >= info.rcWork.left
+                    && native.top >= info.rcWork.top
+                    && native.right <= info.rcWork.right
+                    && native.bottom <= info.rcWork.bottom,
+                "Roaming area must fit inside one display work area"
             );
         }
         Ok(())
     }
 
-    fn frame_rate_window(&self) -> Result<()> {
-        self.frame_rate_controls()?;
-        unsafe {
-            ShowWindow(self._state.frame_window.get(), SW_SHOWNORMAL);
-            SetForegroundWindow(self._state.frame_window.get());
-        }
-        Ok(())
+    pub fn choose_animation(&self, reference: bool) -> Result<Option<PathBuf>> {
+        self.choose_file(if reference {
+            "Mate model-bound poses (*.json)\0*.json\0\0"
+        } else {
+            "VRM animations (*.vrma)\0*.vrma\0\0"
+        })
     }
 
     pub fn choose_model(&self) -> Result<Option<PathBuf>> {
+        self.choose_file("VRM models (*.vrm)\0*.vrm\0\0")
+    }
+
+    fn choose_file(&self, filter: &str) -> Result<Option<PathBuf>> {
+        flyout::dismiss(self);
         let mut buffer = vec![0u16; 32768];
-        let filter = wide("VRM models (*.vrm)\0*.vrm\0\0");
+        let filter = wide(filter);
         let mut dialog = OPENFILENAMEW {
             lStructSize: size_of::<OPENFILENAMEW>() as u32,
             hwndOwner: self.owner,
@@ -798,7 +715,12 @@ impl Host {
         }
     }
 
+    pub fn clear_error(&self) {
+        flyout::error(self, "");
+    }
+
     pub fn notify_error(&self, text: &str) {
+        flyout::error(self, text);
         eprintln!("{text}");
         if !self.tray {
             return;
@@ -848,9 +770,7 @@ impl Drop for Host {
             if !self.overlay.is_null() {
                 DestroyWindow(self.overlay);
             }
-            if !self._state.frame_window.get().is_null() {
-                DestroyWindow(self._state.frame_window.get());
-            }
+            flyout::destroy(self);
             if !self.owner.is_null() {
                 DestroyWindow(self.owner);
             }
@@ -868,6 +788,29 @@ impl Drop for Host {
             }
         }
     }
+}
+
+/// Render the actual native controls into a memory bitmap without showing UI or changing focus.
+pub fn controls_preview() -> Result<(u32, u32, Vec<u8>)> {
+    let foreground = unsafe { GetForegroundWindow() };
+    let mut host = Host::create(false)?;
+    host.controls(Controls {
+        frame_limit: 60,
+        look_transition_ms: 650,
+        tracking: true,
+        ..Default::default()
+    });
+    host.status(
+        "Choose a VRM model to start",
+        "Idle: Bundled | Walk: Bundled",
+    );
+    flyout::ensure_panel(&host)?;
+    let (width, height, pixels) = flyout::preview(&host)?;
+    ensure!(
+        unsafe { GetForegroundWindow() } == foreground,
+        "preview changed focus"
+    );
+    Ok((width, height, pixels))
 }
 
 /// Exercises real HWND/GDI setup without showing UI, taking focus or adding a tray icon.
@@ -907,28 +850,7 @@ pub fn probe() -> Result<()> {
         frame_limit: 60,
         ..Default::default()
     });
-    host.frame_rate_controls()?;
-    ensure!(
-        unsafe { SendMessageW(host._state.slider.get(), WM_USER, 0, 0) } == 60,
-        "native slider did not retain frame limit"
-    );
-    host.controls(Controls {
-        frame_limit: 0,
-        ..Default::default()
-    });
-    host.frame_rate_controls()?;
-    ensure!(
-        unsafe { SendMessageW(host._state.slider.get(), WM_USER, 0, 0) } == 0,
-        "native slider rejected Unlimited"
-    );
-    ensure!(
-        unsafe { IsWindowVisible(host._state.frame_window.get()) } == 0,
-        "frame-rate probe unexpectedly became visible"
-    );
-    ensure!(
-        unsafe { GetForegroundWindow() } == foreground,
-        "frame-rate probe changed focus"
-    );
+    flyout::probe(&mut host, foreground)?;
     Ok(())
 }
 

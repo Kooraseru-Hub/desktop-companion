@@ -54,6 +54,19 @@ pub struct Renderer {
 
 impl Renderer {
     pub fn new(model: Model, clip: Option<crate::animation::Clip>, foot_ik: bool) -> Result<Self> {
+        let reference = crate::motions::selection()?
+            .mate_reference
+            .map(|path| crate::mate::Reference::load(std::path::Path::new(&path), &model.path))
+            .transpose()?;
+        Self::with_reference(model, clip, foot_ik, reference)
+    }
+
+    pub fn with_reference(
+        model: Model,
+        clip: Option<crate::animation::Clip>,
+        foot_ik: bool,
+        reference: Option<crate::mate::Reference>,
+    ) -> Result<Self> {
         // Reserve room for animated poses beyond the rest-pose bounds.
         let vertical =
             (model.extent.y * 1.28).max(model.extent.x * HEIGHT as f32 / WIDTH as f32 * 1.28);
@@ -117,12 +130,9 @@ impl Renderer {
             ));
         let animated = clip.is_some();
         let mut playback = crate::animation::Playback::new(clip, foot_ik);
-        if let Some(path) = crate::motions::selection()?.mate_reference {
-            playback.reference = Some(crate::mate::Reference::load(
-                std::path::Path::new(&path),
-                &model.path,
-            )?);
-            eprintln!("Mate original-rig local poses enabled; VRMA walk retargeting bypassed");
+        playback.reference = reference;
+        if playback.reference.is_some() {
+            eprintln!("Mate original-rig local poses enabled; VRMA retargeting bypassed");
         }
         app.insert_resource(playback)
             .insert_resource(crate::look::Look::default())
@@ -279,6 +289,14 @@ impl Renderer {
             .resource_mut::<crate::animation::Playback>()
             .seconds = seconds;
         self.app.update();
+        if let Some(error) = &self
+            .app
+            .world()
+            .resource::<crate::animation::Playback>()
+            .error
+        {
+            bail!("{error}");
+        }
         if let Some(Err(error)) = &self.app.world().resource::<Capture>().result {
             bail!("{error}");
         }

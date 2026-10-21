@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct Settings {
     model: Option<PathBuf>,
@@ -18,6 +18,9 @@ struct Settings {
     foot_ik: bool,
     roaming: bool,
     frame_limit: u32,
+    area: Option<Rect>,
+    look_transition: f32,
+    animations: Option<motions::Selection>,
 }
 
 impl Default for Settings {
@@ -29,6 +32,9 @@ impl Default for Settings {
             foot_ik: false,
             roaming: false,
             frame_limit: 60,
+            area: None,
+            look_transition: 0.65,
+            animations: None,
         }
     }
 }
@@ -41,6 +47,8 @@ impl Settings {
             foot_ik: self.foot_ik,
             roaming: self.roaming,
             frame_limit: self.frame_limit,
+            look_transition_ms: (self.look_transition * 1000.0).round() as u32,
+            area: self.area,
         }
     }
     fn path() -> Result<PathBuf> {
@@ -58,15 +66,30 @@ impl Settings {
                     bytes.len() <= 16 * 1024,
                     "Windows settings exceed size limit"
                 );
-                serde_json::from_slice(&bytes)
-                    .with_context(|| format!("reading {}", path.display()))
+                let settings: Self = serde_json::from_slice(&bytes)
+                    .with_context(|| format!("reading {}", path.display()))?;
+                settings.validate()?;
+                Ok(settings)
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(error.into()),
         }
     }
 
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            self.frame_limit <= 1000,
+            "frame limit must be 0 (Unlimited) through 1000"
+        );
+        ensure!(
+            self.look_transition.is_finite() && (0.2..=3.0).contains(&self.look_transition),
+            "look transition must be 0.2 through 3.0 seconds"
+        );
+        Ok(())
+    }
+
     fn save(&self) -> Result<()> {
+        self.validate()?;
         let path = Self::path()?;
         std::fs::create_dir_all(path.parent().context("settings directory missing")?)?;
         let temporary = path.with_extension("json.tmp");
@@ -113,23 +136,42 @@ impl Metrics {
 }
 
 impl Avatar {
-    fn load(path: &Path, options: &Options, foot_ik: bool) -> Result<Self> {
+    fn load(path: &Path, options: &Options, settings: &Settings) -> Result<Self> {
         let model = packages::model(path)?;
         let path = model.path.clone();
+        let selected = settings
+            .animations
+            .clone()
+            .map(Ok)
+            .unwrap_or_else(motions::selection)?;
+        let idle_path = options
+            .animation
+            .clone()
+            .or(selected.idle.as_ref().map(PathBuf::from));
         let idle = if options.tpose {
             None
         } else {
-            Some(if let Some(path) = &options.animation {
+            Some(if let Some(path) = &idle_path {
                 motions::load(path)?
             } else {
                 clip::Clip::from_bytes(include_bytes!("../assets/idle.vrma"))?
             })
         };
-        let mut renderer = Renderer::new(model, idle, foot_ik)?;
+        let reference =
+            if options.tpose || options.animation.is_some() || options.walk_animation.is_some() {
+                None
+            } else {
+                selected
+                    .mate_reference
+                    .as_ref()
+                    .map(|path| crate::mate::Reference::load(Path::new(path), &model.path))
+                    .transpose()?
+            };
+        let mut renderer = Renderer::with_reference(model, idle, settings.foot_ik, reference)?;
         let walk = options
             .walk_animation
             .clone()
-            .or(motions::selection()?.walk.map(PathBuf::from));
+            .or(selected.walk.map(PathBuf::from));
         if let Some(path) = walk {
             let mut playback = renderer
                 .app
@@ -159,7 +201,7 @@ impl Avatar {
         dt: f32,
         display: bool,
     ) -> Result<bool> {
-        let area = host.work_area()?;
+        let area = host.resolve_area(settings.area)?;
         let rect = placement(area, host.scale(), 0.0);
         self.renderer.resize_target(rect.width, rect.height)?;
         let pixels_per_meter = rect.height as f32 / self.renderer.vertical;
@@ -190,7 +232,7 @@ impl Avatar {
             placement(
                 area,
                 host.scale(),
-                self.walk.x * pixels_per_meter - (area.width - rect.width) as f32,
+                self.walk.x * pixels_per_meter - area.width.saturating_sub(rect.width) as f32,
             )
         } else {
             rect
@@ -200,11 +242,11 @@ impl Avatar {
             .world_mut()
             .resource_mut::<animation::Playback>()
             .foot_ik = settings.foot_ik;
-        self.renderer
-            .app
-            .world_mut()
-            .resource_mut::<look::Look>()
-            .enabled = settings.tracking;
+        {
+            let mut look = self.renderer.app.world_mut().resource_mut::<look::Look>();
+            look.enabled = settings.tracking;
+            look.transition_seconds = settings.look_transition;
+        }
         self.renderer.look_at(if settings.tracking {
             host.cursor().map(|(x, y)| {
                 [
@@ -273,6 +315,12 @@ impl Avatar {
     }
 }
 
+fn reset_walk(active: &mut Option<Avatar>, pending: &mut Option<Avatar>) {
+    for avatar in active.iter_mut().chain(pending.iter_mut()) {
+        avatar.walk = Walk::default();
+    }
+}
+
 /// Keep the avatar inside the primary monitor work area; negative desktop origins are valid.
 fn placement(area: Rect, scale: f32, offset: f32) -> Rect {
     let height = (560.0 * scale)
@@ -301,10 +349,16 @@ fn frame_budget(limit: u32) -> Option<Duration> {
     (limit != 0).then(|| Duration::from_secs_f64(1.0 / limit as f64))
 }
 
-pub fn run(options: Options) -> Result<()> {
+pub fn run(mut options: Options) -> Result<()> {
     let start = Instant::now();
     let mut host = Host::new()?;
     let mut settings = Settings::read()?;
+    let inherited_animations = motions::selection().unwrap_or_else(|error| {
+        host.notify_error(&format!(
+            "Animation selection: {error:#}. Choose animations in Quick controls to replace it."
+        ));
+        motions::Selection::default()
+    });
     if options.foot_ik_explicit {
         settings.foot_ik = options.foot_ik;
     }
@@ -321,11 +375,12 @@ pub fn run(options: Options) -> Result<()> {
     if settings.visible
         && let Some(path) = selected.as_ref()
     {
-        match Avatar::load(path, &options, settings.foot_ik) {
+        match Avatar::load(path, &options, &settings) {
             Ok(avatar) => pending = Some(avatar),
             Err(error) => host.notify_error(&format!("Loading model: {error:#}")),
         }
     }
+    let mut pending_animations: Option<motions::Selection> = None;
     let mut active: Option<Avatar> = None;
     host.controls(settings.controls(pending.is_some()));
     let mut previous = Instant::now();
@@ -346,13 +401,15 @@ pub fn run(options: Options) -> Result<()> {
                     Event::Quit => quit = true,
                     Event::ChooseModel => {
                         if let Some(path) = host.choose_model()? {
-                            pending = Some(Avatar::load(&path, &options, settings.foot_ik)?);
+                            pending = Some(Avatar::load(&path, &options, &settings)?);
+                            pending_animations = None;
                         }
                     }
                     Event::Toggle => {
                         if active.is_some() || pending.is_some() {
                             active = None;
                             pending = None;
+                            pending_animations = None;
                             settings.visible = false;
                             host.hide();
                             settings.save()?;
@@ -362,7 +419,8 @@ pub fn run(options: Options) -> Result<()> {
                                 None => host.choose_model()?,
                             };
                             if let Some(path) = path {
-                                pending = Some(Avatar::load(&path, &options, settings.foot_ik)?);
+                                pending = Some(Avatar::load(&path, &options, &settings)?);
+                                pending_animations = None;
                             }
                         }
                     }
@@ -384,13 +442,102 @@ pub fn run(options: Options) -> Result<()> {
                         }
                         settings.save()?;
                     }
+                    Event::ChooseArea => host.choose_area()?,
+                    Event::Area(area) => {
+                        host.validate_area(area)?;
+                        settings.area = Some(area);
+                        settings.roaming = true;
+                        reset_walk(&mut active, &mut pending);
+                        settings.save()?;
+                    }
+                    Event::ResizeArea { width, height } => {
+                        let mut area = host.resolve_area(settings.area)?;
+                        area.width = width;
+                        area.height = height;
+                        host.validate_area(area)?;
+                        settings.area = Some(area);
+                        reset_walk(&mut active, &mut pending);
+                        settings.save()?;
+                    }
+                    Event::ResetArea => {
+                        settings.area = None;
+                        reset_walk(&mut active, &mut pending);
+                        settings.save()?;
+                    }
+                    Event::LookTransition {
+                        milliseconds,
+                        commit,
+                    } => {
+                        ensure!(
+                            (200..=3000).contains(&milliseconds),
+                            "look transition out of range"
+                        );
+                        settings.look_transition = milliseconds as f32 / 1000.0;
+                        if commit {
+                            settings.save()?;
+                        }
+                    }
+                    Event::ChooseIdle
+                    | Event::ChooseWalk
+                    | Event::ChooseReference
+                    | Event::ResetAnimations => {
+                        let mut selection = pending_animations
+                            .clone()
+                            .or(settings.animations.clone())
+                            .map(Ok)
+                            .unwrap_or_else(motions::selection)?;
+                        if event == Event::ResetAnimations {
+                            selection = motions::Selection::default();
+                        } else if let Some(path) =
+                            host.choose_animation(event == Event::ChooseReference)?
+                        {
+                            let path = path
+                                .canonicalize()?
+                                .to_str()
+                                .context("animation path is not UTF-8")?
+                                .to_owned();
+                            if event == Event::ChooseReference {
+                                selection.mate_reference = Some(path);
+                            } else {
+                                motions::load(Path::new(&path))?;
+                                selection.mate_reference = None;
+                                if event == Event::ChooseIdle {
+                                    selection.idle = Some(path);
+                                } else {
+                                    selection.walk = Some(path);
+                                }
+                            }
+                        } else {
+                            return Ok(());
+                        }
+                        let path = active
+                            .as_ref()
+                            .or(pending.as_ref())
+                            .map(|a| a.path.clone())
+                            .or(settings.model.clone())
+                            .or(selected.clone())
+                            .context("Choose a model before selecting animations")?;
+                        let mut candidate_settings = settings.clone();
+                        candidate_settings.animations = Some(selection.clone());
+                        // Explicit CLI motions apply only to the initial session. UI choices supersede them.
+                        let mut candidate_options = options.clone();
+                        candidate_options.animation = None;
+                        candidate_options.walk_animation = None;
+                        candidate_options.tpose = false;
+                        pending = Some(Avatar::load(
+                            &path,
+                            &candidate_options,
+                            &candidate_settings,
+                        )?);
+                        pending_animations = Some(selection);
+                    }
                     Event::FrameLimit { value, commit } => {
                         settings.frame_limit = value;
                         if commit {
                             settings.save()?;
                         }
                     }
-                    Event::OpenMenu | Event::OpenFrameRate => {
+                    Event::OpenMenu | Event::OpenControls => {
                         unreachable!("native menu events are consumed by the host")
                     }
                 }
@@ -427,11 +574,18 @@ pub fn run(options: Options) -> Result<()> {
                     if let Some(path) = capture.take() {
                         avatar.pixels.as_ref().unwrap().save(path)?;
                     }
+                    if let Some(animations) = pending_animations.take() {
+                        settings.animations = Some(animations);
+                        options.animation = None;
+                        options.walk_animation = None;
+                        options.tpose = false;
+                    }
                     settings.model = Some(avatar.path.clone());
                     settings.visible = true;
                     // Commit only after a real, transparent frame has rendered successfully.
                     active = pending.take();
                     rendered = true;
+                    host.clear_error();
                     if let Err(error) = settings.save() {
                         host.notify_error(&format!("Saving settings: {error:#}"));
                     }
@@ -440,10 +594,35 @@ pub fn run(options: Options) -> Result<()> {
                 Err(error) => {
                     host.notify_error(&format!("Model replacement rejected: {error:#}"));
                     pending = None;
+                    pending_animations = None;
                 }
             }
         }
         host.controls(settings.controls(active.is_some() || pending.is_some()));
+        let model_label = active
+            .as_ref()
+            .map(|a| a.path.display().to_string())
+            .unwrap_or_else(|| "No model running".into());
+        let selected_motion = settings
+            .animations
+            .as_ref()
+            .unwrap_or(&inherited_animations);
+        let animation_label = if let Some(path) = &selected_motion.mate_reference {
+            format!(
+                "Mate poses: {}",
+                Path::new(&path)
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+            )
+        } else {
+            format!(
+                "Idle: {} | Walk: {}",
+                selected_motion.idle.as_deref().unwrap_or("Bundled"),
+                selected_motion.walk.as_deref().unwrap_or("Bundled")
+            )
+        };
+        host.status(&model_label, &animation_label);
         next_frame = frame_start + frame_budget(settings.frame_limit).unwrap_or(Duration::ZERO);
         host.wait(if active.is_some() || pending.is_some() {
             next_frame.saturating_duration_since(Instant::now())
@@ -522,6 +701,68 @@ mod tests {
             frame_budget(120),
             Some(Duration::from_secs_f64(1.0 / 120.0))
         );
+    }
+
+    #[test]
+    fn restored_settings_keep_region_tracking_and_animation_choices() {
+        let settings: Settings = serde_json::from_value(serde_json::json!({
+            "roaming": true,
+            "foot_ik": true,
+            "tracking": false,
+            "look_transition": 1.25,
+            "area": {"x": -1920, "y": 80, "width": 1600, "height": 900},
+            "animations": {"version": 1, "idle": "idle", "walk": "walk", "mate_reference": null}
+        }))
+        .unwrap();
+        settings.validate().unwrap();
+        let restored: Settings =
+            serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert_eq!(restored.area, settings.area);
+        assert_eq!(restored.controls(true).look_transition_ms, 1250);
+        assert!(restored.roaming && restored.foot_ik && !restored.tracking);
+        assert_eq!(restored.animations.unwrap().idle.as_deref(), Some("idle"));
+        for bad in [
+            serde_json::json!({"look_transition":0.1}),
+            serde_json::json!({"frame_limit":1001}),
+        ] {
+            assert!(
+                serde_json::from_value::<Settings>(bad)
+                    .unwrap()
+                    .validate()
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn roaming_uses_shared_directional_controller_inside_selected_area() {
+        let area = Rect {
+            x: -1600,
+            y: 100,
+            width: 1500,
+            height: 800,
+        };
+        let avatar = placement(area, 1.0, 0.0);
+        let pixels_per_meter = avatar.height as f32 / 2.0;
+        let span = area.width.saturating_sub(avatar.width) as f32 / pixels_per_meter;
+        let mut walk = Walk::default();
+        walk.configure_motion(pixels_per_meter, 1.4166666);
+        let mut saw_walk = false;
+        let mut saw_idle = false;
+        for _ in 0..10000 {
+            walk.advance(1.0 / 60.0, span);
+            let travel = animation::Travel::from(&walk);
+            saw_walk |= walk.moving && travel.blend > 0.0;
+            saw_idle |= travel.idle;
+            let rect = placement(
+                area,
+                1.0,
+                walk.x * pixels_per_meter - area.width.saturating_sub(avatar.width) as f32,
+            );
+            assert!(rect.x >= area.x && rect.x + rect.width as i32 <= area.x + area.width as i32);
+            assert!(rect.y >= area.y && rect.y + rect.height as i32 <= area.y + area.height as i32);
+        }
+        assert!(saw_walk && saw_idle);
     }
 
     #[test]

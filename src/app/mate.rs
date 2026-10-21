@@ -71,7 +71,26 @@ impl Reference {
             format!("{:x}", Sha256::digest(std::fs::read(model)?)) == value.model_sha256,
             "reference poses belong to a different model"
         );
+        ensure!(!value.rest.is_empty(), "reference rig has no joints");
+        let mut bones = std::collections::HashSet::new();
+        for joint in &value.rest {
+            let q = Quat::from_xyzw(
+                joint.rotation.x,
+                joint.rotation.y,
+                joint.rotation.z,
+                joint.rotation.w,
+            );
+            ensure!(
+                bones.insert(joint.bone)
+                    && joint.position.value().is_finite()
+                    && q.is_finite()
+                    && (q.length() - 1.0).abs() < 0.01,
+                "invalid or duplicate reference rest joint"
+            );
+        }
+        let mut names = std::collections::HashSet::new();
         for motion in &value.motions {
+            ensure!(names.insert(&motion.name), "duplicate reference motion");
             ensure!(
                 motion.duration.is_finite() && motion.duration > 0.0 && motion.frames.len() > 1,
                 "invalid reference duration"
@@ -80,9 +99,17 @@ impl Reference {
                 motion.frames.windows(2).all(|w| w[1].time > w[0].time),
                 "reference times must increase"
             );
+            ensure!(
+                motion.frames[0].time == 0.0
+                    && motion.frames.last().unwrap().time >= motion.duration - 0.0001,
+                "reference frames must cover the entire motion"
+            );
             for frame in &motion.frames {
                 ensure!(
-                    frame.time.is_finite() && frame.joints.len() == value.rest.len(),
+                    frame.time.is_finite()
+                        && frame.joints.len() == value.rest.len()
+                        && frame.world_positions.len() == value.rest.len()
+                        && frame.world_positions.iter().all(|p| p.value().is_finite()),
                     "invalid reference frame"
                 );
                 for (joint, rest) in frame.joints.iter().zip(&value.rest) {
@@ -225,5 +252,79 @@ impl Reference {
                 )
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn bound_pose_profile_samples_directional_clips_and_rejects_invalid_replacements() -> Result<()>
+    {
+        let root = std::env::temp_dir().join(format!("companion-mate-{}", std::process::id()));
+        std::fs::create_dir(&root)?;
+        let result = (|| -> Result<()> {
+            let model = root.join("model.vrm");
+            let file = root.join("poses.json");
+            // Identity is derived from these test bytes, never an unexplained hardcoded digest.
+            std::fs::write(&model, b"synthetic model identity")?;
+            let joint = |x: f32| json!({"bone":"hips","position":{"x":x,"y":1.0,"z":0.0},"rotation":{"x":0.0,"y":0.0,"z":0.0,"w":1.0}});
+            let motion = |name: &str, x: f32| {
+                json!({"name":name,"duration":1.0,"frames":[
+                    {"time":0.0,"joints":[joint(0.0)],"world_positions":[{"x":0.0,"y":1.0,"z":0.0}]},
+                    {"time":1.0,"joints":[joint(x)],"world_positions":[{"x":x,"y":1.0,"z":0.0}]}
+                ]})
+            };
+            let valid = json!({"version":1,"model_sha256":format!("{:x}",Sha256::digest(std::fs::read(&model)?)),
+                "rest":[joint(0.0)],"motions":[motion("PET_IDLE",1.0),motion("PET_WALK_LEFT",-1.0),motion("PET_WALK_RIGHT",1.0)]});
+            std::fs::write(&file, serde_json::to_vec(&valid)?)?;
+            let profile = Reference::load(&file, &model)?;
+            assert!(
+                (profile.sample(0.5, true, -1.0)[&Bone::Hips].translation.x + 0.5).abs() < 0.0001
+            );
+            assert!(
+                (profile.sample(0.5, true, 1.0)[&Bone::Hips].translation.x - 0.5).abs() < 0.0001
+            );
+            assert!(
+                (profile.sample(1.25, false, 1.0)[&Bone::Hips].translation.x - 0.5).abs() < 0.0001
+            );
+            let mut world = bevy::prelude::World::new();
+            world.spawn((
+                Bone::Hips,
+                Transform::from_translation(Vec3::Y * 2.0),
+                bevy::prelude::GlobalTransform::IDENTITY,
+            ));
+            let clip = crate::clip::Clip::from_bytes(include_bytes!("../assets/idle.vrma"))?;
+            let mut playback = crate::animation::Playback::new(Some(clip), true);
+            playback.reference = Some(profile);
+            world.insert_resource(playback);
+            crate::animation::animate(&mut world);
+            assert!(
+                world
+                    .resource::<crate::animation::Playback>()
+                    .error
+                    .as_deref()
+                    .unwrap()
+                    .contains("bind mismatch")
+            );
+            // A rejected binding remains an ordinary error on subsequent ticks, never a panic.
+            crate::animation::animate(&mut world);
+            let mut missing = valid.clone();
+            missing["motions"].as_array_mut().unwrap().pop();
+            std::fs::write(&file, serde_json::to_vec(&missing)?)?;
+            assert!(Reference::load(&file, &model).is_err());
+            let mut bad = valid.clone();
+            bad["motions"][0]["frames"][1]["time"] = json!(0.0);
+            std::fs::write(&file, serde_json::to_vec(&bad)?)?;
+            assert!(Reference::load(&file, &model).is_err());
+            std::fs::write(&file, serde_json::to_vec(&valid)?)?;
+            std::fs::write(&model, b"different model identity")?;
+            assert!(Reference::load(&file, &model).is_err());
+            Ok(())
+        })();
+        std::fs::remove_dir_all(root)?;
+        result
     }
 }

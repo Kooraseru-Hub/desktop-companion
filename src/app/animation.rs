@@ -23,6 +23,7 @@ pub struct Playback {
     clip: Option<Clip>,
     pub walk_clip: Clip,
     pub reference: Option<crate::mate::Reference>,
+    pub error: Option<String>,
     rig: Option<Rig>,
     pub foot_ik: bool,
     pub seconds: f32,
@@ -36,6 +37,7 @@ impl Playback {
         Self {
             clip,
             reference: None,
+            error: None,
             walk_clip: Clip::from_bytes(include_bytes!("../assets/walk.vrma"))
                 .expect("embedded CC0 walking clip"),
             rig: None,
@@ -48,7 +50,7 @@ impl Playback {
 
 pub fn animate(world: &mut World) {
     world.resource_scope(|world, mut playback: bevy::prelude::Mut<Playback>| {
-        if playback.clip.is_none() {
+        if playback.clip.is_none() || playback.error.is_some() {
             return;
         }
         if playback.rig.is_none() {
@@ -79,7 +81,10 @@ pub fn animate(world: &mut World) {
                         })
                     })
                     .fold(0.0_f32, f32::max);
-                assert!(max < 0.001, "reference rig bind mismatch: {max}");
+                if max >= 0.001 {
+                    playback.error = Some(format!("reference rig bind mismatch: {max}"));
+                    return;
+                }
                 eprintln!("Original-rig reference bind error: {max:.8}");
             }
             let Some(hips) = joints.get(&Bone::Hips) else {

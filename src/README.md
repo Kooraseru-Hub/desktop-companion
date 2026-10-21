@@ -203,3 +203,19 @@ Windows pacing defaults to 60 FPS. The native tray frame-rate slider applies liv
 zero means Unlimited. GPU readbacks are bounded independently of the user rate
 limit. On a new frame or DPI change, the host uploads native-sized premultiplied
 BGRA; unchanged frames are reused and movement only repositions the overlay.
+
+The Windows flyout is app-owned and anchored to the actual notification icon with
+`Shell_NotifyIconGetRect` and `CalculatePopupWindowPosition`. Native button and
+trackbar controls retain keyboard operation; the panel uses rounded DWM corners,
+accent-colored active tiles and high-contrast system colors when requested.
+It does not embed or modify the shell's Quick Settings panel, use undocumented
+shell hooks, or add a browser/runtime dependency. `flyout.rs` owns its controls and
+cancellable region selector; the application controller owns persisted choices.
+
+`--windows-controls-preview build/reports/windows-controls.png` renders the actual
+controls into an offscreen bitmap without showing a window or taking focus.
+Some system EDIT implementations omit their paint in a hidden preview; their
+values and apply notifications are checked separately through the native controls.
+This assists visual review but does not prove pointer interaction or accessibility
+with a screen reader. The native probe checks real command/slider notifications,
+exact look-transition values, invalid regions and unchanged foreground focus.

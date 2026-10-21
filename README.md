@@ -17,20 +17,43 @@ cargo build --locked --manifest-path src/Cargo.toml --bin desktop-companion
 
 These commands run from the repository root. Open **Desktop Companion** in the
 Windows notification area, including its overflow panel if Windows places it there.
-**Choose VRM model...** opens the native file picker. The menu also controls visibility,
-cursor tracking, foot IK, optional roaming, frame rate and exit. **Frame rate...**
-opens a native draggable slider: 60 FPS by default; the leftmost position selects
-**Unlimited**. Changes apply live and are saved when dragging ends. With no model selected the
-process stays idle in the tray. Release builds use the Windows GUI subsystem and
-do not create a console window. No service, startup entry or administrator privilege
-is required.
+Left-click the icon to open the app-owned Quick Settings-style flyout. Right-click
+opens a compact context menu. The flyout has live tiles for visibility, cursor
+tracking, foot ground IK and roaming, plus model and area selection. Escape or
+clicking outside dismisses it. No service, startup entry or administrator privilege
+is required. Release builds do not create a console window.
 
-Windows controller settings live in `%LOCALAPPDATA%/desktop-companion/settings.json`.
-A model replacement commits only after the candidate produces a visible, transparent
-frame; a recoverable load failure leaves the previous avatar active. The default
-position is the bottom-right of the primary monitor's work area. Roaming that work
-area requires explicitly enabling **Roam primary monitor work area**. Windows region
-selection and a Quick Settings panel are not implemented.
+**Choose area** lets you drag a region inside any connected display's work area.
+Escape cancels without changing the previous region. Selecting a valid region
+also enables roaming. Width and height can be edited and applied in the panel;
+**Use primary display work area** clears the custom region. Coordinates and sizes
+are physical desktop pixels, including negative origins on secondary displays.
+An invalid or disconnected region reports an error rather than silently roaming
+another display. The avatar remains click-through; only the explicit area picker
+accepts desktop input.
+
+The frame-rate slider defaults to **60 FPS**; its leftmost value, **0**, selects
+**Unlimited**. The look-transition slider controls cursor acquisition/release over
+0.2 to 3.0 seconds. Changes apply live and persist when the drag ends or the panel
+closes. Foot IK remains an optional correction after the authored animation,
+independent of roaming and cursor tracking.
+
+**Idle animation...** and **Walk animation...** select validated VRMA files.
+**Mate pose profile...** selects an existing model-bound `mate-local-poses.json`
+export containing `PET_IDLE`, `PET_WALK_LEFT` and `PET_WALK_RIGHT`. This uses the
+same original-rig evaluator, directional blending and optional IK as Linux.
+**Bundled animations** clears those overrides. Replacements are staged and saved
+only after the candidate renders successfully; a recoverable failure keeps the
+previous avatar and selection active. Directly selecting a VRMA clears the Mate
+profile so that the requested clip actually plays.
+
+Windows settings live in `%LOCALAPPDATA%/desktop-companion/settings.json`.
+When no Windows animation override is selected, the existing shared library's
+`playback.json` is used from `%APPDATA%/desktop-companion/animations` (or
+`DESKTOP_COMPANION_ANIMATIONS`). Linux's local animation library and ignored Mate
+exports are not automatically transferred by Git. Copy the matching export and
+select it in the flyout; a VRM alone does not contain those Mate animations.
+No model or private animation export is distributed with the executable.
 
 The overlay never activates or accepts input. Unlike the Linux GPU presenter,
 the Windows presenter uses a bounded pipeline of GPU readbacks and uploads
