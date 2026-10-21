@@ -14,6 +14,34 @@ local Targets = require("./targets")
 
 --# Functions
 
+-- Windows has both Git for Windows' bash.exe and the WSL launcher bash.exe.
+-- Resolving "bash" through PATH can select WSL, which does not have a Linux
+-- distribution installed on GitHub-hosted Windows runners. Use Git Bash
+-- explicitly, retaining the ordinary PATH resolution on Linux.
+local function resolveExecutable(executable: string): string
+	if Process.os ~= "windows" or executable ~= "bash" then
+		return executable
+	end
+
+	local roots = {
+		Process.env["ProgramFiles"],
+		Process.env["PROGRAMFILES"],
+		"C:/Program Files",
+		"C:/Program Files (x86)",
+	}
+
+	for _, root in roots do
+		if root and root ~= "" then
+			local candidate = root:gsub("\\", "/") .. "/Git/bin/bash.exe"
+			if Fs.isFile(candidate) then
+				return candidate
+			end
+		end
+	end
+
+	error("Git for Windows Bash is required, but Git/bin/bash.exe could not be located")
+end
+
 function BuildExecutor.Run(config: ConfigModule.Config, target: ConfigModule.BuildEntry)
 	Fs.writeDir("build/logs")
 	local container: string? = nil
@@ -55,7 +83,7 @@ function BuildExecutor.Run(config: ConfigModule.Config, target: ConfigModule.Bui
 			executable = sourceDirectory .. "/" .. executable
 		end
 
-		return Process.exec(executable, arguments, { env = environment, cwd = Process.env.CI_SOURCE_DIR })
+		return Process.exec(resolveExecutable(executable), arguments, { env = environment, cwd = Process.env.CI_SOURCE_DIR })
 	end
 
 	local function prepare()
@@ -162,8 +190,20 @@ function BuildExecutor.Run(config: ConfigModule.Config, target: ConfigModule.Bui
 
 		for index, argv in commands do
 			local result = command(argv)
-			Fs.writeFile("build/logs/command-" .. tostring(index) .. ".log", result.stdout .. result.stderr)
-			assert(result.ok, "project command failed for " .. target.name .. ": " .. result.stderr)
+			local logPath = "build/logs/command-" .. tostring(index) .. ".log"
+			Fs.writeFile(logPath, result.stdout .. result.stderr)
+
+			if not result.ok then
+				-- Include a short diagnostic in the job log. The complete stdout/stderr
+				-- remains available in the uploaded build-log artifact.
+				local diagnostic = if result.stderr ~= "" then result.stderr else result.stdout
+				local preview = diagnostic:sub(1, 4000)
+				error(
+					"project command failed for " .. target.name .. " (exit "
+						.. tostring(result.code) .. "; log " .. logPath .. "): " .. preview,
+					0
+				)
+			end
 		end
 
 		if #commands == 0 then
