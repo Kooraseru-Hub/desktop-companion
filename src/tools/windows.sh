@@ -61,7 +61,7 @@ export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2}
 binary="$project_dir/build/target/debug/desktop-companion.exe"
 
 build_current() {
-    if ! "$cargo_command" build --locked --manifest-path src/Cargo.toml --bin desktop-companion; then
+    if ! "$cargo_command" --config src/cargo/config.toml build --locked --manifest-path src/cargo/Cargo.toml --bin desktop-companion; then
         echo 'Build failed. If Windows reports a locked executable, use Exit in the tray menu and retry.' >&2
         return 1
     fi
@@ -69,9 +69,9 @@ build_current() {
 
 case "$operation" in
     test)
-        "$cargo_command" fmt --manifest-path src/Cargo.toml --all --check
-        "$cargo_command" test --locked --manifest-path src/Cargo.toml --workspace
-        "$cargo_command" clippy --locked --manifest-path src/Cargo.toml --workspace --all-targets -- -D warnings
+        "$cargo_command" --config src/cargo/config.toml fmt --manifest-path src/cargo/Cargo.toml --all --check
+        "$cargo_command" --config src/cargo/config.toml test --locked --manifest-path src/cargo/Cargo.toml --workspace
+        "$cargo_command" --config src/cargo/config.toml clippy --locked --manifest-path src/cargo/Cargo.toml --workspace --all-targets -- -D warnings
         ;;
     start)
         build_current

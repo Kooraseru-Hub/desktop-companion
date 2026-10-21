@@ -115,7 +115,7 @@ The executable, working directory, PID, log, and control lock live under `$XDG_R
 For a foreground launch instead:
 
 ```sh
-(cd src && cargo build --locked -j 4)
+cargo --config src/cargo/config.toml build --locked --manifest-path src/cargo/Cargo.toml -j 4
 ./build/target/debug/desktop-companion --model ./mambo.vrm
 ```
 
@@ -132,9 +132,9 @@ The personal test model and rendered captures are Git-ignored. The model metadat
 
 ## Implementation
 
-- `src/Cargo.toml`, `src/Cargo.lock`: pinned Rust application dependencies.
-- `.cargo/config.toml`: Cargo output goes to root `build/target/` from either the repository root or `src/`.
-- `src/Cargo.toml`: one workspace for the application and its native platform crates, sharing `src/Cargo.lock`.
+- `src/cargo/Cargo.toml`, `src/cargo/Cargo.lock`: pinned Rust application dependencies.
+- `src/cargo/config.toml`: Cargo output goes to root `build/target/` from either the repository root or `src/`.
+- `src/cargo/Cargo.toml`: one workspace for the application and its native platform crates, sharing `src/cargo/Cargo.lock`.
 - `src/app/main.rs`: command line and lifecycle.
 - `src/app/model.rs`: container inspection, bounds, and VRM 0 rest-pose checks.
 - `src/app/render.rs`: headless Bevy, `bevy_vrm`, MToon, orthographic camera, transparent GPU render target, and readback with correct linear/sRGB alpha conversion.

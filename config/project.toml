@@ -11,7 +11,7 @@
 [repository]
 enabled = true
 publish = false
-include = ["src", ".cargo"]
+include = ["src"]
 
 
 # Documentation
@@ -26,7 +26,7 @@ publish = false
 
 
 # Releases
-# Generate replaceable Release and Pre-Release versions from publication/releases/versions.toml.
+# Generate replaceable Release and Pre-Release versions from ci/publication/releases/versions.toml.
 # Each public version selects a full source SHA; an empty list publishes none.
 [release]
 enabled = true

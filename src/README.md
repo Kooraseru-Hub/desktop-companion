@@ -290,7 +290,7 @@ optional ground correction remain host-owned.
 
 Player/Editor comparisons cover idle, both walk directions and blending with foot
 IK. Development reference commands are in `worker/Assets/Editor/BuildWorker.cs`;
-`cargo run --manifest-path src/Cargo.toml -p companion-unity --example live -- WORKER RIG.json`
+`cargo run --manifest-path src/cargo/Cargo.toml -p companion-unity --example live -- WORKER RIG.json`
 exercises the Rust plugin bridge without a renderer. Private rigs and comparison
 outputs belong under root `build/reports/`.
 
