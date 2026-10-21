@@ -11,37 +11,10 @@ local ConfigModule = require("../libraries/registry/config")
 local Catalogue = require("../libraries/registry/catalogue")
 local Files = require("../libraries/bootstrap/files")
 local Targets = require("./targets")
+local Shell = require("../libraries/bootstrap/shell")
 
 --# Functions
 
--- Windows has both Git for Windows' bash.exe and the WSL launcher bash.exe.
--- Resolving "bash" through PATH can select WSL, which does not have a Linux
--- distribution installed on GitHub-hosted Windows runners. Use Git Bash
--- explicitly, retaining the ordinary PATH resolution on Linux.
-local function resolveExecutable(executable: string): string
-	if Process.os ~= "windows" or executable ~= "bash" then
-		return executable
-	end
-
-	local roots = { "C:/Program Files", "C:/Program Files (x86)" }
-	for _, name in { "ProgramFiles", "PROGRAMFILES" } do
-		local root = Process.env[name]
-		if root and root ~= "" then
-			table.insert(roots, 1, root)
-		end
-	end
-
-	for _, root in roots do
-		if root and root ~= "" then
-			local candidate = root:gsub("\\", "/") .. "/Git/bin/bash.exe"
-			if Fs.isFile(candidate) then
-				return candidate
-			end
-		end
-	end
-
-	error("Git for Windows Bash is required, but Git/bin/bash.exe could not be located")
-end
 
 function BuildExecutor.Run(config: ConfigModule.Config, target: ConfigModule.BuildEntry)
 	Fs.writeDir("build/logs")
@@ -84,7 +57,7 @@ function BuildExecutor.Run(config: ConfigModule.Config, target: ConfigModule.Bui
 			executable = sourceDirectory .. "/" .. executable
 		end
 
-		return Process.exec(resolveExecutable(executable), arguments, { env = environment, cwd = Process.env.CI_SOURCE_DIR })
+		return Process.exec(Shell.Resolve(executable), arguments, { env = environment, cwd = Process.env.CI_SOURCE_DIR })
 	end
 
 	local function prepare()
