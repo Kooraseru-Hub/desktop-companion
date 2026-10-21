@@ -207,6 +207,15 @@ jobs:
         run: |
           cargo --config src/cargo/config.toml metadata --locked --no-deps --format-version 1 --manifest-path src/cargo/Cargo.toml > /dev/null
           cargo --config src/cargo/config.toml fmt --manifest-path src/cargo/Cargo.toml --all --check
+      - name: Initialize native MSVC linker environment
+        if: matrix.os == 'windows-latest'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Check explicit MSVC linker selection
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: bash src/ci/build.sh --toolchain-check
       - name: Full repository validation and host shell compatibility
         shell: bash
         run: bash ci/run.sh validate
