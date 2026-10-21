@@ -262,6 +262,16 @@ pub struct BoneReferential {
 
 pub struct Avatar {
     bones: Vec<BoneReferential>,
+    twists: Vec<TwistDistribution>,
+}
+
+/// How much axial rotation stays on a limb bone, with the remainder transferred
+/// to its child. Intermediate, unanimated bones contribute their rest rotation.
+pub struct TwistDistribution {
+    pub parent: String,
+    pub child: String,
+    pub retained: f32,
+    pub between_rotation: [f32; 4],
 }
 
 impl Avatar {
@@ -295,7 +305,47 @@ impl Avatar {
                 );
             }
         }
-        Ok(Self { bones })
+        Ok(Self {
+            bones,
+            twists: Vec::new(),
+        })
+    }
+
+    pub fn with_twist_distribution(mut self, twists: Vec<TwistDistribution>) -> Result<Self> {
+        ensure!(twists.len() <= self.bones.len(), "invalid twist link count");
+        let names: HashSet<_> = self.bones.iter().map(|bone| bone.bone.as_str()).collect();
+        let mut parents = HashSet::new();
+        let mut children = HashSet::new();
+        for link in &twists {
+            ensure!(
+                names.contains(link.parent.as_str())
+                    && names.contains(link.child.as_str())
+                    && link.parent != link.child
+                    && parents.insert(link.parent.as_str())
+                    && children.insert(link.child.as_str()),
+                "invalid or duplicate twist link"
+            );
+            ensure!(
+                link.retained.is_finite() && (0.0..=1.0).contains(&link.retained),
+                "invalid twist distribution"
+            );
+            unit_quaternion(link.between_rotation)?;
+        }
+        for link in &twists {
+            let mut next = link.child.as_str();
+            for depth in 0..=twists.len() {
+                let Some(child) = twists.iter().find(|entry| entry.parent == next) else {
+                    break;
+                };
+                ensure!(
+                    child.child != link.parent && depth < twists.len(),
+                    "cyclic twist links"
+                );
+                next = child.child.as_str();
+            }
+        }
+        self.twists = twists;
+        Ok(self)
     }
 
     /// Local rotations only. The host must separately implement body/goal reconstruction
@@ -321,6 +371,7 @@ impl Avatar {
             );
         }
         let mut result = BTreeMap::new();
+        let mut transfers = BTreeMap::new();
         for bone in &self.bones {
             let mut angles = [0.0; 3];
             for (angle, axis) in angles.iter_mut().zip(&bone.axes) {
@@ -338,18 +389,41 @@ impl Avatar {
                 angles.iter().all(|value| value.is_finite()),
                 "muscle angle overflow"
             );
-            let swing_axis = Vec3::new(0.0, angles[1], angles[2]);
+            // Unity's combined swing uses tangent half-angles, not the
+            // exponential-map approximation. Verified against HumanPoseHandler.
+            let swing_axis = Vec3::new(0.0, (angles[1] * 0.5).tan(), (angles[2] * 0.5).tan());
             ensure!(
                 swing_axis.length_squared().is_finite(),
                 "muscle swing overflow"
             );
-            let swing = Quat::from_scaled_axis(swing_axis);
+            let swing = Quat::from_xyzw(0.0, swing_axis.y, swing_axis.z, 1.0).normalize();
             let twist = Quat::from_rotation_x(angles[0]);
             let rotation = unit_quaternion(bone.pre_rotation)?
                 * swing
                 * twist
                 * unit_quaternion(bone.post_rotation)?.conjugate();
             result.insert(bone.bone.clone(), rotation.normalize().to_array());
+            if let Some(link) = self.twists.iter().find(|link| link.parent == bone.bone) {
+                let post = unit_quaternion(bone.post_rotation)?;
+                transfers.insert(
+                    bone.bone.as_str(),
+                    post * Quat::from_rotation_x(-angles[0] * (1.0 - link.retained))
+                        * post.conjugate(),
+                );
+            }
+        }
+        for link in &self.twists {
+            let delta = transfers[link.parent.as_str()];
+            let parent = Quat::from_array(result[&link.parent]);
+            result.insert(link.parent.clone(), (parent * delta).normalize().to_array());
+            let between = unit_quaternion(link.between_rotation)?;
+            let child = Quat::from_array(result[&link.child]);
+            result.insert(
+                link.child.clone(),
+                (between.conjugate() * delta.conjugate() * between * child)
+                    .normalize()
+                    .to_array(),
+            );
         }
         Ok(result)
     }
@@ -376,6 +450,150 @@ fn sample_quaternion(value: [f32; 4]) -> Result<Quat> {
 mod tests {
     use super::*;
     use companion_plugin_api::{Channel, Keyframe, Tangent};
+
+    #[test]
+    fn combined_swing_matches_editor_measurement() -> Result<()> {
+        let avatar = Avatar::new(vec![BoneReferential {
+            bone: "spine".into(),
+            pre_rotation: Quat::IDENTITY.to_array(),
+            post_rotation: Quat::IDENTITY.to_array(),
+            axes: std::array::from_fn(|muscle| {
+                Some(MuscleAxis {
+                    muscle,
+                    minimum_degrees: -40.0,
+                    maximum_degrees: 40.0,
+                    sign: 1.0,
+                })
+            }),
+        }])?;
+        let mut pose = HumanPose {
+            body: Goal::default(),
+            goals: std::array::from_fn(|_| Goal::default()),
+            muscles: [0.0; 95],
+        };
+        pose.muscles[..3].fill(0.5);
+        // HumanPoseHandler result in muscle reference space, Unity 6000.6.6f1.
+        // Fixed observation deliberately avoids reproducing the implementation.
+        let expected = Quat::from_xyzw(0.16848865, 0.19819775, 0.1387796, 0.95554674).normalize();
+        let actual = Quat::from_array(avatar.rotations(&pose)?["spine"]);
+        assert!(actual.angle_between(expected).abs() < 0.001);
+        Ok(())
+    }
+
+    /// Requires an independently evaluated Editor export, not generated expectations.
+    /// Hips reconstruction and world-space goals are deliberately outside this comparison.
+    #[test]
+    #[ignore = "requires private Unity Editor reference; normal CI does not verify Editor parity"]
+    fn matches_editor_local_rotations_except_body() -> Result<()> {
+        use serde_json::Value;
+        let path = std::env::var_os("COMPANION_UNITY_REFERENCE")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../../../build/reports/unity-humanoid/avatar-oracle.json")
+            });
+        let reference: Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        fn quaternion(value: &Value) -> [f32; 4] {
+            ["x", "y", "z", "w"].map(|axis| value[axis].as_f64().unwrap() as f32)
+        }
+        fn name(value: &str) -> String {
+            value
+                .replace("LeftHand.", "Left ")
+                .replace("RightHand.", "Right ")
+                .replace('.', " ")
+        }
+        let muscle_names = reference["muscleNames"].as_array().unwrap();
+        let bones = reference["calibration"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| {
+                let axes = std::array::from_fn(|axis| {
+                    let definition = &entry["axes"][axis];
+                    let muscle = definition["muscle"].as_str().unwrap_or("");
+                    if muscle.is_empty() {
+                        return None;
+                    }
+                    Some(MuscleAxis {
+                        muscle: MUSCLES
+                            .iter()
+                            .position(|candidate| name(candidate) == muscle)
+                            .unwrap(),
+                        minimum_degrees: definition["minimum"].as_f64().unwrap() as f32,
+                        maximum_degrees: definition["maximum"].as_f64().unwrap() as f32,
+                        sign: definition["sign"].as_f64().unwrap() as f32,
+                    })
+                });
+                BoneReferential {
+                    bone: entry["bone"].as_str().unwrap().into(),
+                    pre_rotation: quaternion(&entry["pre"]),
+                    post_rotation: quaternion(&entry["post"]),
+                    axes,
+                }
+            })
+            .collect();
+        // This reference skeleton uses direct humanoid parent links and default
+        // 0.5 twist retention. Other rigs require their own actual calibration.
+        let links = ["left", "right"]
+            .into_iter()
+            .flat_map(|side| {
+                [
+                    ("UpperArm", "LowerArm"),
+                    ("LowerArm", "Hand"),
+                    ("UpperLeg", "LowerLeg"),
+                    ("LowerLeg", "Foot"),
+                ]
+                .map(|(parent, child)| TwistDistribution {
+                    parent: format!("{side}{parent}"),
+                    child: format!("{side}{child}"),
+                    retained: 0.5,
+                    between_rotation: Quat::IDENTITY.to_array(),
+                })
+            })
+            .collect();
+        let avatar = Avatar::new(bones)?.with_twist_distribution(links)?;
+        let mut count = 0;
+        let mut worst = 0.0f32;
+        for sample in reference["samples"].as_array().unwrap() {
+            if sample["name"] == "source_tpose" {
+                continue;
+            }
+            let muscles = std::array::from_fn(|index| {
+                let index = muscle_names
+                    .iter()
+                    .position(|candidate| candidate.as_str() == Some(&name(MUSCLES[index])))
+                    .unwrap();
+                sample["muscles"][index].as_f64().unwrap() as f32
+            });
+            let pose = HumanPose {
+                body: Goal::default(),
+                goals: std::array::from_fn(|_| Goal::default()),
+                muscles,
+            };
+            let rotations = avatar.rotations(&pose)?;
+            for joint in sample["joints"].as_array().unwrap() {
+                let bone = joint["bone"].as_str().unwrap();
+                if bone == "hips" {
+                    continue;
+                }
+                let actual = Quat::from_array(rotations[bone]).normalize();
+                let expected = Quat::from_array(quaternion(&joint["rotation"])).normalize();
+                let error = actual.angle_between(expected).abs().to_degrees();
+                assert!(error < 0.1, "{} {bone}: {error} degrees", sample["name"]);
+                worst = worst.max(error);
+                count += 1;
+            }
+        }
+        assert!(
+            count >= 5000,
+            "insufficient independently evaluated pose coverage"
+        );
+        eprintln!(
+            "Editor {}: {count} local rotations, worst {worst} degrees; hips and goals excluded",
+            reference["editor"]
+        );
+        Ok(())
+    }
 
     fn source(properties: &[(&str, f32)]) -> MotionBuffer {
         MotionBuffer {
@@ -504,7 +722,13 @@ mod tests {
         .sample(0.0)?;
         let output = Quat::from_array(avatar.rotations(&pose)?["test"]);
         let expected = pre
-            * Quat::from_scaled_axis(Vec3::new(0.0, 30.0f32.to_radians(), 20.0f32.to_radians()))
+            * Quat::from_xyzw(
+                0.0,
+                15.0f32.to_radians().tan(),
+                10.0f32.to_radians().tan(),
+                1.0,
+            )
+            .normalize()
             * Quat::from_rotation_x(40.0f32.to_radians())
             * post.conjugate();
         assert!(output.angle_between(expected).abs() < 0.001);

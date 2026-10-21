@@ -265,12 +265,16 @@ command is also available as `bash src/tools/windows.sh evaluate PATH.anim TIME`
 `humanoid::Avatar` evaluates calibrated local rotations with asymmetric muscle
 ranges, reference pre/post rotations and swing-twist composition. It requires
 explicit, validated Avatar referentials; a VRM T-pose is not silently treated as
-that calibration. Its mathematical tests are not a Unity pose comparison. Body
+that calibration. Tangent-half-angle swing and explicit limb twist distribution
+have been compared against Unity 6000.6.6f1 HumanPoseHandler on a private VRM 0 rig:
+5,292 non-hips local rotations across 98 probes differed by at most 0.040 degrees.
+This uses Editor-exported calibration and does not establish general rig binding
+or parity with Mate's recorded 6000.2.6f2 Editor. Body
 center-of-mass placement is not equivalent to assigning RootT to hips, and simply
 sampling goals does not implement their IK constraints.
 
 For native Mate playback, the remaining work is actual Avatar calibration/binding,
-body reconstruction, twist sharing, goal constraints and controller integration. Their result
+body reconstruction, rig-specific twist binding, goal constraints and controller integration. Their result
 must be checked against reference poses before claiming matching animation or IK.
 After that, bundle/model support can use the same plugin boundary rather than put
 Unity-specific code in the Windows host or application controller.

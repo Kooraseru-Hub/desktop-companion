@@ -1580,6 +1580,7 @@ dependencies = [
  "companion-plugin-api",
  "glam",
  "serde",
+ "serde_json",
  "yaml-rust2",
 ]
 

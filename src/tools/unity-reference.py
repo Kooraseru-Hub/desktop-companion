@@ -11,6 +11,8 @@ def main():
     repo = Path(__file__).resolve().parents[2]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--editor', required=True, type=Path)
+    parser.add_argument('--muscle-reference', action='store_true',
+                        help='Evaluate skeleton-only HumanPoseHandler probes without importing meshes')
     parser.add_argument('--local-poses', action='store_true', default=True)
     parser.add_argument('--legacy-vrma', dest='local_poses', action='store_false')
     parser.add_argument('--work-dir', type=Path)
@@ -20,6 +22,43 @@ def main():
     args = parser.parse_args()
     if not args.editor.is_file():
         parser.error('Editor executable does not exist; install and activate Unity through Hub')
+    if args.muscle_reference:
+        import json
+        import struct
+        if not args.model.is_file():
+            parser.error('model input is missing')
+        with args.model.open('rb') as model:
+            header = model.read(20)
+            if len(header) != 20 or header[:4] != b'glTF' or header[16:20] != b'JSON':
+                parser.error('muscle reference requires a binary glTF model')
+            document = json.loads(model.read(struct.unpack_from('<I', header, 12)[0]))
+        humanoid = document.get('extensions', {}).get('VRM', {}).get('humanoid')
+        if not humanoid:
+            parser.error('muscle reference currently supports VRM 0 humanoid mappings only')
+        if any('matrix' in node for node in document['nodes']):
+            parser.error('matrix nodes need explicit TRS decomposition before reference evaluation')
+        project = args.work_dir.resolve() if args.work_dir else repo / 'build/reference/unity-oracle'
+        scripts = project / 'Assets/Editor'
+        scripts.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(Path(__file__).with_suffix('') / 'Assets/Editor/CompanionOracle.cs', scripts)
+        packages = project / 'Packages'
+        packages.mkdir(exist_ok=True)
+        (packages / 'manifest.json').write_text('{"dependencies":{}}\n')
+        (project / 'Assets/skeleton.json').write_text(json.dumps({
+            'nodes': document['nodes'], 'humanoid': humanoid,
+            'roots': document['scenes'][document.get('scene', 0)]['nodes'],
+        }))
+        output = repo / 'build/reports/unity-humanoid'
+        output.mkdir(parents=True, exist_ok=True)
+        log = output / 'avatar-editor.log'
+        env = dict(os.environ, DC_REFERENCE_OUTPUT=str(output))
+        result = subprocess.run([str(args.editor.resolve()), '-batchmode', '-nographics', '-quit',
+                                 '-projectPath', str(project), '-executeMethod', 'CompanionOracle.Evaluate',
+                                 '-logFile', str(log)], env=env)
+        if result.returncode or 'Companion reference Avatar evaluated' not in log.read_text(errors='replace'):
+            raise SystemExit(f'Muscle reference failed; inspect {log}')
+        print(output / 'avatar-oracle.json')
+        return
     if not args.model.is_file() or not list(args.clips.glob('*.anim')):
         parser.error('model or animation inputs are missing')
     project = args.work_dir.resolve() if args.work_dir else repo / 'build/unity-reference'

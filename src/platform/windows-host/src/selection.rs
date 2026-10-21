@@ -255,7 +255,7 @@ fn ensure_window(host: &Host) -> Result<()> {
         "creating borderless area selector failed"
     );
     ui.selector.set(window);
-    for (id, label) in [(1usize, "✓ Apply"), (2, "Cancel")] {
+    for (id, label) in [(1usize, "Apply"), (2, "Cancel")] {
         let button = unsafe {
             CreateWindowExW(
                 0,
@@ -690,12 +690,22 @@ fn paint_button(ui: &State, draw: &DRAWITEMSTRUCT) {
         } else {
             0x00ffffff
         };
-        caption(
-            draw.hDC,
-            draw.rcItem,
-            if apply { "✓ Apply" } else { "Cancel" },
-            foreground,
-        );
+        if apply {
+            // Windows' CheckMark icon, independent of the localized button text.
+            // https://learn.microsoft.com/windows/apps/design/iconography/segoe-fluent-icons-font
+            let scale = ui.scale.get();
+            let mut label = draw.rcItem;
+            label.left += (24.0 * scale) as i32;
+            caption(draw.hDC, label, "Apply", foreground);
+            let mut icon = draw.rcItem;
+            icon.left += (19.0 * scale) as i32;
+            icon.right = icon.left + (20.0 * scale) as i32;
+            SelectObject(draw.hDC, ui.icon_font.get());
+            caption(draw.hDC, icon, "\u{e73e}", foreground);
+            SelectObject(draw.hDC, ui.font.get());
+        } else {
+            caption(draw.hDC, draw.rcItem, "Cancel", foreground);
+        }
         SelectObject(draw.hDC, previous);
         if draw.itemState & ODS_FOCUS != 0 {
             let mut rect = draw.rcItem;
