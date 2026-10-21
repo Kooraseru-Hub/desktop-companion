@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """One-time migration to current Template with the companion application preserved."""
-import pathlib, shutil, json, re, tomllib
+import pathlib, shutil, json, re, tomllib, subprocess
 root=pathlib.Path.cwd()
 up=root/"build/template-upstream"
 def copy(path):
@@ -14,7 +14,7 @@ def edit(path,func):
     val=func(f.read_text())
     assert val,path
     f.write_text(val)
-for path in ["ci","rules","config/luau","config/docker",".github/actions",".github/workflows/ci.yml",".github/workflows/template.yml"]:
+for path in ["ci","rules","config/luau","config/docker",".github/actions"]:
     copy(path)
 for path in [".kero",".luau-lsp",".cargo",".vscode","fabricator","libraries","publication","security","validation",".github/integration","config/tools",".actrc",".luaurc",".stylua.toml",".styluaignore"]:
     f=root/path
@@ -128,4 +128,5 @@ assert len(data["workspace"]["members"])==4
 for member in data["workspace"]["members"]:
     assert (cargo/member/"Cargo.toml").resolve().is_file(),member
 assert (cargo/data["patch"]["crates-io"]["bevy_vrm"]["path"]/"Cargo.toml").resolve().is_file()
+subprocess.run(["cargo","--config","src/cargo/config.toml","metadata","--format-version","1","--no-deps","--manifest-path","src/cargo/Cargo.toml"],check=True,stdout=subprocess.DEVNULL)
 print("Companion migrated to current Template shape.")
