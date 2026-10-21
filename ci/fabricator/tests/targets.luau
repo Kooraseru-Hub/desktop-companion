@@ -7,10 +7,12 @@ local Test = require("../../libraries/testing/test")
 
 local Targets = require("../targets")
 local Fs = require("@lune/fs")
+local Config = require("../../libraries/registry/config")
+local BuildExecutor = require("../execute")
 
 --# Types
 
-type Input = { Targets: unknown, Select: { string }?, CargoConfig: boolean? }
+type Input = { Targets: unknown, Select: { string }?, CargoConfig: boolean?, ShellProbe: boolean? }
 
 --# Helpers
 
@@ -30,8 +32,27 @@ local function cargoConfig(): boolean
 	return true
 end
 
+-- The CI executor must select native Git Bash on Windows, not WSL's bash.exe.
+-- Exercise the same Process.exec path used by actual application build commands.
+local function shellProbe(): boolean
+	local config = Config.Read()
+	config.build.commands = {}
+	config.build.package_paths = {}
+	config.targets = {}
+
+	BuildExecutor.Run(config, {
+		name = "git-bash-smoke",
+		runner = config.build.runner,
+		probes = {
+			{ argv = { "bash", "-c", "printf CI_GIT_BASH_OK" }, code = 0, stdout_contains = "CI_GIT_BASH_OK" },
+		},
+	})
+	return true
+end
+
 local function validate(input: Input): boolean
 	if input.CargoConfig then return cargoConfig() end
+	if input.ShellProbe then return shellProbe() end
 	return (
 		pcall(function()
 			local targets = Targets.Validate(input.Targets)
@@ -48,6 +69,7 @@ local definition: Test.Definition<Input, boolean> = {
 	Cases = {
 		{ Name = "No mandatory application language", Input = { Targets = {} }, Expected = true },
 		{ Name = "Optional Cargo config is passed explicitly", Input = { Targets = {}, CargoConfig = true }, Expected = true },
+		{ Name = "Executor selects a usable Bash shell", Input = { Targets = {}, ShellProbe = true }, Expected = true },
 		{
 			Name = "Cargo source",
 			Input = { Targets = { { id = "app", system = "cargo", path = "src/custom" } } },

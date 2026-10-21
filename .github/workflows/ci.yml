@@ -207,8 +207,7 @@ jobs:
         run: |
           cargo --config src/cargo/config.toml metadata --locked --no-deps --format-version 1 --manifest-path src/cargo/Cargo.toml > /dev/null
           cargo --config src/cargo/config.toml fmt --manifest-path src/cargo/Cargo.toml --all --check
-      - name: Full repository validation without Rust
-        if: matrix.os == 'ubuntu-latest'
+      - name: Full repository validation and host shell compatibility
         shell: bash
         run: bash ci/run.sh validate
   refresh-prs:

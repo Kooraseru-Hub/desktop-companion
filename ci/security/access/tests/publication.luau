@@ -7,6 +7,7 @@ local PublicationTests = {}
 
 local Process = require("@lune/process")
 local Cases = require("../../../libraries/testing/cases")
+local Shell = require("../../../libraries/bootstrap/shell")
 
 --# Functions
 
@@ -17,7 +18,7 @@ function PublicationTests.Run()
 		for _, case in definitions.cases do
 			local arguments = table.clone(case.arguments)
 			table.insert(arguments, script)
-			local result = Process.exec("bash", arguments, { env = case.env })
+			local result = Process.exec(Shell.Resolve("bash"), arguments, { env = case.env })
 
 			assert(result.ok == case.ok, script .. ": " .. case.name .. " returned an unexpected result")
 		end

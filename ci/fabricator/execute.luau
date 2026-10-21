@@ -11,8 +11,10 @@ local ConfigModule = require("../libraries/registry/config")
 local Catalogue = require("../libraries/registry/catalogue")
 local Files = require("../libraries/bootstrap/files")
 local Targets = require("./targets")
+local Shell = require("../libraries/bootstrap/shell")
 
 --# Functions
+
 
 function BuildExecutor.Run(config: ConfigModule.Config, target: ConfigModule.BuildEntry)
 	Fs.writeDir("build/logs")
@@ -55,7 +57,7 @@ function BuildExecutor.Run(config: ConfigModule.Config, target: ConfigModule.Bui
 			executable = sourceDirectory .. "/" .. executable
 		end
 
-		return Process.exec(executable, arguments, { env = environment, cwd = Process.env.CI_SOURCE_DIR })
+		return Process.exec(Shell.Resolve(executable), arguments, { env = environment, cwd = Process.env.CI_SOURCE_DIR })
 	end
 
 	local function prepare()
@@ -162,8 +164,20 @@ function BuildExecutor.Run(config: ConfigModule.Config, target: ConfigModule.Bui
 
 		for index, argv in commands do
 			local result = command(argv)
-			Fs.writeFile("build/logs/command-" .. tostring(index) .. ".log", result.stdout .. result.stderr)
-			assert(result.ok, "project command failed for " .. target.name .. ": " .. result.stderr)
+			local logPath = "build/logs/command-" .. tostring(index) .. ".log"
+			Fs.writeFile(logPath, result.stdout .. result.stderr)
+
+			if not result.ok then
+				-- Include a short diagnostic in the job log. The complete stdout/stderr
+				-- remains available in the uploaded build-log artifact.
+				local diagnostic = if result.stderr ~= "" then result.stderr else result.stdout
+				local preview = diagnostic:sub(1, 4000)
+				error(
+					"project command failed for " .. target.name .. " (exit "
+						.. tostring(result.code) .. "; log " .. logPath .. "): " .. preview,
+					0
+				)
+			end
 		end
 
 		if #commands == 0 then
