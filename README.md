@@ -27,10 +27,10 @@ bash src/tools/windows.sh check    # Hidden native checks, no model/GPU required
 bash src/tools/windows.sh test     # Formatting, workspace tests and Clippy
 bash src/tools/windows.sh preview  # Offscreen flyout PNG under build/reports/
 bash src/tools/windows.sh decode "path/to/animation.anim" 0.5
+bash src/tools/windows.sh unity-check "path/to/model.vrm"
 ```
 
-`decode` inspects Unity source curves. Native Mate skeletal playback remains
-unfinished, so a successful decode is not an animation playback test.
+`decode` inspects Unity source curves. The optional Unity Player plugin provides live Mate demo playback when installed; decoding alone is not a playback test.
 
 These commands run from the repository root. Open **Desktop Companion** in the
 Windows notification area, including its overflow panel if Windows places it there.
@@ -220,7 +220,7 @@ Spectacle uses isolated temporary settings and a temporary capture, which is del
 
 One companion/controller is supported. Areas must fit on one connected output. Multi-output selection, hotplug recovery, multiple companions, and arbitrary desktop obstacle navigation are not implemented. Scale changes currently resample the fixed avatar render target.
 
-Animation import, user-library storage, commands and format support boundaries are documented in [application guide](src/README.md#animation-import-and-live-playback). The final product is Unity-free; Unity Editor tooling is development-only. General Unity Humanoid and MMD importing are not implemented yet; the local Mate profile uses development-evaluated original-rig poses. See the [package architecture](src/README.md#format-and-simulation-packages).
+Animation import, user-library storage, commands and format support boundaries are documented in [application guide](src/README.md#animation-import-and-live-playback). An optional built-in Unity plugin uses a standalone Player for live Mate demo animation. VRM/VRMA remain native; Unity does not render the application. Existing Unity Editor export tooling remains development-only. General Unity Humanoid and MMD importing are not implemented yet; the local Mate profile uses development-evaluated original-rig poses. See the [package architecture](src/README.md#format-and-simulation-packages).
 
 ## Template infrastructure and CI
 

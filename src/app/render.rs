@@ -128,9 +128,18 @@ impl Renderer {
                     bevy::render::error_handler::RenderErrorPolicy::StopRendering
                 },
             ));
+        let live = if clip.as_ref().is_some_and(|clip| clip.demo) && reference.is_none() {
+            crate::packages::default_live_motion(&model.path)?
+        } else {
+            None
+        };
         let animated = clip.is_some();
         let mut playback = crate::animation::Playback::new(clip, foot_ik);
         playback.reference = reference;
+        playback.live = live;
+        if playback.live.is_some() {
+            eprintln!("Built-in Unity live animation provider enabled");
+        }
         if playback.reference.is_some() {
             eprintln!("Mate original-rig local poses enabled; VRMA retargeting bypassed");
         }
@@ -385,10 +394,7 @@ pub fn avatar(
             .app
             .world()
             .resource::<crate::animation::Playback>();
-        let duration = playback
-            .reference
-            .as_ref()
-            .map_or(playback.walk_clip.duration, |r| r.walk_duration());
+        let duration = playback.walk_duration();
         renderer.locomotion(crate::animation::Travel {
             blend: 1.0,
             cycle: (seconds / duration).rem_euclid(1.0),
@@ -719,10 +725,7 @@ pub fn record_motion(
         .app
         .world()
         .resource::<crate::animation::Playback>();
-    let duration = playback
-        .reference
-        .as_ref()
-        .map_or(playback.walk_clip.duration, |r| r.walk_duration());
+    let duration = playback.walk_duration();
     walk.configure_motion(560.0 / renderer.vertical, duration);
     let mut trace = Vec::new();
     for frame in 0..180 {

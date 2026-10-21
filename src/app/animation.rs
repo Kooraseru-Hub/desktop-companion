@@ -23,6 +23,7 @@ pub struct Playback {
     clip: Option<Clip>,
     pub walk_clip: Clip,
     pub reference: Option<crate::mate::Reference>,
+    pub live: Option<Box<dyn companion_plugin_api::motion::MotionEvaluator>>,
     pub error: Option<String>,
     rig: Option<Rig>,
     pub foot_ik: bool,
@@ -30,6 +31,16 @@ pub struct Playback {
     pub travel: Option<Travel>,
 }
 impl Playback {
+    pub fn walk_duration(&self) -> f32 {
+        if let Some(live) = &self.live {
+            live.walk_duration()
+        } else {
+            self.reference
+                .as_ref()
+                .map_or(self.walk_clip.duration, |r| r.walk_duration())
+        }
+    }
+
     pub fn max_error(&self) -> f32 {
         self.rig.as_ref().map_or(0.0, |rig| rig.max_error)
     }
@@ -37,6 +48,7 @@ impl Playback {
         Self {
             clip,
             reference: None,
+            live: None,
             error: None,
             walk_clip: Clip::from_bytes(include_bytes!("../assets/walk.vrma"))
                 .expect("embedded CC0 walking clip"),
@@ -119,7 +131,23 @@ pub fn animate(world: &mut World) {
         let clip = playback.clip.as_ref().expect("idle clip checked above");
         let rig = playback.rig.as_ref().expect("initialized rig");
         let travel = playback.travel.unwrap_or_default();
-        let (idle, walking) = if let Some(reference) = &playback.reference {
+        let (idle, walking) = if let Some(live) = &playback.live {
+            let request = companion_plugin_api::motion::MotionSample {
+                idle_time: playback.seconds,
+                walk_time: travel.cycle * live.walk_duration(),
+                blend: travel.blend,
+                direction: travel.direction,
+                foot_ik: playback.foot_ik,
+            };
+            let pose = live.sample(request).and_then(provider_pose);
+            match pose {
+                Ok(pose) => (pose.clone(), pose),
+                Err(error) => {
+                    playback.error = Some(format!("live motion provider failed: {error:#}"));
+                    return;
+                }
+            }
+        } else if let Some(reference) = &playback.reference {
             (
                 reference.sample(playback.seconds, false, travel.direction),
                 reference.sample(
@@ -147,7 +175,13 @@ pub fn animate(world: &mut World) {
                 local.translation = a.translation.lerp(b.translation, travel.blend);
             }
         }
-        let facing = Quat::from_rotation_y(travel.yaw);
+        // Live providers blend authored directional clips, including heading.
+        // Native forward-facing VRMA tracks still need the controller's turn.
+        let facing = if playback.live.is_some() {
+            Quat::IDENTITY
+        } else {
+            Quat::from_rotation_y(travel.yaw)
+        };
         if let Some(hips) = rig.joints.get(&Bone::Hips) {
             let parent = parent_matrix(world, hips.entity);
             let (_, rotation, mut position) =
@@ -158,7 +192,7 @@ pub fn animate(world: &mut World) {
                 .iter()
                 .map(|bone| self::position(world, rig.joints[bone].entity).y)
                 .fold(f32::INFINITY, f32::min);
-            if playback.reference.is_none() {
+            if playback.reference.is_none() && playback.live.is_none() {
                 position.y += rig.feet[0].y.min(rig.feet[1].y) - lowest;
             }
             let (_, parent_rotation, _) = parent.to_scale_rotation_translation();
@@ -320,6 +354,20 @@ fn retarget(local: Quat, world: Quat, normalized: Quat) -> Quat {
     (local * world.inverse() * normalized * world).normalize()
 }
 
+fn provider_pose(
+    joints: Vec<companion_plugin_api::motion::PoseJoint>,
+) -> anyhow::Result<HashMap<Bone, Transform>> {
+    joints
+        .into_iter()
+        .map(|joint| {
+            let bone: Bone = serde_json::from_value(serde_json::Value::String(joint.bone))?;
+            let transform = Transform::from_translation(Vec3::from_array(joint.position))
+                .with_rotation(Quat::from_array(joint.rotation).normalize());
+            Ok((bone, transform))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -342,6 +390,80 @@ mod tests {
         span: f32,
         dt: f32,
         maximum_foot_error: f32,
+    }
+
+    #[test]
+    fn live_directional_pose_is_not_turned_again_by_the_host() {
+        use companion_plugin_api::motion::{MotionEvaluator, MotionSample, PoseJoint};
+        struct Directional;
+        impl MotionEvaluator for Directional {
+            fn walk_duration(&self) -> f32 {
+                1.0
+            }
+            fn sample(&self, request: MotionSample) -> anyhow::Result<Vec<PoseJoint>> {
+                Ok(vec![PoseJoint {
+                    bone: "hips".into(),
+                    position: [0.0, 1.0, 0.0],
+                    rotation: Quat::from_rotation_y(
+                        request.direction * std::f32::consts::FRAC_PI_2,
+                    )
+                    .to_array(),
+                }])
+            }
+        }
+        let mut world = World::new();
+        let hips = world.spawn(Transform::from_translation(Vec3::Y)).id();
+        let left = world
+            .spawn((Transform::from_xyz(-0.1, -1.0, 0.0), ChildOf(hips)))
+            .id();
+        let right = world
+            .spawn((Transform::from_xyz(0.1, -1.0, 0.0), ChildOf(hips)))
+            .id();
+        let joints = [
+            (Bone::Hips, hips),
+            (Bone::LeftFoot, left),
+            (Bone::RightFoot, right),
+        ]
+        .into_iter()
+        .map(|(bone, entity)| {
+            (
+                bone,
+                Joint {
+                    entity,
+                    rest: *world.get::<Transform>(entity).unwrap(),
+                    world: matrix(&world, entity),
+                },
+            )
+        })
+        .collect();
+        let mut playback = Playback::new(Some(Clip::bundled_idle().unwrap()), false);
+        playback.live = Some(Box::new(Directional));
+        playback.rig = Some(Rig {
+            joints,
+            hips_height: 1.0,
+            feet: [Vec3::new(-0.1, 0.0, 0.0), Vec3::new(0.1, 0.0, 0.0)],
+            max_error: 0.0,
+        });
+        world.insert_resource(playback);
+        for direction in [-1.0, 1.0] {
+            world.resource_mut::<Playback>().travel = Some(Travel {
+                blend: 1.0,
+                direction,
+                yaw: direction * std::f32::consts::FRAC_PI_2,
+                ..Default::default()
+            });
+            animate(&mut world);
+            assert!(world.resource::<Playback>().error.is_none());
+            let forward = world.get::<Transform>(hips).unwrap().rotation * Vec3::Z;
+            assert!(
+                forward.x * direction > 0.9999,
+                "authored heading must follow travel"
+            );
+            assert!(
+                forward.z.abs() < 0.0001,
+                "host must not add a second quarter turn"
+            );
+        }
     }
     #[test]
     fn feet_stay_planted_across_the_idle_loop_and_fk_still_moves_hips() {

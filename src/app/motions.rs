@@ -123,7 +123,7 @@ pub fn decode(path: &Path, bytes: &[u8]) -> Result<Clip> {
     }
     if let Some(buffer) = crate::packages::animation_source(path, bytes)? {
         bail!(
-            "{}: Unity plugin decoded {} source curves; skeletal playback requires {:?}. The native muscle evaluator/source skeleton binding is not implemented; no animation was substituted",
+            "{}: Unity plugin decoded {} source curves; skeletal playback requires {:?}. The Unity worker backend is not implemented; no animation was substituted",
             buffer.name,
             buffer.channels.len(),
             buffer.requirements
@@ -186,11 +186,49 @@ pub fn import_at(root: &Path, source: &Path, id: &str) -> Result<Manifest> {
 pub fn command() -> Result<bool> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     match args.first().and_then(|x| x.to_str()) {
-        Some("--decode-animation" | "--evaluate-animation") => {
-            let evaluate = args[0] == "--evaluate-animation";
+        Some("--check-live-motion") => {
+            ensure!(args.len() == 2, "usage: --check-live-motion MODEL.vrm");
+            let provider = crate::packages::default_live_motion(Path::new(&args[1]))?
+                .context("no built-in Unity worker installed")?;
+            let mut total = std::time::Duration::ZERO;
+            let mut maximum = std::time::Duration::ZERO;
+            let mut count = 0;
+            for frame in 0..120 {
+                let seconds = frame as f32 / 60.0;
+                let started = std::time::Instant::now();
+                let pose = provider.sample(companion_plugin_api::motion::MotionSample {
+                    idle_time: seconds,
+                    walk_time: seconds % provider.walk_duration(),
+                    blend: if frame < 40 {
+                        0.0
+                    } else if frame < 80 {
+                        0.5
+                    } else {
+                        1.0
+                    },
+                    direction: if frame % 2 == 0 { 1.0 } else { -1.0 },
+                    foot_ik: true,
+                })?;
+                // Exercise host-side binding as well as the provider's validation.
+                for joint in &pose {
+                    let _: serde_vrm::vrm1::vrmc_vrm::humanoid::HumanBoneName =
+                        serde_json::from_value(serde_json::Value::String(joint.bone.clone()))?;
+                }
+                count += pose.len();
+                let elapsed = started.elapsed();
+                total += elapsed;
+                maximum = maximum.max(elapsed);
+            }
+            println!(
+                "{}",
+                serde_json::json!({"provider":"org.desktop-companion.unity", "frames":120,
+                "joint_samples":count,"mean_ms":total.as_secs_f64()*1000.0/120.0,"max_ms":maximum.as_secs_f64()*1000.0})
+            );
+        }
+        Some("--decode-animation") => {
             ensure!(
                 args.len() == 2 || args.len() == 3,
-                "usage: --decode-animation or --evaluate-animation FILE.anim [SECONDS]"
+                "usage: --decode-animation FILE.anim [SECONDS]"
             );
             let path = Path::new(&args[1]);
             let limits = companion_plugin_api::DecodeLimits::default();
@@ -208,19 +246,6 @@ pub fn command() -> Result<bool> {
             } else {
                 0.0
             };
-            if evaluate {
-                let clip = companion_unity::humanoid::HumanoidClip::bind(buffer)?;
-                let pose = clip.sample(time)?;
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&serde_json::json!({
-                        "sample_time":time, "coordinate_space":"Unity source Humanoid",
-                        "human_pose":pose, "skeletal_playback_supported":false,
-                        "remaining":["Avatar binding", "body-to-hips reconstruction", "twist distribution", "goal constraints", "controller integration"]
-                    }))?
-                );
-                return Ok(true);
-            }
             let values = buffer.sample_clamped(time)?;
             let channels:Vec<_>=buffer.channels.iter().zip(values).map(|(channel,value)| serde_json::json!({
                 "path":channel.path,"target":channel.target,"property":channel.property,"keys":channel.keys.len(),"value":value,"source_wrap":channel.source_wrap

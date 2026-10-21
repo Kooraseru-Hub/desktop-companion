@@ -1578,7 +1578,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "companion-plugin-api",
- "glam",
+ "getrandom",
  "serde",
  "serde_json",
  "yaml-rust2",

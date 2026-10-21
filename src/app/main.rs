@@ -135,7 +135,7 @@ fn options() -> Result<Options> {
             }
             Some("--help" | "-h") => {
                 println!(
-                    "desktop-companion --decode-animation FILE.anim [SECONDS] | --evaluate-animation FILE.anim [SECONDS] | --list-packages | --list-animations | --import-animation FILE ID | --set-walk-animation FILE_OR_ID\n desktop-companion [--model FILE.vrm] [--animation FILE_OR_ID | --tpose] [--walk-animation FILE_OR_ID] [--foot-ik | --no-foot-ik] [--capture FILE.png] [--render-only --time SECONDS] [--run-for SECONDS]\nWindows: native notification-area controls and click-through overlay. Linux: Wayland layer-shell. --windows-host-check exercises hidden Windows host setup without GPU/model requirements. --evaluate-animation samples Humanoid body/muscle/goals without skeletal playback."
+                    "desktop-companion --check-live-motion MODEL.vrm | --decode-animation FILE.anim [SECONDS] | --list-packages | --list-animations | --import-animation FILE ID | --set-walk-animation FILE_OR_ID\n desktop-companion [--model FILE.vrm] [--animation FILE_OR_ID | --tpose] [--walk-animation FILE_OR_ID] [--foot-ik | --no-foot-ik] [--capture FILE.png] [--render-only --time SECONDS] [--run-for SECONDS]\nWindows: native notification-area controls and click-through overlay. Linux: Wayland layer-shell. --windows-host-check exercises hidden Windows host setup without GPU/model requirements."
                 );
                 std::process::exit(0);
             }
@@ -211,7 +211,7 @@ fn main() -> Result<()> {
             if let Some(path) = options.animation.as_ref().or(selected_idle.as_ref()) {
                 motions::load(path)?
             } else {
-                clip::Clip::from_bytes(include_bytes!("../assets/idle.vrma"))?
+                clip::Clip::bundled_idle()?
             },
         )
     };
@@ -243,6 +243,11 @@ fn main() -> Result<()> {
                 .reference
                 .is_none()
         {
+            renderer
+                .app
+                .world_mut()
+                .resource_mut::<animation::Playback>()
+                .live = None;
             renderer
                 .app
                 .world_mut()

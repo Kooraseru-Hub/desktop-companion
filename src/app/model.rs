@@ -9,6 +9,74 @@ pub struct Model {
     pub extent: Vec3,
 }
 
+pub fn motion_rig(path: &Path) -> Result<companion_plugin_api::motion::MotionRig> {
+    use companion_plugin_api::motion::{MotionRig, RigBone, RigNode};
+    let file = gltf::Gltf::open(path)?;
+    let humanoid = file
+        .extension_value("VRM")
+        .and_then(|v| v.get("humanoid"))
+        .context("live demo currently requires a VRM 0 Humanoid rig")?;
+    let mut nodes: Vec<_> = file
+        .nodes()
+        .map(|node| {
+            let (translation, rotation, scale) = node.transform().decomposed();
+            RigNode {
+                parent: -1,
+                translation,
+                rotation,
+                scale,
+            }
+        })
+        .collect();
+    ensure!(nodes.len() <= 4096, "motion rig exceeds node budget");
+    for node in file.nodes() {
+        for child in node.children() {
+            ensure!(
+                nodes[child.index()].parent == -1,
+                "motion rig has multiple parents"
+            );
+            nodes[child.index()].parent = node.index() as i32;
+        }
+    }
+    let bones = humanoid
+        .get("humanBones")
+        .and_then(|v| v.as_array())
+        .context("missing human bones")?
+        .iter()
+        .map(|bone| {
+            ensure!(
+                bone.get("useDefaultValues")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true),
+                "custom Humanoid limits are not supported by the live rig adapter"
+            );
+            Ok(RigBone {
+                bone: canonical_vrm0_bone(bone["bone"].as_str().context("invalid human bone")?)
+                    .into(),
+                node: bone["node"].as_u64().context("invalid bone node")? as usize,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let twist = [
+        "upperArmTwist",
+        "lowerArmTwist",
+        "upperLegTwist",
+        "lowerLegTwist",
+    ]
+    .map(|name| humanoid.get(name).and_then(|v| v.as_f64()).unwrap_or(0.5) as f32);
+    ensure!(
+        twist
+            .iter()
+            .all(|v| v.is_finite() && (0.0..=1.0).contains(v)),
+        "invalid Humanoid twist retention"
+    );
+    Ok(MotionRig {
+        nodes,
+        bones,
+        twist,
+    })
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Vrm0 {
@@ -24,6 +92,16 @@ struct Humanoid {
 struct Bone {
     bone: String,
     node: usize,
+}
+
+fn canonical_vrm0_bone(name: &str) -> &str {
+    match name {
+        "leftThumbProximal" => "leftThumbMetacarpal",
+        "leftThumbIntermediate" => "leftThumbProximal",
+        "rightThumbProximal" => "rightThumbMetacarpal",
+        "rightThumbIntermediate" => "rightThumbProximal",
+        other => other,
+    }
 }
 
 pub fn inspect(path: &Path) -> Result<Model> {
@@ -118,4 +196,33 @@ pub fn inspect(path: &Path) -> Result<Model> {
         center: (min + max) * 0.5,
         extent,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vrm0_thumbs_bind_to_canonical_renderer_bones_without_collisions() -> Result<()> {
+        use serde_vrm::vrm1::vrmc_vrm::humanoid::HumanBoneName;
+        let names = [
+            "leftThumbProximal",
+            "leftThumbIntermediate",
+            "leftThumbDistal",
+            "rightThumbProximal",
+            "rightThumbIntermediate",
+            "rightThumbDistal",
+            "hips",
+        ];
+        let mut bones = std::collections::HashSet::new();
+        for name in names {
+            let bone: HumanBoneName = serde_json::from_value(serde_json::Value::String(
+                canonical_vrm0_bone(name).into(),
+            ))?;
+            assert!(bones.insert(bone));
+        }
+        assert!(bones.contains(&HumanBoneName::LeftThumbMetacarpal));
+        assert!(bones.contains(&HumanBoneName::LeftThumbProximal));
+        Ok(())
+    }
 }

@@ -154,7 +154,7 @@ impl Avatar {
             Some(if let Some(path) = &idle_path {
                 motions::load(path)?
             } else {
-                clip::Clip::from_bytes(include_bytes!("../assets/idle.vrma"))?
+                clip::Clip::bundled_idle()?
             })
         };
         let reference =
@@ -178,6 +178,7 @@ impl Avatar {
                 .world_mut()
                 .resource_mut::<animation::Playback>();
             if playback.reference.is_none() {
+                playback.live = None;
                 playback.walk_clip = motions::load(&path)?;
             }
         }
@@ -207,12 +208,7 @@ impl Avatar {
         let pixels_per_meter = rect.height as f32 / self.renderer.vertical;
         if settings.roaming && self.renderer.animated {
             let playback = self.renderer.app.world().resource::<animation::Playback>();
-            let duration = playback
-                .reference
-                .as_ref()
-                .map_or(playback.walk_clip.duration, |reference| {
-                    reference.walk_duration()
-                });
+            let duration = playback.walk_duration();
             self.walk.configure_motion(pixels_per_meter, duration);
             self.walk.advance(
                 dt,
@@ -620,7 +616,18 @@ pub fn run(mut options: Options) -> Result<()> {
             .animations
             .as_ref()
             .unwrap_or(&inherited_animations);
-        let animation_label = if let Some(path) = &selected_motion.mate_reference {
+        let live = active.as_ref().or(pending.as_ref()).is_some_and(|avatar| {
+            avatar
+                .renderer
+                .app
+                .world()
+                .resource::<animation::Playback>()
+                .live
+                .is_some()
+        });
+        let animation_label = if live {
+            "Unity live playback: Mate idle / walk".into()
+        } else if let Some(path) = &selected_motion.mate_reference {
             format!(
                 "Pose cache (not native Mate playback): {}",
                 Path::new(&path)

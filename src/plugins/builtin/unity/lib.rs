@@ -10,7 +10,7 @@ use yaml_rust2::{
     parser::{Event, Parser},
 };
 
-pub mod humanoid;
+pub mod worker;
 
 pub struct Unity;
 
@@ -76,6 +76,14 @@ impl AnimationDecoder for Unity {
             0 => false,
             1 => true,
             _ => bail!("invalid loop setting"),
+        };
+        let loop_pose = match &settings["m_LoopBlend"] {
+            Yaml::BadValue => false,
+            value => match integer(value)? {
+                0 => false,
+                1 => true,
+                _ => bail!("invalid loop-pose setting"),
+            },
         };
         let name = string(required(root, "m_Name")?)?.to_owned();
         let curves = required(root, "m_FloatCurves")?
@@ -184,6 +192,7 @@ impl AnimationDecoder for Unity {
             start,
             stop,
             looping,
+            loop_pose,
             requirements,
             channels,
         })

@@ -7,13 +7,13 @@ if (( $# )); then shift; fi
 
 usage() {
     cat <<'HELP'
-Usage: bash src/tools/windows.sh [start|check|test|preview|decode|evaluate|help] [arguments]
+Usage: bash src/tools/windows.sh [start|check|test|preview|decode|unity-check|help] [arguments]
   start [app arguments]    Build current source and launch the Windows companion.
   check                   Build and run hidden native checks, without visible UI.
   test                    Run formatting, workspace tests and Clippy.
   preview                 Save offscreen flyout and synthetic area-selector PNGs.
+  unity-check MODEL.vrm   Build and check the installed live Unity plugin, no GPU.
   decode FILE.anim [TIME]  Build and inspect Unity curves, not skeletal playback.
-  evaluate FILE.anim [TIME] Sample native Humanoid muscles/body/goals, without a model.
 
 Exit an existing companion from its tray menu before rebuilding its executable.
 This helper never kills an existing instance. Native Windows Rust/MSVC and the
@@ -23,17 +23,20 @@ HELP
 
 case "$operation" in
     help|-h|--help) usage; exit 0 ;;
-    start|check|test|preview|decode|evaluate) ;;
+    start|check|test|preview|decode|unity-check) ;;
     *) usage >&2; exit 2 ;;
 esac
 case "$(uname -s)" in
     *MINGW*|*MSYS*|*CYGWIN*) ;;
     *) echo 'Run this helper inside Windows MSYS2 or Git Bash.' >&2; exit 1 ;;
 esac
-if [[ ( "$operation" == decode || "$operation" == evaluate ) && ( $# -lt 1 || $# -gt 2 ) ]]; then
+if [[ "$operation" == decode && ( $# -lt 1 || $# -gt 2 ) ]]; then
     usage >&2; exit 2
 fi
-if [[ "$operation" != start && "$operation" != decode && "$operation" != evaluate && $# -ne 0 ]]; then
+if [[ "$operation" == unity-check && $# -ne 1 ]]; then
+    usage >&2; exit 2
+fi
+if [[ "$operation" != start && "$operation" != decode && "$operation" != unity-check && $# -ne 0 ]]; then
     usage >&2; exit 2
 fi
 
@@ -86,12 +89,12 @@ case "$operation" in
         "$binary" --windows-selection-preview build/reports/windows-controls/selection.png
         echo 'Saved flyout.png and selection.png under build/reports/windows-controls/'
         ;;
+    unity-check)
+        build_current
+        exec "$binary" --check-live-motion "$@"
+        ;;
     decode)
         build_current
         exec "$binary" --decode-animation "$@"
-        ;;
-    evaluate)
-        build_current
-        exec "$binary" --evaluate-animation "$@"
         ;;
 esac

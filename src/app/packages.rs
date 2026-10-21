@@ -1,6 +1,7 @@
 //! Application-owned importer API and trusted bundled capability registrations.
 use crate::{clip::Clip, model::Model};
 use anyhow::{Context, Result, ensure};
+use companion_plugin_api::motion::{MotionEvaluator, MotionRig};
 use companion_plugin_api::{AnimationDecoder, DecodeLimits, MotionBuffer};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, path::Path};
@@ -50,12 +51,15 @@ impl MotionPackage for Vrma {
 
 type ModelImporter = fn(&Path) -> Result<Model>;
 type MotionImporter = fn(&[u8]) -> Result<Clip>;
+type LiveMotionFactory = fn(&Path, MotionRig) -> Result<Box<dyn MotionEvaluator>>;
+
 type AnimationSourceDecoder = fn(&[u8], DecodeLimits) -> Result<MotionBuffer>;
 
 struct Registration {
     descriptor: Descriptor,
     name: &'static str,
-    capability: &'static str,
+    capabilities: &'static [&'static str],
+    live: Option<LiveMotionFactory>,
     kind: Kind,
     extensions: &'static [&'static str],
     model: Option<ModelImporter>,
@@ -78,8 +82,12 @@ impl Registration {
             "unregistered built-in entry"
         );
         ensure!(
-            self.descriptor.provides == [self.capability],
+            self.descriptor.provides == self.capabilities,
             "capability does not match host API"
+        );
+        ensure!(
+            self.live.is_some() == self.capabilities.contains(&"motion.evaluate.humanoid"),
+            "live capability does not match provider implementation"
         );
         ensure!(
             self.descriptor.requires.is_empty(),
@@ -115,7 +123,8 @@ fn registrations() -> Result<Vec<Registration>> {
         Registration {
             descriptor: serde_json::from_str(include_str!("../plugins/builtin/vrm/plugin.json"))?,
             name: "vrm",
-            capability: "model.import.vrm",
+            capabilities: &["model.import.vrm"],
+            live: None,
             kind: Kind::Model,
             extensions: &["vrm"],
             model: Some(|path| Vrm.import_model(path)),
@@ -125,7 +134,8 @@ fn registrations() -> Result<Vec<Registration>> {
         Registration {
             descriptor: serde_json::from_str(include_str!("../plugins/builtin/vrma/plugin.json"))?,
             name: "vrma",
-            capability: "motion.import.vrma",
+            capabilities: &["motion.import.vrma"],
+            live: None,
             kind: Kind::Motion,
             extensions: &["vrma"],
             model: None,
@@ -135,7 +145,8 @@ fn registrations() -> Result<Vec<Registration>> {
         Registration {
             descriptor: serde_json::from_str(include_str!("../plugins/builtin/unity/plugin.json"))?,
             name: "unity",
-            capability: "animation.decode.unity",
+            capabilities: &["animation.decode.unity", "motion.evaluate.humanoid"],
+            live: Some(|path, rig| Ok(Box::new(companion_unity::worker::Player::bind(path, rig)?))),
             kind: Kind::AnimationSource,
             extensions: &["anim"],
             model: None,
@@ -159,6 +170,44 @@ pub fn descriptors() -> Result<Vec<Descriptor>> {
         .into_iter()
         .map(|entry| entry.descriptor)
         .collect())
+}
+
+pub fn default_live_motion(model: &Path) -> Result<Option<Box<dyn MotionEvaluator>>> {
+    let executable = if let Some(path) = std::env::var_os("COMPANION_UNITY_WORKER") {
+        let path = std::path::PathBuf::from(path);
+        ensure!(path.is_file(), "configured Unity worker is missing");
+        path
+    } else {
+        let name = if cfg!(windows) {
+            "companion-unity.exe"
+        } else {
+            "companion-unity"
+        };
+        let adjacent = std::env::current_exe()?
+            .parent()
+            .context("executable directory missing")?
+            .join("plugins/unity")
+            .join(name);
+        let development = std::path::PathBuf::from("build/plugins/unity").join(name);
+        if adjacent.is_file() {
+            adjacent
+        } else if development.is_file() {
+            development
+        } else {
+            return Ok(None);
+        }
+    };
+    let registration = registrations()?
+        .into_iter()
+        .find(|entry| entry.capabilities.contains(&"motion.evaluate.humanoid"))
+        .context("no live Unity provider registered")?;
+    let factory = registration
+        .live
+        .context("live provider has no implementation")?;
+    Ok(Some(factory(
+        &executable,
+        crate::model::motion_rig(model)?,
+    )?))
 }
 
 fn select_from(
@@ -230,7 +279,10 @@ mod tests {
         assert_eq!(descriptors.len(), 3);
         assert_eq!(descriptors[0].provides, ["model.import.vrm"]);
         assert_eq!(descriptors[1].provides, ["motion.import.vrma"]);
-        assert_eq!(descriptors[2].provides, ["animation.decode.unity"]);
+        assert_eq!(
+            descriptors[2].provides,
+            ["animation.decode.unity", "motion.evaluate.humanoid"]
+        );
         Ok(())
     }
 
@@ -250,7 +302,7 @@ mod tests {
         let mut entry = registrations()?.remove(0);
         entry.descriptor.provides = vec!["host.unrestricted".into()];
         assert!(entry.validate().is_err());
-        entry.descriptor.provides = vec![entry.capability.into()];
+        entry.descriptor.provides = entry.capabilities.iter().map(|c| (*c).into()).collect();
         entry.model = None;
         assert!(entry.validate().is_err());
         Ok(())

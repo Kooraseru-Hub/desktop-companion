@@ -26,12 +26,12 @@ Selection rejects ambiguous providers; the selected provider inspects real input
 contents. Invalid motion content fails instead of being accepted by extension.
 
 `--list-packages` remains the existing discovery command and now prints these
-versionless descriptors. No external worker installation or sandbox is implemented.
+versionless descriptors. The built-in Unity provider can launch its application-selected Player worker. External plugin installation and OS sandboxing are not implemented.
 These internal Rust traits are not a dynamic-library ABI.
 
 ### External package host (design; not implemented)
 
-An independently installed plugin should declare its capabilities, entry and permissions in a plugin descriptor, alongside importer/behavior entry points, supporting mappings and its license. Install packages separately from imported content. The final product and its asset packages must not require Unity Editor, Hub or Player. Small redistributable libraries may be package dependencies after license review. Unity Editor tooling is development-only reference/export infrastructure, never an end-user import backend. Retain original user assets and expose derived data/cache versions; do not require users to manually convert every imported file.
+An independently installed plugin should declare its capabilities, entry and permissions in a plugin descriptor, alongside importer/behavior entry points, supporting mappings and its license. Install packages separately from imported content. Unity is an optional built-in plugin dependency, not the application runtime. Its standalone Player evaluates live poses; Editor/Hub are build-time dependencies only. Retain original user assets and expose derived data/cache versions; do not require users to manually convert every imported file.
 
 Use a structurally validated message protocol for out-of-process import workers, rather than loading arbitrary Rust dynamic libraries across compiler versions. Host requests include operation, source identity, selected subasset, source dependencies and import options. Responses include diagnostics, dependency identities and a model or motion artifact conforming to the host interchange shape. Unity package GUID resolution belongs inside that provider. Model artifacts must describe hierarchy, reference transforms, geometry, materials, skinning and semantic mappings; motion artifacts describe tracks, interpolation, root motion, events and constraints. VRMA can be an interchange for suitable humanoid motion, but cannot be the universal representation for non-humanoid models or unsupported channels.
 
@@ -43,7 +43,7 @@ Before external installation is advertised, implement supported message/interfac
 
 ## Animation import and live playback
 
-The application loads user files through reusable format packages. The core runtime remains Unity-free. Neither the app nor installed asset packages may require Unity Editor, Hub or Player. Unity may be used during development to evaluate/export reference animations. Small redistributable asset libraries are a separate possibility, subject to their actual capabilities and licenses. Importing parses motion data; every frame still evaluates that data live, blends poses and applies optional constraints. Storage format and live animation control are separate concerns.
+The application loads user files through reusable format packages. VRM model loading and VRMA playback remain native. When installed, the built-in Unity plugin supplies the default Mate live-animation demo through an external Player. The application does not embed Unity or use it for rendering. Importing parses motion data; every frame still evaluates that data live, blends poses and applies optional constraints. Storage format and live animation control are separate concerns.
 
 ### Public library interface (implemented)
 
@@ -69,6 +69,7 @@ Imports validate first, preserve the original bytes and refuse existing IDs. An 
 | Source | Current behavior | Work required for native support |
 | --- | --- | --- |
 | `.vrma` | Validated and playable; imported or direct | Extend supported channels beyond humanoid rotations and hips translation as needed |
+| Built-in Mate demo | Original clips evaluated live by the optional Unity Player plugin | General Unity asset installation remains separate |
 | Unity text `.anim` | Native plugin decodes scalar source curves; inspection/sampling only, not skeletal playback | Avatar-aware muscle/goal evaluation, source skeleton binding and controller integration |
 | Unity binary `.anim` | Unsupported | Unity serialization reader, then the same evaluators |
 | `.unitypackage` | Unsupported with dependency explanation | gzip/tar asset inventory, GUID resolution, nested clip/avatar dependencies; package contents must remain data, never executable editor scripts |
@@ -76,7 +77,7 @@ Imports validate first, preserve the original bytes and refuse existing IDs. An 
 
 The dispatcher does not claim that checking an extension implements a format. Rejected sources are never registered as playable library entries. Unity scalar curve decoding uses a bounded YAML parser; it is not a complete Unity asset loader or Humanoid evaluator.
 
-Adapters should produce a common skeletal motion representation: source hierarchy and reference pose, mapped humanoid tracks, interpolation, duration/loop metadata, separate root trajectory, events and format-specific constraints. The existing `Clip`/`Track` evaluator is the first implementation of this boundary; its glTF parser and storage types still need separating before a second playable adapter lands. Do not discard unsupported channels silently during future imports. Skeleton mappings belong to reusable profiles, not hardcoded per-character hacks. Cache entries should carry importer version and source identity once conversion caching exists; original assets remain available.
+Adapters should produce a common skeletal motion representation: source hierarchy and reference pose, mapped humanoid tracks, interpolation, duration/loop metadata, separate root trajectory, events and format-specific constraints. The existing `Clip`/`Track` evaluator remains the native VRMA path. Live providers use `api/plugin/motion.rs` and return validated skeletal transforms independently of `Clip` tracks. Do not discard unsupported channels silently during future imports. Skeleton mappings belong to reusable profiles, not hardcoded per-character hacks. Cache entries should carry source and importer identities once conversion caching exists; original assets remain available.
 
 The live controller owns state, parameters, phase, playback speed and transitions. A single locomotion owner chooses world position and facing; root motion must be explicitly extracted, applied or suppressed, never competing with path placement. Evaluate and blend local skeletal poses first, apply root placement next, optional ground/IK constraints last, then skin/render. The Mate controller moves immediately while blending into directional walking over one second, and blends back to idle over half a second. This removes the frozen-pose pivot, but is a blended stepping turn rather than a separate authored turning clip. Walk phase uses the selected clip duration, and speed/distance are scaled in logical pixels so frame resizing does not change the intended desktop pace.
 
@@ -84,11 +85,11 @@ The live controller owns state, parameters, phase, playback speed and transition
 
 Reference revision: `2c5ea6b8f4cf5e1773a0816b46d9267cda5174d4`. Local reference assets remain ignored under `build/reference/mate-engine`; they are not redistributed with this project.
 
-`PET_WALK_LEFT.anim` and `PET_WALK_RIGHT.anim` contain Humanoid muscle float curves, RootT/RootQ and goal streams, rather than ordinary per-bone rotation curves. They run at 24 Hz with a 1.4166666-second loop and opposite orientation offsets. Treating muscle values as Euler angles would produce incorrect motion. The Unity plugin now samples the separate Humanoid streams and evaluates local rotations given calibrated muscle referentials. Faithful Unity-free playback still needs actual avatar calibration, Human bone mapping, body/root reconstruction, twist sharing and matching constraints. Supporting arbitrary Unity packages cannot be promised from clip parsing alone.
+`PET_WALK_LEFT.anim` and `PET_WALK_RIGHT.anim` contain Humanoid muscle float curves, RootT/RootQ and goal streams, rather than ordinary per-bone rotation curves. They run at 24 Hz with a 1.4166666-second loop and opposite orientation offsets. Treating muscle values as Euler angles would produce incorrect motion. The Unity Player plugin evaluates the original imported clips through a live PlayableGraph, including Humanoid retargeting, blending and optional Animator foot IK. The incomplete native muscle-to-skeleton evaluator was removed. Supporting arbitrary Unity packages cannot be promised from clip parsing alone.
 
 Animator Controller state transitions and parameters are separate assets. Mate-Engine's C# locomotion/window logic is separate again: a clip importer cannot reproduce arbitrary MonoBehaviour behavior. Port the movement intent into the native live controller; do not execute imported scripts. Its original window-moving code is platform-specific.
 
-AssetRipper's animation converter reconstructs muscle float curves bound to an Animator; that does not itself provide a verified standalone muscle-to-pose solver. UniVRM/HumanPoseHandler-based exporters require Unity; they are usable as development-only reference/export tools, not as a final-product importer dependency. No faithful Unity-free replacement has yet been verified. This remains a substantive implementation/research task, rather than a finished conversion feature.
+AssetRipper's animation converter reconstructs muscle float curves bound to an Animator; that does not itself provide a verified standalone muscle-to-pose solver. Legacy UniVRM-based exporters remain development-only references. The live plugin uses a standalone Unity Player rather than an exported pose cache. General Unity package/controller loading is not implemented.
 
 Primary references:
 
@@ -222,13 +223,12 @@ exact look-transition values, invalid regions and unchanged foreground focus.
 
 ## Unity/Mate decoder plugin
 
-`plugins/builtin/unity` is a separate native Rust module registered through
-`api/plugin`'s typed `AnimationDecoder` interface. It has no Bevy, Unity, renderer,
-filesystem, subprocess, network or window dependency. The host supplies bounded
-bytes and validates the returned motion buffer independently. The descriptor
-provides `animation.decode.unity` with no requested permissions. This is a trusted
-compiled-in provider; external plugin discovery, installation and sandboxed
-execution are not implemented by this registration.
+`plugins/builtin/unity` registers `animation.decode.unity` and
+`motion.evaluate.humanoid` through typed host APIs. The decoder only consumes
+bounded source bytes. The live provider owns a separate Unity Player process;
+only the trusted built-in registration can select its executable. Input assets
+cannot declare commands, elevate privileges, register execution providers, or
+supply scripts. Other format providers can implement the same motion interface.
 
 The implemented input is a text Unity `.anim` AnimationClip with scalar float
 curves. The original properties, binding paths/classes, flags, keys, tangents,
@@ -252,32 +252,47 @@ On Windows the executable has the `.exe` suffix. Output explicitly reports
 binding stages. A successful curve decode does not establish skeletal playback.
 An attempt to select these curves as a playable motion fails with those requirements;
 it never substitutes the bundled animation. VRMA remains the implemented playable
-motion provider. The earlier Mate local-pose reference path remains available for
-comparison while the native Humanoid evaluator is unfinished.
+motion provider. The incomplete native Humanoid evaluator has been removed.
+The optional external Unity worker is implemented for live Mate demo playback.
+It is selected for the bundled demo only when installed; explicit VRMA selections
+retain native playback. A selected worker failure is reported instead of silently
+substituting VRMA. The earlier model-bound Mate reference playback remains available
+for comparison and is not a general Unity importer.
 
-`--evaluate-animation PATH.anim TIME` additionally samples a typed native Humanoid
-pose: 95 muscle values, the body stream and four separate hand/foot goal streams.
-The plugin validates every binding, rejects partial vectors/quaternions and unknown
-properties, and retains muscle overshoot. Missing muscles are neutral; absent body
-or goal streams remain absent rather than receiving invented transforms. This
-command is also available as `bash src/tools/windows.sh evaluate PATH.anim TIME`.
+Build the optional Player from Bash using your native Windows Python:
 
-`humanoid::Avatar` evaluates calibrated local rotations with asymmetric muscle
-ranges, reference pre/post rotations and swing-twist composition. It requires
-explicit, validated Avatar referentials; a VRM T-pose is not silently treated as
-that calibration. Tangent-half-angle swing and explicit limb twist distribution
-have been compared against Unity 6000.6.6f1 HumanPoseHandler on a private VRM 0 rig:
-5,292 non-hips local rotations across 98 probes differed by at most 0.040 degrees.
-This uses Editor-exported calibration and does not establish general rig binding
-or parity with Mate's recorded 6000.2.6f2 Editor. Body
-center-of-mass placement is not equivalent to assigning RootT to hips, and simply
-sampling goals does not implement their IK constraints.
+```bash
+python src/tools/build-unity-worker.py --editor 'C:/Program Files/Unity/Hub/Editor/6000.6.6f1/Editor/Unity.exe' --arch arm64
+bash src/tools/windows.sh unity-check 'C:/path/to/model.vrm'
+bash src/tools/windows.sh start --model 'C:/path/to/model.vrm'
+```
 
-For native Mate playback, the remaining work is actual Avatar calibration/binding,
-body reconstruction, rig-specific twist binding, goal constraints and controller integration. Their result
-must be checked against reference poses before claiming matching animation or IK.
-After that, bundle/model support can use the same plugin boundary rather than put
-Unity-specific code in the Windows host or application controller.
+The builder imports the three pinned original Mate clips into the isolated project
+under `build/reference/unity-worker`; the compiled Player and data live under
+`build/plugins/unity`. This is live engine evaluation, not sampled pose tables.
+An activated Editor is needed to build, not to run the Player. The worker currently
+accepts default-limit VRM 0 humanoid rigs; VRM 1 and custom-limit adapters are not
+implemented. General raw `.anim`, `.me`, bundles and controller installation remain
+separate import work; the demo build contains the three named original clips.
+
+Packaged installations can place the complete Player directory beside the app at
+`plugins/unity/`. `COMPANION_UNITY_WORKER` explicitly selects another trusted
+Player executable. The host uses an authenticated loopback connection with bounded
+messages, validates the returned joint set and finite transforms, times out failed
+requests, and terminates its child on detach. No file paths or scripts are passed
+as animation input. This trusted built-in process is **not an OS sandbox**; external
+plugin installation, filesystem/network confinement and automatic worker recovery
+are not implemented. Ordinary native builds and CI do not require Unity.
+
+The demo uses Mate V2's 0.4-times idle rate. Live poses already include directional
+facing; the host does not apply a second heading turn. Desktop translation and
+optional ground correction remain host-owned.
+
+Player/Editor comparisons cover idle, both walk directions and blending with foot
+IK. Development reference commands are in `worker/Assets/Editor/BuildWorker.cs`;
+`cargo run --manifest-path src/Cargo.toml -p companion-unity --example live -- WORKER RIG.json`
+exercises the Rust plugin bridge without a renderer. Private rigs and comparison
+outputs belong under root `build/reports/`.
 
 Original Mate reference inputs are kept locally under
 `build/reference/mate-engine/originals`, preserving upstream paths and `.meta` GUIDs.

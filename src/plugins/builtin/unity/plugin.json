@@ -1,7 +1,13 @@
 {
   "id": "org.desktop-companion.unity",
-  "provides": ["animation.decode.unity"],
+  "provides": [
+    "animation.decode.unity",
+    "motion.evaluate.humanoid"
+  ],
   "requires": [],
   "permissions": [],
-  "entry": { "mode": "builtin", "name": "unity" }
+  "entry": {
+    "mode": "builtin",
+    "name": "unity"
+  }
 }

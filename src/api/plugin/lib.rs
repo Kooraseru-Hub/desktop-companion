@@ -3,6 +3,8 @@
 use anyhow::{Result, ensure};
 use serde::Serialize;
 
+pub mod motion;
+
 pub trait AnimationDecoder: Send + Sync {
     fn decode(&self, bytes: &[u8], limits: DecodeLimits) -> Result<MotionBuffer>;
 }
@@ -43,6 +45,9 @@ pub struct MotionBuffer {
     pub start: f32,
     pub stop: f32,
     pub looping: bool,
+    /// Close normalized pose channels by distributing the endpoint difference
+    /// over a cycle. This does not alter authored keys or root-motion streams.
+    pub loop_pose: bool,
     pub requirements: Vec<EvaluationRequirement>,
     pub channels: Vec<Channel>,
 }
@@ -267,6 +272,7 @@ mod tests {
             start: 0.0,
             stop: 1.0,
             looping: false,
+            loop_pose: false,
             requirements: vec![],
             channels: vec![curve()],
         };

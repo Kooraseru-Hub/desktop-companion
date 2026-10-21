@@ -6,6 +6,7 @@ use serde_vrm::vrm1::vrmc_vrm::humanoid::HumanBoneName;
 use std::collections::HashMap;
 
 pub struct Clip {
+    pub demo: bool,
     pub tracks: Vec<Track>,
     pub duration: f32,
     pub hips_height: f32,
@@ -45,6 +46,12 @@ struct NodeBinding {
 }
 
 impl Clip {
+    pub fn bundled_idle() -> Result<Self> {
+        let mut clip = Self::from_bytes(include_bytes!("../assets/idle.vrma"))?;
+        clip.demo = true;
+        Ok(clip)
+    }
+
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         let file = gltf::Gltf::from_slice(bytes).context("invalid VRMA glTF container")?;
         let extension: Extension = serde_json::from_value(
@@ -193,6 +200,7 @@ impl Clip {
             tracks.len()
         );
         Ok(Self {
+            demo: false,
             tracks,
             duration,
             hips_height,
