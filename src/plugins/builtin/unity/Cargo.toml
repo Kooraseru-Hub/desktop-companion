@@ -11,6 +11,8 @@ path = "lib.rs"
 anyhow = "1"
 companion-plugin-api = { path = "../../../api/plugin" }
 yaml-rust2 = { version = "0.13", default-features = false }
+glam = "0.33"
+serde = { version = "1", features = ["derive"] }
 
 [lints.rust]
 unsafe_code = "forbid"

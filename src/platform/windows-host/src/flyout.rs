@@ -21,6 +21,7 @@ const WALK: usize = 109;
 const REFERENCE: usize = 110;
 const RESET_ANIMATIONS: usize = 111;
 const EXIT: usize = 112;
+const SETTINGS: usize = 113;
 const FRAME: usize = 120;
 const LOOK: usize = 121;
 const WIDTH: usize = 122;
@@ -41,11 +42,10 @@ pub(super) struct State {
     high_contrast: Cell<bool>,
     dirty_frame: Cell<bool>,
     dirty_look: Cell<bool>,
+    expanded: Cell<bool>,
     model: RefCell<String>,
     animations: RefCell<String>,
     error: RefCell<String>,
-    drag: Cell<Option<(i32, i32)>>,
-    end: Cell<(i32, i32)>,
 }
 
 fn item(window: HWND, id: usize) -> HWND {
@@ -392,7 +392,7 @@ pub(super) fn ensure_panel(host: &Host) -> Result<()> {
         for (id, title, x, y, w) in [
             (IDLE, "Idle animation...", 24, 510, 190),
             (WALK, "Walk animation...", 226, 510, 190),
-            (REFERENCE, "Mate pose profile...", 24, 552, 190),
+            (REFERENCE, "Pose cache (diagnostic)...", 24, 552, 190),
             (RESET_ANIMATIONS, "Bundled animations", 226, 552, 190),
         ] {
             child(
@@ -422,6 +422,14 @@ pub(super) fn ensure_panel(host: &Host) -> Result<()> {
         )?;
         child(
             host,
+            windows_sys::w!("BUTTON"),
+            "More settings",
+            SETTINGS,
+            WS_TABSTOP | BS_OWNERDRAW as u32,
+            (24, 614, 190, 36),
+        )?;
+        child(
+            host,
             windows_sys::w!("STATIC"),
             &ui.error.borrow(),
             207,
@@ -437,7 +445,79 @@ pub(super) fn ensure_panel(host: &Host) -> Result<()> {
     }
     result?;
     sync(host);
+    layout(&host._state);
     Ok(())
+}
+
+fn panel_height(ui: &State) -> i32 {
+    if ui.expanded.get() { 690 } else { 450 }
+}
+
+/// Keep routine controls compact; detailed configuration is explicitly expanded.
+fn layout(state: &super::State) {
+    let ui = &state.ui;
+    let panel = ui.panel.get();
+    let expanded = ui.expanded.get();
+    let scale = ui.scale.get();
+    unsafe {
+        for id in [
+            201,
+            202,
+            208,
+            WIDTH,
+            HEIGHT,
+            APPLY_AREA,
+            RESET_AREA,
+            204,
+            LOOK,
+            IDLE,
+            WALK,
+            REFERENCE,
+            RESET_ANIMATIONS,
+        ] {
+            ShowWindow(item(panel, id), if expanded { SW_SHOW } else { SW_HIDE });
+        }
+        for (id, x, full_y, compact_y, width, height) in [
+            (203, 24, 330, 220, 392, 24),
+            (FRAME, 24, 356, 246, 392, 36),
+            (205, 24, 480, 294, 392, if expanded { 22 } else { 42 }),
+            (206, 24, 588, 342, 392, 24),
+            (SETTINGS, 24, 614, 378, 190, 36),
+            (EXIT, 326, 614, 378, 90, 36),
+            (207, 24, 660, 420, 392, 22),
+        ] {
+            SetWindowPos(
+                item(panel, id),
+                ptr::null_mut(),
+                (x as f32 * scale) as i32,
+                (if expanded { full_y } else { compact_y } as f32 * scale) as i32,
+                (width as f32 * scale) as i32,
+                (height as f32 * scale) as i32,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        text(
+            item(panel, SETTINGS),
+            if expanded {
+                "Fewer settings"
+            } else {
+                "More settings"
+            },
+        );
+        let mut bounds = RECT::default();
+        GetWindowRect(panel, &mut bounds);
+        let height = (panel_height(ui) as f32 * scale) as i32;
+        SetWindowPos(
+            panel,
+            ptr::null_mut(),
+            bounds.left,
+            bounds.bottom - height,
+            (440.0 * scale) as i32,
+            height,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        InvalidateRect(panel, ptr::null(), 1);
+    }
 }
 
 pub(super) fn sync(host: &Host) {
@@ -585,7 +665,7 @@ pub(super) fn toggle(host: &Host) -> Result<()> {
         let scale = host._state.ui.scale.get();
         let size = SIZE {
             cx: (440.0 * scale) as i32,
-            cy: (690.0 * scale) as i32,
+            cy: (panel_height(&host._state.ui) as f32 * scale) as i32,
         };
         let point = POINT {
             x: anchor.right,
@@ -618,8 +698,7 @@ pub(super) fn toggle(host: &Host) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn select(host: &Host) -> Result<()> {
-    dismiss(host);
+fn ensure_selector(host: &Host) -> Result<()> {
     register(SELECTOR)?;
     let ui = &host._state.ui;
     unsafe {
@@ -627,8 +706,8 @@ pub(super) fn select(host: &Host) -> Result<()> {
             let window = CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED,
                 SELECTOR,
-                windows_sys::w!("Choose roaming area: drag inside one display; Escape cancels"),
-                WS_POPUP,
+                windows_sys::w!("Roaming area - resize or move, Enter applies, Escape cancels"),
+                WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_CLIPCHILDREN,
                 0,
                 0,
                 1,
@@ -641,21 +720,35 @@ pub(super) fn select(host: &Host) -> Result<()> {
             ensure!(!window.is_null(), "creating screen-area selector failed");
             ui.selector.set(window);
             check(
-                SetLayeredWindowAttributes(window, 0, 160, LWA_ALPHA),
+                SetLayeredWindowAttributes(window, 0, 190, LWA_ALPHA),
                 "setting area selector opacity",
             )?;
         }
+    }
+    Ok(())
+}
+
+pub(super) fn select(host: &Host) -> Result<()> {
+    dismiss(host);
+    ensure_selector(host)?;
+    let area = host
+        .resolve_area(host.controls.area)
+        .or_else(|_| host.work_area())?;
+    let ui = &host._state.ui;
+    unsafe {
         let window = ui.selector.get();
+        // The outer frame is the selected screen rectangle, in physical pixels.
+        // Windows owns resizing/moving, including keyboard sizing and cancellation.
+        host.hide();
         SetWindowPos(
             window,
             HWND_TOPMOST,
-            GetSystemMetrics(SM_XVIRTUALSCREEN),
-            GetSystemMetrics(SM_YVIRTUALSCREEN),
-            GetSystemMetrics(SM_CXVIRTUALSCREEN),
-            GetSystemMetrics(SM_CYVIRTUALSCREEN),
+            area.x,
+            area.y,
+            area.width as i32,
+            area.height as i32,
             SWP_NOACTIVATE,
         );
-        ui.drag.set(None);
         ShowWindow(window, SW_SHOWNORMAL);
         SetForegroundWindow(window);
         SetFocus(window);
@@ -663,24 +756,12 @@ pub(super) fn select(host: &Host) -> Result<()> {
     Ok(())
 }
 
-fn selection(ui: &State) -> Option<Rect> {
-    let start = ui.drag.get()?;
-    let end = ui.end.get();
-    Some(Rect {
-        x: start.0.min(end.0),
-        y: start.1.min(end.1),
-        width: start.0.abs_diff(end.0),
-        height: start.1.abs_diff(end.1),
-    })
+pub(super) fn selecting(ui: &State) -> bool {
+    !ui.selector.get().is_null() && unsafe { IsWindowVisible(ui.selector.get()) } != 0
 }
 
 fn close_selection(ui: &State) {
     unsafe {
-        ui.drag.set(None);
-        // Clear dragging first: ReleaseCapture synchronously sends WM_CAPTURECHANGED.
-        if GetCapture() == ui.selector.get() {
-            ReleaseCapture();
-        }
         ShowWindow(ui.selector.get(), SW_HIDE);
     }
 }
@@ -688,6 +769,19 @@ fn close_selection(ui: &State) {
 pub(super) fn keyboard(host: &Host, message: &MSG) -> bool {
     unsafe {
         let ui = &host._state.ui;
+        if message.message == WM_KEYDOWN && message.wParam == VK_RETURN as usize && selecting(ui) {
+            let mut bounds = RECT::default();
+            if GetWindowRect(ui.selector.get(), &mut bounds) != 0 {
+                close_selection(ui);
+                host._state.events.borrow_mut().push(Event::Area(Rect {
+                    x: bounds.left,
+                    y: bounds.top,
+                    width: bounds.right.abs_diff(bounds.left),
+                    height: bounds.bottom.abs_diff(bounds.top),
+                }));
+            }
+            return true;
+        }
         if message.message == WM_KEYDOWN && message.wParam == VK_ESCAPE as usize {
             if IsWindowVisible(ui.selector.get()) != 0 {
                 close_selection(ui);
@@ -714,46 +808,31 @@ pub(super) fn message(
     let ui = &state.ui;
     if window == ui.selector.get() && !window.is_null() {
         match message {
-            WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP => {
-                let mut point = POINT {
-                    x: (lparam as u16 as i16) as i32,
-                    y: ((lparam >> 16) as u16 as i16) as i32,
-                };
-                unsafe {
-                    ClientToScreen(window, &mut point);
-                }
-                if message == WM_LBUTTONDOWN {
-                    ui.drag.set(Some((point.x, point.y)));
-                    unsafe {
-                        SetCapture(window);
-                    }
-                }
-                ui.end.set((point.x, point.y));
-                if message == WM_LBUTTONUP {
-                    let rect = selection(ui);
-                    close_selection(ui);
-                    if let Some(rect) = rect {
-                        state.events.borrow_mut().push(Event::Area(rect));
-                    }
-                }
-                unsafe {
-                    InvalidateRect(window, ptr::null(), 1);
-                }
+            WM_CLOSE | WM_CANCELMODE => {
+                close_selection(ui);
                 return Some(0);
             }
-            WM_RBUTTONUP | WM_CLOSE | WM_CANCELMODE | WM_CAPTURECHANGED => {
-                close_selection(ui);
+            WM_SIZING | WM_MOVING => {
+                let bounds = unsafe { &mut *(lparam as *mut RECT) };
+                let monitor = unsafe { MonitorFromRect(bounds, MONITOR_DEFAULTTONEAREST) };
+                let mut info = MONITORINFO {
+                    cbSize: size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                if unsafe { GetMonitorInfoW(monitor, &mut info) } != 0 {
+                    *bounds = constrain_region(*bounds, info.rcWork);
+                }
+                return Some(1);
+            }
+            WM_GETMINMAXINFO => {
+                let info = unsafe { &mut *(lparam as *mut MINMAXINFO) };
+                info.ptMinTrackSize = POINT { x: 160, y: 180 };
+                info.ptMaxTrackSize = POINT { x: 8192, y: 8192 };
                 return Some(0);
             }
             WM_ACTIVATE if wparam & 0xffff == WA_INACTIVE as usize => {
                 close_selection(ui);
                 return Some(0);
-            }
-            WM_SETCURSOR => {
-                unsafe {
-                    SetCursor(LoadCursorW(ptr::null_mut(), IDC_CROSS));
-                }
-                return Some(1);
             }
             WM_ERASEBKGND => return Some(1),
             WM_PAINT => {
@@ -771,49 +850,15 @@ pub(super) fn message(
                         ui.font.get()
                     };
                     let old_font = SelectObject(dc, font);
-                    let help = wide("Drag a roaming area inside one display. Escape cancels.");
+                    let help = wide("Move or resize this frame.\nEnter applies; Escape cancels.");
                     rect.top += 32;
                     DrawTextW(
                         dc,
                         help.as_ptr(),
                         help.len() as i32 - 1,
                         &mut rect,
-                        DT_CENTER | DT_TOP | DT_SINGLELINE,
+                        DT_CENTER | DT_TOP | DT_WORDBREAK,
                     );
-                    if let Some(area) = selection(ui) {
-                        let mut origin = POINT {
-                            x: area.x,
-                            y: area.y,
-                        };
-                        ScreenToClient(window, &mut origin);
-                        let pen = CreatePen(PS_SOLID, 3, 0x00d0da69);
-                        let previous = SelectObject(dc, pen);
-                        let brush = SelectObject(dc, GetStockObject(HOLLOW_BRUSH));
-                        Rectangle(
-                            dc,
-                            origin.x,
-                            origin.y,
-                            origin.x + area.width as i32,
-                            origin.y + area.height as i32,
-                        );
-                        SelectObject(dc, brush);
-                        SelectObject(dc, previous);
-                        DeleteObject(pen);
-                        let label = wide(&format!("{} x {} px", area.width, area.height));
-                        let mut bounds = RECT {
-                            left: origin.x + 8,
-                            top: origin.y + 8,
-                            right: origin.x + 240,
-                            bottom: origin.y + 40,
-                        };
-                        DrawTextW(
-                            dc,
-                            label.as_ptr(),
-                            label.len() as i32 - 1,
-                            &mut bounds,
-                            DT_LEFT | DT_SINGLELINE,
-                        );
-                    }
                     SelectObject(dc, old_font);
                     EndPaint(window, &paint);
                 }
@@ -872,6 +917,11 @@ pub(super) fn message(
         }
         WM_COMMAND if wparam >> 16 == BN_CLICKED as usize => {
             let event = match wparam & 0xffff {
+                SETTINGS => {
+                    ui.expanded.set(!ui.expanded.get());
+                    layout(state);
+                    None
+                }
                 SHOW => Some(Event::Toggle),
                 TRACK => Some(Event::Tracking),
                 IK => Some(Event::FootIk),
@@ -1064,19 +1114,29 @@ pub(super) fn message(
                     let glyph = match id {
                         SHOW => 0xe7f4,
                         TRACK => 0xe962,
-                        IK => 0xe80f,
                         ROAM => 0xe805,
                         AREA => 0xe8b3,
                         MODEL => 0xe77b,
                         _ => 0,
                     };
-                    let icon = [glyph as u16];
-                    SelectObject(draw.hDC, ui.icon_font.get());
+                    let icon = if id == IK {
+                        vec![73u16, 75u16]
+                    } else {
+                        vec![glyph as u16]
+                    };
+                    SelectObject(
+                        draw.hDC,
+                        if id == IK {
+                            ui.font.get()
+                        } else {
+                            ui.icon_font.get()
+                        },
+                    );
                     rect.top += (8.0 * ui.scale.get()) as i32;
                     DrawTextW(
                         draw.hDC,
                         icon.as_ptr(),
-                        1,
+                        icon.len() as i32,
                         &mut rect,
                         DT_CENTER | DT_SINGLELINE,
                     );
@@ -1085,10 +1145,20 @@ pub(super) fn message(
                 } else {
                     rect.top += (rect.bottom - rect.top - (18.0 * ui.scale.get()) as i32) / 2;
                 }
+                // Retain On/Off in the native accessible name, without clipping
+                // a second visual line into the compact tile's bottom edge.
+                let visible_len = if tile {
+                    label[..len as usize]
+                        .iter()
+                        .position(|&c| c == 10)
+                        .unwrap_or(len as usize) as i32
+                } else {
+                    len
+                };
                 DrawTextW(
                     draw.hDC,
                     label.as_ptr(),
-                    len,
+                    visible_len,
                     &mut rect,
                     DT_CENTER | DT_WORDBREAK,
                 );
@@ -1102,6 +1172,23 @@ pub(super) fn message(
             Some(1)
         }
         _ => None,
+    }
+}
+
+fn constrain_region(bounds: RECT, work: RECT) -> RECT {
+    let width = (bounds.right as i64 - bounds.left as i64)
+        .clamp(160, 8192)
+        .min((work.right as i64 - work.left as i64).max(0));
+    let height = (bounds.bottom as i64 - bounds.top as i64)
+        .clamp(180, 8192)
+        .min((work.bottom as i64 - work.top as i64).max(0));
+    let left = (bounds.left as i64).clamp(work.left as i64, work.right as i64 - width);
+    let top = (bounds.top as i64).clamp(work.top as i64, work.bottom as i64 - height);
+    RECT {
+        left: left as i32,
+        top: top as i32,
+        right: (left + width) as i32,
+        bottom: (top + height) as i32,
     }
 }
 
@@ -1187,6 +1274,39 @@ impl Drop for State {
 
 pub(super) fn probe(host: &mut Host, foreground: HWND) -> Result<()> {
     ensure_panel(host)?;
+    ensure_selector(host)?;
+    let selector = host._state.ui.selector.get();
+    let mut area = host.work_area()?;
+    let mut bounds = RECT {
+        left: area.x,
+        top: area.y,
+        right: area.x + area.width as i32,
+        bottom: area.y + area.height as i32 + 100,
+    };
+    unsafe {
+        SendMessageW(
+            selector,
+            WM_SIZING,
+            WMSZ_BOTTOM as usize,
+            (&mut bounds as *mut RECT) as isize,
+        );
+    }
+    area.x = bounds.left;
+    area.y = bounds.top;
+    area.width = bounds.right.abs_diff(bounds.left);
+    area.height = bounds.bottom.abs_diff(bounds.top);
+    host.validate_area(area)?;
+    ensure!(
+        !host.selecting_area(),
+        "hidden selector suspended presentation"
+    );
+    unsafe {
+        SendMessageW(selector, WM_CLOSE, 0, 0);
+    }
+    ensure!(
+        host.pump()?.is_empty(),
+        "cancelling selector changed controller state"
+    );
     let panel = host._state.ui.panel.get();
     ensure!(
         unsafe { SendMessageW(item(panel, FRAME), WM_USER, 0, 0) } == 60,
@@ -1211,6 +1331,28 @@ pub(super) fn probe(host: &mut Host, foreground: HWND) -> Result<()> {
     let height = unsafe { GetDlgItemInt(panel, HEIGHT as i32, &mut valid, 0) };
     ensure!(valid != 0 && height > 0, "native region height is empty");
     // Exercise the real native command/notification path without showing UI or injecting input.
+    ensure!(
+        !host._state.ui.expanded.get(),
+        "flyout should start with compact controls"
+    );
+    for expanded in [true, false] {
+        unsafe {
+            SendMessageW(panel, WM_COMMAND, SETTINGS, 0);
+        }
+        ensure!(
+            host._state.ui.expanded.get() == expanded,
+            "settings navigation failed"
+        );
+        let mut bounds = RECT::default();
+        unsafe {
+            GetWindowRect(panel, &mut bounds);
+        }
+        ensure!(
+            bounds.bottom - bounds.top
+                == (panel_height(&host._state.ui) as f32 * host._state.ui.scale.get()) as i32,
+            "settings navigation did not resize the panel"
+        );
+    }
     unsafe {
         SendMessageW(panel, WM_COMMAND, ROAM, 0);
     }
@@ -1290,20 +1432,57 @@ pub(super) fn probe(host: &mut Host, foreground: HWND) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
-    fn drag_normalizes_negative_origins_and_reverse_selection() {
-        let ui = State::default();
-        ui.drag.set(Some((100, -20)));
-        ui.end.set((-500, -300));
-        assert_eq!(
-            selection(&ui),
-            Some(Rect {
-                x: -500,
-                y: -300,
-                width: 600,
-                height: 280
-            })
-        );
-        ui.drag.set(None);
-        assert_eq!(selection(&ui), None);
+    fn native_sizing_stays_inside_work_area_and_preserves_negative_origins() {
+        let work = RECT {
+            left: -1920,
+            top: -200,
+            right: 0,
+            bottom: 840,
+        };
+        for (input, expected) in [
+            (
+                RECT {
+                    left: -2000,
+                    top: -300,
+                    right: -1400,
+                    bottom: 0,
+                },
+                RECT {
+                    left: -1920,
+                    top: -200,
+                    right: -1320,
+                    bottom: 100,
+                },
+            ),
+            (
+                RECT {
+                    left: -800,
+                    top: 400,
+                    right: 200,
+                    bottom: 1080,
+                },
+                RECT {
+                    left: -1000,
+                    top: 160,
+                    right: 0,
+                    bottom: 840,
+                },
+            ),
+            (
+                RECT {
+                    left: -1920,
+                    top: -200,
+                    right: 0,
+                    bottom: 880,
+                },
+                work,
+            ),
+        ] {
+            let actual = constrain_region(input, work);
+            assert_eq!(
+                (actual.left, actual.top, actual.right, actual.bottom),
+                (expected.left, expected.top, expected.right, expected.bottom)
+            );
+        }
     }
 }

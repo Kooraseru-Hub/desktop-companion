@@ -7,12 +7,13 @@ if (( $# )); then shift; fi
 
 usage() {
     cat <<'HELP'
-Usage: bash src/tools/windows.sh [start|check|test|preview|decode|help] [arguments]
+Usage: bash src/tools/windows.sh [start|check|test|preview|decode|evaluate|help] [arguments]
   start [app arguments]    Build current source and launch the Windows companion.
   check                   Build and run hidden native checks, without visible UI.
   test                    Run formatting, workspace tests and Clippy.
   preview                 Build and save an offscreen flyout PNG under build/reports/.
   decode FILE.anim [TIME]  Build and inspect Unity curves, not skeletal playback.
+  evaluate FILE.anim [TIME] Sample native Humanoid muscles/body/goals, without a model.
 
 Exit an existing companion from its tray menu before rebuilding its executable.
 This helper never kills an existing instance. Native Windows Rust/MSVC and the
@@ -22,17 +23,17 @@ HELP
 
 case "$operation" in
     help|-h|--help) usage; exit 0 ;;
-    start|check|test|preview|decode) ;;
+    start|check|test|preview|decode|evaluate) ;;
     *) usage >&2; exit 2 ;;
 esac
 case "$(uname -s)" in
     *MINGW*|*MSYS*|*CYGWIN*) ;;
     *) echo 'Run this helper inside Windows MSYS2 or Git Bash.' >&2; exit 1 ;;
 esac
-if [[ "$operation" == decode && ( $# -lt 1 || $# -gt 2 ) ]]; then
+if [[ ( "$operation" == decode || "$operation" == evaluate ) && ( $# -lt 1 || $# -gt 2 ) ]]; then
     usage >&2; exit 2
 fi
-if [[ "$operation" != start && "$operation" != decode && $# -ne 0 ]]; then
+if [[ "$operation" != start && "$operation" != decode && "$operation" != evaluate && $# -ne 0 ]]; then
     usage >&2; exit 2
 fi
 
@@ -87,5 +88,9 @@ case "$operation" in
     decode)
         build_current
         exec "$binary" --decode-animation "$@"
+        ;;
+    evaluate)
+        build_current
+        exec "$binary" --evaluate-animation "$@"
         ;;
 esac

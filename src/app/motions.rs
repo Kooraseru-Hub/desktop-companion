@@ -186,10 +186,11 @@ pub fn import_at(root: &Path, source: &Path, id: &str) -> Result<Manifest> {
 pub fn command() -> Result<bool> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     match args.first().and_then(|x| x.to_str()) {
-        Some("--decode-animation") => {
+        Some("--decode-animation" | "--evaluate-animation") => {
+            let evaluate = args[0] == "--evaluate-animation";
             ensure!(
                 args.len() == 2 || args.len() == 3,
-                "usage: --decode-animation FILE.anim [SECONDS]"
+                "usage: --decode-animation or --evaluate-animation FILE.anim [SECONDS]"
             );
             let path = Path::new(&args[1]);
             let limits = companion_plugin_api::DecodeLimits::default();
@@ -207,6 +208,19 @@ pub fn command() -> Result<bool> {
             } else {
                 0.0
             };
+            if evaluate {
+                let clip = companion_unity::humanoid::HumanoidClip::bind(buffer)?;
+                let pose = clip.sample(time)?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "sample_time":time, "coordinate_space":"Unity source Humanoid",
+                        "human_pose":pose, "skeletal_playback_supported":false,
+                        "remaining":["Avatar binding", "body-to-hips reconstruction", "twist distribution", "goal constraints", "controller integration"]
+                    }))?
+                );
+                return Ok(true);
+            }
             let values = buffer.sample_clamped(time)?;
             let channels:Vec<_>=buffer.channels.iter().zip(values).map(|(channel,value)| serde_json::json!({
                 "path":channel.path,"target":channel.target,"property":channel.property,"keys":channel.keys.len(),"value":value,"source_wrap":channel.source_wrap

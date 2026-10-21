@@ -1578,6 +1578,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "companion-plugin-api",
+ "glam",
+ "serde",
  "yaml-rust2",
 ]
 

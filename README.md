@@ -40,8 +40,12 @@ tracking, foot ground IK and roaming, plus model and area selection. Escape or
 clicking outside dismisses it. No service, startup entry or administrator privilege
 is required. Release builds do not create a console window.
 
-**Choose area** lets you drag a region inside any connected display's work area.
-Escape cancels without changing the previous region. Selecting a valid region
+**Choose area** opens a native Windows move/resize frame. Move it by its title bar,
+resize its borders, then press Enter to apply or Escape to cancel. The outside of
+the frame is the selected region. Windows' sizing loop keeps it inside one display's
+work area, including when moving across displays. Companion presentation and roaming
+pause while selecting so the avatar cannot compete with the sizing window.
+Cancelling preserves the previous region. Selecting a valid region
 also enables roaming. Width and height can be edited and applied in the panel;
 **Use primary display work area** clears the custom region. Coordinates and sizes
 are physical desktop pixels, including negative origins on secondary displays.
@@ -56,7 +60,7 @@ closes. Foot IK remains an optional correction after the authored animation,
 independent of roaming and cursor tracking.
 
 **Idle animation...** and **Walk animation...** select validated VRMA files.
-**Mate pose profile...** selects an existing model-bound `mate-local-poses.json`
+Under **More settings**, **Pose cache (diagnostic)...** selects an existing model-bound `mate-local-poses.json`
 export containing `PET_IDLE`, `PET_WALK_LEFT` and `PET_WALK_RIGHT`. This uses the
 same original-rig evaluator, directional blending and optional IK as Linux.
 **Bundled animations** clears those overrides. Replacements are staged and saved

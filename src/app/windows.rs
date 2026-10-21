@@ -550,6 +550,13 @@ pub fn run(mut options: Options) -> Result<()> {
         if quit {
             break;
         }
+        if host.selecting_area() {
+            // Do not repeatedly present/topmost-order the avatar against the native
+            // sizing window. This also suspends roaming during interactive selection.
+            host.wait(Duration::from_millis(50))?;
+            previous = Instant::now();
+            continue;
+        }
         if (active.is_some() || pending.is_some())
             && settings.frame_limit != 0
             && Instant::now() < next_frame
@@ -601,7 +608,13 @@ pub fn run(mut options: Options) -> Result<()> {
         host.controls(settings.controls(active.is_some() || pending.is_some()));
         let model_label = active
             .as_ref()
-            .map(|a| a.path.display().to_string())
+            .map(|a| {
+                a.path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            })
             .unwrap_or_else(|| "No model running".into());
         let selected_motion = settings
             .animations
@@ -609,7 +622,7 @@ pub fn run(mut options: Options) -> Result<()> {
             .unwrap_or(&inherited_animations);
         let animation_label = if let Some(path) = &selected_motion.mate_reference {
             format!(
-                "Mate poses: {}",
+                "Pose cache (not native Mate playback): {}",
                 Path::new(&path)
                     .file_name()
                     .unwrap_or_default()
@@ -617,9 +630,19 @@ pub fn run(mut options: Options) -> Result<()> {
             )
         } else {
             format!(
-                "Idle: {} | Walk: {}",
-                selected_motion.idle.as_deref().unwrap_or("Bundled"),
-                selected_motion.walk.as_deref().unwrap_or("Bundled")
+                "VRMA playback: idle {} / walk {}",
+                selected_motion
+                    .idle
+                    .as_deref()
+                    .and_then(|p| Path::new(p).file_name())
+                    .map(|p| p.to_string_lossy())
+                    .unwrap_or("bundled".into()),
+                selected_motion
+                    .walk
+                    .as_deref()
+                    .and_then(|p| Path::new(p).file_name())
+                    .map(|p| p.to_string_lossy())
+                    .unwrap_or("bundled".into())
             )
         };
         host.status(&model_label, &animation_label);

@@ -84,7 +84,7 @@ The live controller owns state, parameters, phase, playback speed and transition
 
 Reference revision: `2c5ea6b8f4cf5e1773a0816b46d9267cda5174d4`. Local reference assets remain ignored under `build/reference/mate-engine`; they are not redistributed with this project.
 
-`PET_WALK_LEFT.anim` and `PET_WALK_RIGHT.anim` contain Humanoid muscle float curves, RootT/RootQ and goal streams, rather than ordinary per-bone rotation curves. They run at 24 Hz with a 1.4166666-second loop and opposite orientation offsets. Reading their YAML is possible; treating muscle values as Euler angles would produce incorrect motion. Faithful Unity-free playback additionally needs the avatar's muscle ranges/reference axes, Human bone mapping, body/root conventions, muscle evaluator and matching constraints. This evaluator is not implemented here. Supporting arbitrary Unity packages cannot be promised from clip parsing alone.
+`PET_WALK_LEFT.anim` and `PET_WALK_RIGHT.anim` contain Humanoid muscle float curves, RootT/RootQ and goal streams, rather than ordinary per-bone rotation curves. They run at 24 Hz with a 1.4166666-second loop and opposite orientation offsets. Treating muscle values as Euler angles would produce incorrect motion. The Unity plugin now samples the separate Humanoid streams and evaluates local rotations given calibrated muscle referentials. Faithful Unity-free playback still needs actual avatar calibration, Human bone mapping, body/root reconstruction, twist sharing and matching constraints. Supporting arbitrary Unity packages cannot be promised from clip parsing alone.
 
 Animator Controller state transitions and parameters are separate assets. Mate-Engine's C# locomotion/window logic is separate again: a clip importer cannot reproduce arbitrary MonoBehaviour behavior. Port the movement intent into the native live controller; do not execute imported scripts. Its original window-moving code is platform-specific.
 
@@ -255,8 +255,22 @@ it never substitutes the bundled animation. VRMA remains the implemented playabl
 motion provider. The earlier Mate local-pose reference path remains available for
 comparison while the native Humanoid evaluator is unfinished.
 
-For native Mate playback, the remaining work is avatar-aware muscle evaluation,
-goal constraints, root conventions and controller/binding integration. Their result
+`--evaluate-animation PATH.anim TIME` additionally samples a typed native Humanoid
+pose: 95 muscle values, the body stream and four separate hand/foot goal streams.
+The plugin validates every binding, rejects partial vectors/quaternions and unknown
+properties, and retains muscle overshoot. Missing muscles are neutral; absent body
+or goal streams remain absent rather than receiving invented transforms. This
+command is also available as `bash src/tools/windows.sh evaluate PATH.anim TIME`.
+
+`humanoid::Avatar` evaluates calibrated local rotations with asymmetric muscle
+ranges, reference pre/post rotations and swing-twist composition. It requires
+explicit, validated Avatar referentials; a VRM T-pose is not silently treated as
+that calibration. Its mathematical tests are not a Unity pose comparison. Body
+center-of-mass placement is not equivalent to assigning RootT to hips, and simply
+sampling goals does not implement their IK constraints.
+
+For native Mate playback, the remaining work is actual Avatar calibration/binding,
+body reconstruction, twist sharing, goal constraints and controller integration. Their result
 must be checked against reference poses before claiming matching animation or IK.
 After that, bundle/model support can use the same plugin boundary rather than put
 Unity-specific code in the Windows host or application controller.

@@ -518,6 +518,11 @@ impl Host {
         flyout::select(self)
     }
 
+    /// Interactive region configuration owns presentation until it is accepted or cancelled.
+    pub fn selecting_area(&self) -> bool {
+        flyout::selecting(&self._state.ui)
+    }
+
     pub fn resolve_area(&self, area: Option<Rect>) -> Result<Rect> {
         let Some(rect) = area else {
             return self.work_area();
@@ -802,7 +807,7 @@ pub fn controls_preview() -> Result<(u32, u32, Vec<u8>)> {
     });
     host.status(
         "Choose a VRM model to start",
-        "Idle: Bundled | Walk: Bundled",
+        "VRMA playback: idle bundled / walk bundled",
     );
     flyout::ensure_panel(&host)?;
     let (width, height, pixels) = flyout::preview(&host)?;

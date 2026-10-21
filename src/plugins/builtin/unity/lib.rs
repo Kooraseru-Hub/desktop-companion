@@ -10,6 +10,8 @@ use yaml_rust2::{
     parser::{Event, Parser},
 };
 
+pub mod humanoid;
+
 pub struct Unity;
 
 impl AnimationDecoder for Unity {
