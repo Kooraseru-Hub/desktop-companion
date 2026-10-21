@@ -913,6 +913,13 @@ pub fn probe() -> Result<()> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn selector_native_paint_preserves_clear_pixels_and_covers_button_corners() {
+        // The preview checks actual WM_PRINT output from white-erased child
+        // surfaces, as well as the selected and dimmed background pixels.
+        super::selection_preview().unwrap();
+    }
+
+    #[test]
     fn bitmap_copy_checks_lengths_and_owns_its_pixel_conversion() {
         let mut bitmap = super::Bitmap::new(1, 1).unwrap();
         assert!(bitmap.write_bgra(&[]).is_err());

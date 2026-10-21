@@ -588,6 +588,11 @@ pub(super) fn message(
                     }
                 }
                 EndPaint(window, &paint);
+                // Child buttons paint independently. Repaint them after the new
+                // composed background exists, not against the preceding drag frame.
+                for id in 1..=2 {
+                    InvalidateRect(item(window, id), ptr::null(), 0);
+                }
             }
             Some(0)
         }
@@ -637,6 +642,30 @@ fn caption(dc: HDC, bounds: RECT, value: &str, color: u32) {
 
 fn paint_button(ui: &State, draw: &DRAWITEMSTRUCT) {
     unsafe {
+        // WS_CLIPCHILDREN excludes the entire rectangular child from the parent
+        // paint. Restore every pixel, including outside the rounded corners;
+        // otherwise Windows' erased white background leaks through there.
+        let mut restored = false;
+        if let Some(session) = ui.selection.borrow().as_ref()
+            && let Some(canvas) = &session.canvas
+        {
+            let mut origin = POINT::default();
+            MapWindowPoints(draw.hwndItem, ui.selector.get(), &mut origin, 1);
+            restored = BitBlt(
+                draw.hDC,
+                draw.rcItem.left,
+                draw.rcItem.top,
+                draw.rcItem.right - draw.rcItem.left,
+                draw.rcItem.bottom - draw.rcItem.top,
+                canvas.frame.dc,
+                origin.x,
+                origin.y,
+                SRCCOPY,
+            ) != 0;
+        }
+        if !restored {
+            fill(draw.hDC, &draw.rcItem, 0x00292929);
+        }
         let enabled = IsWindowEnabled(draw.hwndItem) != 0;
         let apply = draw.CtlID == 1;
         let background = if apply && enabled {
@@ -690,6 +719,16 @@ fn paint_session(session: &mut Session, ui: &State) {
         bottom: b.bottom - canvas.origin.y,
     };
     let scale = session.scale;
+    let work = local(session.model.work);
+    let help_width = ((430.0 * scale) as i32).min(work.right - work.left);
+    let help_left = work.left + (work.right - work.left - help_width) / 2;
+    let help_top = work.top + (18.0 * scale) as i32;
+    let help = RECT {
+        left: help_left,
+        top: help_top,
+        right: help_left + help_width,
+        bottom: help_top + (38.0 * scale) as i32,
+    };
     unsafe {
         BitBlt(dc, 0, 0, w, h, canvas.original.dc, 0, 0, SRCCOPY);
         AlphaBlend(
@@ -766,11 +805,18 @@ fn paint_session(session: &mut Session, ui: &State) {
             let label_width = (210.0 * scale) as i32;
             let label_height = (30.0 * scale) as i32;
             let left = rect.left.clamp(0, (w - label_width).max(0));
-            let top = if rect.top > label_height + 12 {
+            let mut top = if rect.top > label_height + 12 {
                 rect.top - label_height - 8
             } else {
                 rect.top + 12
             };
+            if left < help.right
+                && left + label_width > help.left
+                && top < help.bottom
+                && top + label_height > help.top
+            {
+                top = (rect.top + 12).max(help.bottom + 8);
+            }
             let label = RECT {
                 left,
                 top,
@@ -785,16 +831,6 @@ fn paint_session(session: &mut Session, ui: &State) {
                 0x00ffffff,
             );
         }
-        let work = local(session.model.work);
-        let width = ((430.0 * scale) as i32).min(work.right - work.left);
-        let left = work.left + (work.right - work.left - width) / 2;
-        let top = work.top + (18.0 * scale) as i32;
-        let help = RECT {
-            left,
-            top,
-            right: left + width,
-            bottom: top + (38.0 * scale) as i32,
-        };
         rounded(dc, help, 0x00292929, (10.0 * scale) as i32);
         let hint = match session.model.area {
             None => "Drag to select an area. Escape cancels.",
@@ -891,7 +927,8 @@ pub(super) fn preview(host: &Host) -> Result<(u32, u32, Vec<u8>)> {
     let mut model = Model::new(work);
     model.area = Some(Bounds {
         left: 300,
-        top: 220,
+        // Near the top to exercise the dimensions/instruction collision case.
+        top: 140,
         right: 1350,
         bottom: 760,
     });
@@ -906,39 +943,70 @@ pub(super) fn preview(host: &Host) -> Result<(u32, u32, Vec<u8>)> {
         }),
     });
     sync_buttons(ui);
-    let mut session = ui.selection.borrow_mut();
-    let session = session.as_mut().context("missing preview session")?;
-    paint_session(session, ui);
-    let canvas = session.canvas.as_ref().context("missing preview surface")?;
-    if let Some(bounds) = button_bounds(session) {
+    let (frame_dc, bounds) = {
+        let mut session = ui.selection.borrow_mut();
+        let session = session.as_mut().context("missing preview session")?;
+        paint_session(session, ui);
+        let canvas = session.canvas.as_ref().context("missing preview surface")?;
+        unsafe {
+            ensure!(
+                GetPixel(canvas.frame.dc, 500, 400) == GetPixel(canvas.original.dc, 500, 400),
+                "selected pixels were dimmed"
+            );
+            ensure!(
+                GetPixel(canvas.frame.dc, 50, 400) != GetPixel(canvas.original.dc, 50, 400),
+                "outside pixels were not dimmed"
+            );
+        }
+        (canvas.frame.dc, button_bounds(session))
+    };
+    if let Some(bounds) = bounds {
         for (index, rect) in bounds.iter().enumerate() {
+            let width = (rect.right - rect.left) as u32;
+            let height = (rect.bottom - rect.top) as u32;
+            let mut button = Bitmap::new(width, height)?;
+            button.write_bgra(&vec![255; width as usize * height as usize * 4])?;
             unsafe {
-                let saved = SaveDC(canvas.frame.dc);
-                SetViewportOrgEx(canvas.frame.dc, rect.left, rect.top, ptr::null_mut());
-                let draw = DRAWITEMSTRUCT {
-                    CtlType: ODT_BUTTON,
-                    CtlID: index as u32 + 1,
-                    itemAction: ODA_DRAWENTIRE,
-                    hwndItem: item(ui.selector.get(), index + 1),
-                    hDC: canvas.frame.dc,
-                    rcItem: RECT {
-                        left: 0,
-                        top: 0,
-                        right: rect.right - rect.left,
-                        bottom: rect.bottom - rect.top,
-                    },
-                    ..Default::default()
-                };
+                // Use the real native control paint path with a white, erased
+                // destination, rather than drawing directly onto a prepared scene.
                 SendMessageW(
-                    ui.selector.get(),
-                    WM_DRAWITEM,
-                    index + 1,
-                    (&draw as *const DRAWITEMSTRUCT) as isize,
+                    item(ui.selector.get(), index + 1),
+                    WM_PRINT,
+                    button.dc as usize,
+                    (PRF_CLIENT | PRF_NONCLIENT | PRF_ERASEBKGND) as isize,
                 );
-                RestoreDC(canvas.frame.dc, saved);
+                GdiFlush();
+                for (x, y) in [
+                    (0, 0),
+                    (width as i32 - 1, 0),
+                    (0, height as i32 - 1),
+                    (width as i32 - 1, height as i32 - 1),
+                ] {
+                    ensure!(
+                        GetPixel(button.dc, x, y)
+                            == GetPixel(frame_dc, rect.left + x, rect.top + y),
+                        "native button left an unpainted corner"
+                    );
+                }
+                BitBlt(
+                    frame_dc,
+                    rect.left,
+                    rect.top,
+                    width as i32,
+                    height as i32,
+                    button.dc,
+                    0,
+                    0,
+                    SRCCOPY,
+                );
             }
         }
     }
+    let session = ui.selection.borrow();
+    let canvas = session
+        .as_ref()
+        .and_then(|session| session.canvas.as_ref())
+        .context("missing preview surface")?;
     Ok((1600, 1000, canvas.frame.rgba()?))
 }
 
