@@ -16,12 +16,9 @@ function Invoke-Cargo {
     if ($LASTEXITCODE -ne 0) { throw "cargo failed with exit code $LASTEXITCODE" }
 }
 
-Invoke-Cargo -CargoArguments @('fmt', '--manifest-path', 'src/Cargo.toml', '--check')
-Invoke-Cargo -CargoArguments @('fmt', '--manifest-path', 'src/platform/windows-host/Cargo.toml', '--check')
-Invoke-Cargo -CargoArguments @('test', '--locked', '--manifest-path', 'src/platform/windows-host/Cargo.toml')
-Invoke-Cargo -CargoArguments @('clippy', '--locked', '--manifest-path', 'src/platform/windows-host/Cargo.toml', '--all-targets', '--', '-D', 'warnings')
-Invoke-Cargo -CargoArguments @('test', '--locked', '--manifest-path', 'src/Cargo.toml')
-Invoke-Cargo -CargoArguments @('clippy', '--locked', '--manifest-path', 'src/Cargo.toml', '--all-targets', '--', '-D', 'warnings')
+Invoke-Cargo -CargoArguments @('fmt', '--manifest-path', 'src/Cargo.toml', '--all', '--check')
+Invoke-Cargo -CargoArguments @('test', '--locked', '--manifest-path', 'src/Cargo.toml', '--workspace')
+Invoke-Cargo -CargoArguments @('clippy', '--locked', '--manifest-path', 'src/Cargo.toml', '--workspace', '--all-targets', '--', '-D', 'warnings')
 Invoke-Cargo -CargoArguments @('build', '--locked', '--manifest-path', 'src/Cargo.toml', '--release', '--bin', 'desktop-companion')
 
 $executable = Join-Path $env:CARGO_TARGET_DIR 'release/desktop-companion.exe'

@@ -12,13 +12,15 @@ Build with Rust 1.98 and the Visual Studio C++ build tools for your native archi
 
 ```powershell
 cargo build --locked --manifest-path src/Cargo.toml --bin desktop-companion
-./src/target/debug/desktop-companion.exe
+./build/target/debug/desktop-companion.exe
 ```
 
 These commands run from the repository root. Open **Desktop Companion** in the
 Windows notification area, including its overflow panel if Windows places it there.
 **Choose VRM model...** opens the native file picker. The menu also controls visibility,
-cursor tracking, foot IK, optional roaming and exit. With no model selected the
+cursor tracking, foot IK, optional roaming, frame rate and exit. **Frame rate...**
+opens a native draggable slider: 60 FPS by default; the leftmost position selects
+**Unlimited**. Changes apply live and are saved when dragging ends. With no model selected the
 process stays idle in the tray. Release builds use the Windows GUI subsystem and
 do not create a console window. No service, startup entry or administrator privilege
 is required.
@@ -31,16 +33,16 @@ area requires explicitly enabling **Roam primary monitor work area**. Windows re
 selection and a Quick Settings panel are not implemented.
 
 The overlay never activates or accepts input. Unlike the Linux GPU presenter,
-the initial Windows presenter uses one bounded GPU readback at a time and uploads
-premultiplied BGRA through `UpdateLayeredWindow`. This is a functional baseline,
-not a zero-copy Windows compositor. It resamples the fixed 480-by-560 render target
-for monitor DPI. Actual avatar/GPU behavior still requires a permitted local VRM
+the Windows presenter uses a bounded pipeline of GPU readbacks and uploads
+premultiplied BGRA through `UpdateLayeredWindow`. The GPU renders at the overlay's
+actual pixel dimensions for monitor DPI; the CPU does not resize each frame. It
+is not a zero-copy Windows compositor. Actual avatar/GPU behavior still requires a permitted local VRM
 model; none is distributed with the executable.
 
 Direct3D 12 is the Windows default. `WGPU_BACKEND` remains available for explicit
 backend diagnostics. On the tested Adreno GPU, Vulkan's 128 MiB storage-binding
 limit cannot accommodate Mambo's morph buffer; that is a render error, not skipped
-coverage. See [Windows validation](src/WINDOWS_VALIDATION.md) for measured checks.
+coverage. Native checks and performance reports are generated under `build/reports/`.
 
 `--windows-host-check` exercises hidden native window creation, bitmap upload and
 cleanup without showing an overlay, opening menus, taking focus or requiring a GPU.
@@ -68,7 +70,7 @@ For a foreground launch instead:
 ./build/target/debug/desktop-companion --model ./mambo.vrm
 ```
 
-Stop with Ctrl+C in the launching terminal, or send SIGTERM to this process. Signals arriving during startup rendering may be deferred until presentation starts. No service or automatic startup entry is installed.
+On Linux, stop with Ctrl+C in the launching terminal, or send SIGTERM to this process. Signals arriving during startup rendering may be deferred until presentation starts. No service or automatic startup entry is installed.
 
 ```sh
 ./build/target/debug/desktop-companion --model ./mambo.vrm --capture ./build/mambo.png --run-for 30
@@ -82,7 +84,8 @@ The personal test model and rendered captures are Git-ignored. The model metadat
 ## Implementation
 
 - `src/Cargo.toml`, `src/Cargo.lock`: pinned Rust application dependencies.
-- `src/.cargo/config.toml`: generated output goes to root `build/` when Cargo runs from `src/`.
+- `.cargo/config.toml`: Cargo output goes to root `build/target/` from either the repository root or `src/`.
+- `src/Cargo.toml`: one workspace for the application and its native platform crates, sharing `src/Cargo.lock`.
 - `src/app/main.rs`: command line and lifecycle.
 - `src/app/model.rs`: container inspection, bounds, and VRM 0 rest-pose checks.
 - `src/app/render.rs`: headless Bevy, `bevy_vrm`, MToon, orthographic camera, transparent GPU render target, and readback with correct linear/sRGB alpha conversion.
@@ -114,7 +117,7 @@ Inspect `build/wayland.log` for `get_layer_surface`, overlay layer `3`, `set_key
 
 The existing VS Code Luau extension supplies its language server on this machine. Its `bin/server analyze --platform=standard --settings=.luau-lsp/settings.json` command can validate future Luau files. `.luaurc` enables strict typing, all lint categories, and type/lint errors. There is no application Luau to validate yet.
 
-The initial static milestone is recorded in [src/VALIDATION.md](src/VALIDATION.md); current animation checks are in [src/ANIMATION_VALIDATION.md](src/ANIMATION_VALIDATION.md). Memory measurements and the first reduction are recorded in [src/MEMORY_VALIDATION.md](src/MEMORY_VALIDATION.md).
+Measured validation and performance reports belong under ignored `build/reports/`. Historical reports from the earlier milestones have been archived there; implementation history remains in Git.
 
 ## Limits and next step
 
@@ -138,7 +141,7 @@ Bevy was selected because its existing VRM loader covers the actual VRM 0 model 
 
 ## Animation and mouse tracking
 
-The active Mambo profile uses Mate-Engine idle/walk poses evaluated against her original rig, with native locomotion, directional transitions and idle head/eye tracking. It bypasses the experimental VRMA walk retargeting. The user-bound reference poses live in the animation library selected by `playback.json`; the companion has no Unity runtime dependency. The comparison workflow and its measured errors are documented in [LOCOMOTION_VALIDATION.md](src/LOCOMOTION_VALIDATION.md).
+The active Mambo profile uses Mate-Engine idle/walk poses evaluated against her original rig, with native locomotion, directional transitions and idle head/eye tracking. It bypasses the experimental VRMA walk retargeting. The user-bound reference poses live in the animation library selected by `playback.json`; the companion has no Unity runtime dependency. The native pose comparison is available through `--check-mate-reference`; write its reports under `build/reports/`.
 
 The tray popup exposes **Follow mouse while idle** and **Look transition**. Tracking waits for locomotion to finish and blends in smoothly; controls apply live. KDE/KWin supplies global cursor position through the small Qt DBus helper, preserving the overlay's empty input region. This input adapter is currently KDE-specific.
 
@@ -166,11 +169,9 @@ Spectacle uses isolated temporary settings and a temporary capture, which is del
 
 `~/.config/desktop-companionrc` persists the selected output, logical rectangle, and development helper path. The adapter publishes atomic frame updates to `$XDG_RUNTIME_DIR/desktop-companion/frame.json`; Rust validates and applies them while running. The renderer retains one bounded, click-through overlay surface. Frame dimensions influence avatar scale, horizontal travel bounds, and gait resets when a resize moves the boundary inward. The tray widget itself does not define the roaming surface geometry. Rust owns animation and rendering; C++ is confined to the native Plasma/Qt adapter. Luau behavior remains future work.
 
-One companion/controller is supported. Areas must fit on one connected output. Multi-output selection, hotplug recovery, multiple companions, and arbitrary desktop obstacle navigation are not implemented. Scale changes currently resample the fixed avatar render target. Local checks are recorded in [src/PLASMA_VALIDATION.md](src/PLASMA_VALIDATION.md).
+One companion/controller is supported. Areas must fit on one connected output. Multi-output selection, hotplug recovery, multiple companions, and arbitrary desktop obstacle navigation are not implemented. Scale changes currently resample the fixed avatar render target.
 
-Animation import, user-library storage, commands and format support boundaries are documented in [ANIMATION_IMPORT.md](src/ANIMATION_IMPORT.md). The final product is Unity-free; Unity Editor tooling is development-only. General Unity Humanoid and MMD importing are not implemented yet; the local Mate profile uses development-evaluated original-rig poses. See the [package architecture](src/PACKAGES.md).
-
-The local Mate-Engine walk export and native playback checks are recorded in [LOCOMOTION_VALIDATION.md](src/LOCOMOTION_VALIDATION.md).
+Animation import, user-library storage, commands and format support boundaries are documented in [application guide](src/README.md#animation-import-and-live-playback). The final product is Unity-free; Unity Editor tooling is development-only. General Unity Humanoid and MMD importing are not implemented yet; the local Mate profile uses development-evaluated original-rig poses. See the [package architecture](src/README.md#format-and-simulation-packages).
 
 ## Template infrastructure and CI
 
@@ -181,7 +182,7 @@ Linux uses the source-owned `src/ci/Dockerfile`; Windows uses `src/ci/windows.ps
 on native MSVC runners. Both run formatting, unit tests, Clippy and compilation;
 Linux also builds Plasma. Exported artifacts live under `build/distribution/`;
 the personal test model is excluded from the build context.
-See [the application CI instructions](src/ci/README.md).
+See [the application CI instructions](src/README.md#application-ci).
 
 `.github/workflows/ci.yml` owns validation, artifact generation, evidence and gated
 publication. `config/project.toml` controls publication separately from compilation.

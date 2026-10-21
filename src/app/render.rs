@@ -40,6 +40,9 @@ struct Capture {
     ready_frames: u32,
     pipelines_ready: bool,
     enabled: bool,
+    streaming: bool,
+    in_flight: usize,
+    size: (u32, u32),
 }
 
 pub struct Renderer {
@@ -101,6 +104,9 @@ impl Renderer {
                 ready_frames: 0,
                 pipelines_ready: false,
                 enabled: false,
+                streaming: false,
+                in_flight: 0,
+                size: (WIDTH, HEIGHT),
             })
             .insert_resource(bevy::render::error_handler::RenderErrorHandler(
                 |error, world, _| {
@@ -138,8 +144,8 @@ impl Renderer {
                   assets: Res<AssetServer>,
                   mut capture: ResMut<Capture>| {
                 let target = images.add(Image::new_target_texture(
-                    WIDTH,
-                    HEIGHT,
+                    capture.size.0,
+                    capture.size.1,
                     TextureFormat::Rgba8UnormSrgb,
                     None,
                 ));
@@ -308,6 +314,41 @@ impl Renderer {
         capture.result = None;
     }
 
+    #[cfg(target_os = "windows")]
+    pub fn stream_frames(&mut self) {
+        let mut capture = self.app.world_mut().resource_mut::<Capture>();
+        capture.enabled = true;
+        capture.streaming = true;
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn resize_target(&mut self, width: u32, height: u32) -> Result<()> {
+        ensure!(
+            (1..=4096).contains(&width) && (1..=4096).contains(&height),
+            "invalid render dimensions"
+        );
+        let mut capture = self.app.world_mut().resource_mut::<Capture>();
+        if capture.size == (width, height) {
+            return Ok(());
+        }
+        capture.size = (width, height);
+        capture.ready_frames = 0;
+        let handle = capture.image.clone();
+        if let Some(handle) = handle {
+            self.app
+                .world_mut()
+                .resource_mut::<Assets<Image>>()
+                .get_mut(&handle)
+                .context("missing avatar render target")?
+                .resize(bevy::render::render_resource::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                });
+        }
+        Ok(())
+    }
+
     pub fn take_capture(&mut self) -> Option<Result<RgbaImage, String>> {
         self.app.world_mut().resource_mut::<Capture>().result.take()
     }
@@ -385,7 +426,13 @@ fn request_capture(
     }
     // Allow extraction, GPU uploads and newly queued material pipelines to settle.
     capture.ready_frames = capture.ready_frames.saturating_add(1).min(20);
-    if capture.ready_frames < 20 || !capture.enabled || capture.requested {
+    // Keep a small pipeline occupied instead of waiting multiple render ticks
+    // for each individual readback. The newest completed frame wins.
+    if capture.ready_frames < 20
+        || !capture.enabled
+        || (!capture.streaming && capture.requested)
+        || capture.in_flight >= 3
+    {
         return;
     }
     let Some(target) = &capture.image else {
@@ -393,6 +440,7 @@ fn request_capture(
     };
     commands.spawn(Screenshot::image(target.clone())).observe(
         |event: On<ScreenshotCaptured>, mut capture: ResMut<Capture>| {
+            capture.in_flight = capture.in_flight.saturating_sub(1);
             let converted = event
                 .image
                 .clone()
@@ -405,10 +453,13 @@ fn request_capture(
                     pixels
                 })
                 .map_err(|error| format!("GPU readback conversion failed: {error}"));
-            capture.result = Some(converted);
+            if converted.is_err() || !matches!(capture.result.as_ref(), Some(Err(_))) {
+                capture.result = Some(converted);
+            }
         },
     );
     capture.requested = true;
+    capture.in_flight += 1;
 }
 
 #[derive(bevy::prelude::Component)]
@@ -550,6 +601,9 @@ mod preparation_tests {
                         ready_frames: 0,
                         pipelines_ready: false,
                         enabled: false,
+                        streaming: false,
+                        in_flight: 0,
+                        size: (WIDTH, HEIGHT),
                     })
                     .add_systems(Update, prepare_skins);
                 let mut mesh = Mesh::new(

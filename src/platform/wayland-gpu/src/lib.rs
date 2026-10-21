@@ -1,6 +1,9 @@
 //! Own the Wayland resources for as long as wgpu can access their FFI handles.
+#![cfg(target_os = "linux")]
 use anyhow::{Context, Result};
-use raw_window_handle::{RawDisplayHandle, RawWindowHandle, WaylandDisplayHandle, WaylandWindowHandle};
+use raw_window_handle::{
+    RawDisplayHandle, RawWindowHandle, WaylandDisplayHandle, WaylandWindowHandle,
+};
 use smithay_client_toolkit::shell::{WaylandSurface, wlr_layer::LayerSurface};
 use std::ptr::NonNull;
 use wayland_client::{Connection, Proxy};
@@ -14,20 +17,35 @@ pub struct LayerGpuSurface {
 }
 
 impl LayerGpuSurface {
-    pub fn new(instance: &wgpu::Instance, connection: Connection, layer: LayerSurface) -> Result<Self> {
-        let display = NonNull::new(connection.backend().display_ptr().cast()).context("null wl_display")?;
-        let window = NonNull::new(layer.wl_surface().id().as_ptr().cast()).context("null wl_surface")?;
+    pub fn new(
+        instance: &wgpu::Instance,
+        connection: Connection,
+        layer: LayerSurface,
+    ) -> Result<Self> {
+        let display =
+            NonNull::new(connection.backend().display_ptr().cast()).context("null wl_display")?;
+        let window =
+            NonNull::new(layer.wl_surface().id().as_ptr().cast()).context("null wl_surface")?;
         // SAFETY: `system` selects real libwayland pointers. This owner retains
         // the connection and cloned SCTK layer until AFTER the wgpu surface drops.
         // No native destroy operation or mutable access is exposed by this API.
         let surface = unsafe {
             instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
-                raw_display_handle: Some(RawDisplayHandle::Wayland(WaylandDisplayHandle::new(display))),
+                raw_display_handle: Some(RawDisplayHandle::Wayland(WaylandDisplayHandle::new(
+                    display,
+                ))),
                 raw_window_handle: RawWindowHandle::Wayland(WaylandWindowHandle::new(window)),
             })
-        }.context("create GPU surface for layer-shell")?;
-        Ok(Self { surface, _layer: layer, _connection: connection })
+        }
+        .context("create GPU surface for layer-shell")?;
+        Ok(Self {
+            surface,
+            _layer: layer,
+            _connection: connection,
+        })
     }
 
-    pub fn surface(&self) -> &wgpu::Surface<'static> { &self.surface }
+    pub fn surface(&self) -> &wgpu::Surface<'static> {
+        &self.surface
+    }
 }

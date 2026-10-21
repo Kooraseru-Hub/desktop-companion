@@ -3,7 +3,7 @@ name = "companion-wayland-gpu"
 version = "0.1.0"
 edition = "2024"
 publish = false
-[dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 anyhow = "1"
 raw-window-handle = "0.6"
 wayland-client = { version = "0.31", features = ["system"] }

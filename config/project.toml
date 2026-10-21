@@ -11,7 +11,7 @@
 [repository]
 enabled = true
 publish = false
-include = ["src"]
+include = ["src", ".cargo"]
 
 
 # Documentation

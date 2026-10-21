@@ -17,6 +17,7 @@ struct Settings {
     tracking: bool,
     foot_ik: bool,
     roaming: bool,
+    frame_limit: u32,
 }
 
 impl Default for Settings {
@@ -27,11 +28,21 @@ impl Default for Settings {
             tracking: true,
             foot_ik: false,
             roaming: false,
+            frame_limit: 60,
         }
     }
 }
 
 impl Settings {
+    fn controls(&self, running: bool) -> Controls {
+        Controls {
+            running,
+            tracking: self.tracking,
+            foot_ik: self.foot_ik,
+            roaming: self.roaming,
+            frame_limit: self.frame_limit,
+        }
+    }
     fn path() -> Result<PathBuf> {
         Ok(
             PathBuf::from(std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is unavailable")?)
@@ -71,6 +82,34 @@ struct Avatar {
     walk: Walk,
     pixels: Option<RgbaImage>,
     last_phase: &'static str,
+    metrics: Metrics,
+    upload: Option<Rect>,
+}
+
+#[derive(Default)]
+struct Metrics {
+    updates: u64,
+    captures: u64,
+    presents: u64,
+    render: Duration,
+    presentation: Duration,
+    first_capture: Option<Instant>,
+    last_capture: Option<Instant>,
+}
+
+impl Metrics {
+    fn report(&self) -> serde_json::Value {
+        let seconds = self
+            .first_capture
+            .zip(self.last_capture)
+            .map_or(0.0, |(first, last)| (last - first).as_secs_f64());
+        serde_json::json!({
+            "updates": self.updates, "captures": self.captures, "presents": self.presents,
+            "capture_fps": if seconds > 0.0 { self.captures.saturating_sub(1) as f64 / seconds } else { 0.0 },
+            "render_ms_per_update": self.render.as_secs_f64() * 1000.0 / self.updates.max(1) as f64,
+            "presentation_ms_per_upload": self.presentation.as_secs_f64() * 1000.0 / self.presents.max(1) as f64,
+        })
+    }
 }
 
 impl Avatar {
@@ -100,7 +139,7 @@ impl Avatar {
                 playback.walk_clip = motions::load(&path)?;
             }
         }
-        renderer.request_capture();
+        renderer.stream_frames();
         Ok(Self {
             renderer,
             path,
@@ -108,6 +147,8 @@ impl Avatar {
             walk: Walk::default(),
             pixels: None,
             last_phase: "idle",
+            metrics: Metrics::default(),
+            upload: None,
         })
     }
 
@@ -120,6 +161,7 @@ impl Avatar {
     ) -> Result<bool> {
         let area = host.work_area()?;
         let rect = placement(area, host.scale(), 0.0);
+        self.renderer.resize_target(rect.width, rect.height)?;
         let pixels_per_meter = rect.height as f32 / self.renderer.vertical;
         if settings.roaming && self.renderer.animated {
             let playback = self.renderer.app.world().resource::<animation::Playback>();
@@ -173,10 +215,17 @@ impl Avatar {
         } else {
             None
         });
+        let render_start = Instant::now();
         self.renderer.update(self.started.elapsed().as_secs_f32())?;
+        self.metrics.render += render_start.elapsed();
+        self.metrics.updates += 1;
         let mut received = false;
         if let Some(pixels) = self.renderer.take_capture() {
             let pixels = pixels.map_err(anyhow::Error::msg)?;
+            // Readbacks queued before a DPI change may complete at the previous size.
+            if pixels.dimensions() != (rect.width, rect.height) {
+                return Ok(false);
+            }
             if self.pixels.is_none() {
                 ensure!(
                     pixels.pixels().any(|pixel| pixel[3] > 0),
@@ -188,9 +237,11 @@ impl Avatar {
                 );
             }
             self.pixels = Some(pixels);
+            let now = Instant::now();
+            self.metrics.first_capture.get_or_insert(now);
+            self.metrics.last_capture = Some(now);
+            self.metrics.captures += 1;
             received = true;
-            // A new readback is requested only after the previous one completed.
-            self.renderer.request_capture();
         }
         ensure!(
             self.pixels.is_some() || self.started.elapsed() < Duration::from_secs(90),
@@ -199,15 +250,24 @@ impl Avatar {
         if display
             && self.renderer.ready()
             && let Some(pixels) = &self.pixels
+            && pixels.dimensions() == (rect.width, rect.height)
         {
-            let pixels = premultiplied(pixels);
-            let scaled = image::imageops::resize(
-                &pixels,
-                rect.width,
-                rect.height,
-                image::imageops::FilterType::Triangle,
-            );
-            host.present(rect, scaled.as_raw())?;
+            let resized = self.upload.as_ref().is_none_or(|previous| {
+                previous.width != rect.width || previous.height != rect.height
+            });
+            if received || resized {
+                let presentation_start = Instant::now();
+                let pixels = premultiplied(pixels);
+                host.present(rect, pixels.as_raw())?;
+                self.upload = Some(rect);
+                self.metrics.presentation += presentation_start.elapsed();
+                self.metrics.presents += 1;
+            } else if let Some(previous) = self.upload.as_mut()
+                && *previous != rect
+            {
+                host.move_to(rect.x, rect.y)?;
+                *previous = rect;
+            }
         }
         Ok(received)
     }
@@ -237,6 +297,10 @@ fn premultiplied(pixels: &RgbaImage) -> RgbaImage {
     })
 }
 
+fn frame_budget(limit: u32) -> Option<Duration> {
+    (limit != 0).then(|| Duration::from_secs_f64(1.0 / limit as f64))
+}
+
 pub fn run(options: Options) -> Result<()> {
     let start = Instant::now();
     let mut host = Host::new()?;
@@ -263,9 +327,11 @@ pub fn run(options: Options) -> Result<()> {
         }
     }
     let mut active: Option<Avatar> = None;
+    host.controls(settings.controls(pending.is_some()));
     let mut previous = Instant::now();
     let mut capture = options.capture.clone();
     let mut rendered = false;
+    let mut next_frame = Instant::now();
     loop {
         if options
             .run_for
@@ -318,7 +384,15 @@ pub fn run(options: Options) -> Result<()> {
                         }
                         settings.save()?;
                     }
-                    Event::OpenMenu => unreachable!("native menu events are consumed by the host"),
+                    Event::FrameLimit { value, commit } => {
+                        settings.frame_limit = value;
+                        if commit {
+                            settings.save()?;
+                        }
+                    }
+                    Event::OpenMenu | Event::OpenFrameRate => {
+                        unreachable!("native menu events are consumed by the host")
+                    }
                 }
                 Ok(())
             })();
@@ -329,6 +403,14 @@ pub fn run(options: Options) -> Result<()> {
         if quit {
             break;
         }
+        if (active.is_some() || pending.is_some())
+            && settings.frame_limit != 0
+            && Instant::now() < next_frame
+        {
+            host.wait(next_frame.saturating_duration_since(Instant::now()))?;
+            continue;
+        }
+        let frame_start = Instant::now();
         let now = Instant::now();
         let dt = (now - previous).as_secs_f32().min(0.1);
         previous = now;
@@ -361,19 +443,27 @@ pub fn run(options: Options) -> Result<()> {
                 }
             }
         }
-        host.controls(Controls {
-            running: active.is_some() || pending.is_some(),
-            tracking: settings.tracking,
-            foot_ik: settings.foot_ik,
-            roaming: settings.roaming,
-        });
+        host.controls(settings.controls(active.is_some() || pending.is_some()));
+        next_frame = frame_start + frame_budget(settings.frame_limit).unwrap_or(Duration::ZERO);
         host.wait(if active.is_some() || pending.is_some() {
-            Duration::from_millis(33)
+            next_frame.saturating_duration_since(Instant::now())
         } else {
             Duration::from_millis(250)
-        });
+        })?;
     }
     if let Some(avatar) = active {
+        if let Some(path) = std::env::var_os("DESKTOP_COMPANION_PROFILE") {
+            let path = PathBuf::from(path);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let mut report = avatar.metrics.report();
+            report["frame_limit"] = settings.frame_limit.into();
+            if let Some(rect) = avatar.upload {
+                report["viewport"] = serde_json::json!([rect.width, rect.height]);
+            }
+            std::fs::write(path, serde_json::to_vec_pretty(&report)?)?;
+        }
         eprintln!(
             "Windows companion stopped; max foot error: {:.6}m",
             avatar.renderer.max_foot_error()
@@ -424,6 +514,14 @@ mod tests {
         assert!(serde_json::from_str::<Settings>(r#"{"administrator":true}"#).is_err());
         let settings: Settings = serde_json::from_str("{}").unwrap();
         assert!(!settings.roaming && settings.tracking);
+        assert_eq!(settings.frame_limit, 60);
+        let unlimited: Settings = serde_json::from_str(r#"{"frame_limit":0}"#).unwrap();
+        assert!(frame_budget(unlimited.frame_limit).is_none());
+        assert_eq!(frame_budget(60), Some(Duration::from_secs_f64(1.0 / 60.0)));
+        assert_eq!(
+            frame_budget(120),
+            Some(Duration::from_secs_f64(1.0 / 120.0))
+        );
     }
 
     #[test]

@@ -16,7 +16,12 @@ use windows_sys::{
         Foundation::*,
         Graphics::Gdi::*,
         System::{LibraryLoader::GetModuleHandleW, Threading::*},
-        UI::{Controls::Dialogs::*, HiDpi::*, Shell::*, WindowsAndMessaging::*},
+        UI::{
+            Controls::{Dialogs::*, *},
+            HiDpi::*,
+            Shell::*,
+            WindowsAndMessaging::*,
+        },
     },
     core::GUID,
 };
@@ -26,6 +31,7 @@ const ID: GUID = GUID::from_u128(0x131a83af_2cc4_4ca4_812c_c1c426be6185);
 const CLASS: &[u16] = &[
     68, 101, 115, 107, 116, 111, 112, 67, 111, 109, 112, 97, 110, 105, 111, 110, 0,
 ];
+const SETTINGS_CLASS: windows_sys::core::PCWSTR = windows_sys::w!("DesktopCompanionSettings");
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
@@ -46,6 +52,8 @@ pub enum Event {
     Roaming,
     Quit,
     OpenMenu,
+    OpenFrameRate,
+    FrameLimit { value: u32, commit: bool },
 }
 
 #[derive(Clone, Copy, Default)]
@@ -54,9 +62,10 @@ pub struct Controls {
     pub tracking: bool,
     pub foot_ik: bool,
     pub roaming: bool,
+    pub frame_limit: u32,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
     pub x: i32,
     pub y: i32,
@@ -70,6 +79,18 @@ struct State {
     owner: Cell<HWND>,
     icon: Cell<HICON>,
     tray: Cell<bool>,
+    overlay: Cell<HWND>,
+    frame_window: Cell<HWND>,
+    slider: Cell<HWND>,
+    label: Cell<HWND>,
+}
+
+fn frame_label(value: u32) -> Vec<u16> {
+    wide(&if value == 0 {
+        "Frame limit: Unlimited".into()
+    } else {
+        format!("Frame limit: {value} FPS")
+    })
 }
 
 unsafe extern "system" fn procedure(
@@ -87,6 +108,45 @@ unsafe extern "system" fn procedure(
     }
     let state = unsafe { (GetWindowLongPtrW(window, GWLP_USERDATA) as *const State).as_ref() };
     if let Some(state) = state {
+        if message == WM_HSCROLL
+            && window == state.frame_window.get()
+            && lparam as HWND == state.slider.get()
+        {
+            let value = unsafe {
+                SendMessageW(
+                    state.slider.get(),
+                    WM_USER, /* TBM_GETPOS in the Windows SDK */
+                    0,
+                    0,
+                )
+            } as u32;
+            unsafe {
+                SetWindowTextW(state.label.get(), frame_label(value).as_ptr());
+            }
+            state.events.borrow_mut().push(Event::FrameLimit {
+                value,
+                commit: (wparam & 0xffff) as u32 == TB_ENDTRACK,
+            });
+            return 0;
+        }
+        if message == WM_CLOSE && window == state.frame_window.get() {
+            let value = unsafe {
+                SendMessageW(
+                    state.slider.get(),
+                    WM_USER, /* TBM_GETPOS in the Windows SDK */
+                    0,
+                    0,
+                )
+            } as u32;
+            state.events.borrow_mut().push(Event::FrameLimit {
+                value,
+                commit: true,
+            });
+            unsafe {
+                ShowWindow(window, SW_HIDE);
+            }
+            return 0;
+        }
         if message == CALLBACK {
             let notification = (lparam as u32) & 0xffff;
             // NIN_KEYSELECT is NIN_SELECT | NINF_KEY, per the Windows SDK.
@@ -109,10 +169,16 @@ unsafe extern "system" fn procedure(
             state.events.borrow_mut().push(Event::Quit);
             return 0;
         }
+        if window == state.overlay.get() {
+            if message == WM_MOUSEACTIVATE {
+                return MA_NOACTIVATE as isize;
+            }
+            if message == WM_NCHITTEST {
+                return HTTRANSPARENT as isize;
+            }
+        }
     }
     match message {
-        WM_MOUSEACTIVATE => MA_NOACTIVATE as isize,
-        WM_NCHITTEST => HTTRANSPARENT as isize,
         WM_QUERYENDSESSION => 1,
         _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }
@@ -252,6 +318,7 @@ pub struct Host {
     bitmap: Option<Bitmap>,
     controls: Controls,
     mutex: HANDLE,
+    timer: HANDLE,
     dpi_context: DPI_AWARENESS_CONTEXT,
     tray: bool,
     _thread: PhantomData<Rc<()>>,
@@ -272,15 +339,27 @@ impl Host {
                 owner: Cell::new(ptr::null_mut()),
                 icon: Cell::new(ptr::null_mut()),
                 tray: Cell::new(false),
+                overlay: Cell::new(ptr::null_mut()),
+                frame_window: Cell::new(ptr::null_mut()),
+                slider: Cell::new(ptr::null_mut()),
+                label: Cell::new(ptr::null_mut()),
             }),
             bitmap: None,
             controls: Controls::default(),
             mutex: ptr::null_mut(),
+            timer: ptr::null_mut(),
             dpi_context: ptr::null_mut(),
             tray: false,
             _thread: PhantomData,
         };
         unsafe {
+            host.timer = CreateWaitableTimerExW(
+                ptr::null(),
+                ptr::null(),
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_ALL_ACCESS,
+            );
+            ensure!(!host.timer.is_null(), "creating frame timer failed");
             if tray {
                 host.mutex = CreateMutexW(
                     ptr::null(),
@@ -349,6 +428,7 @@ impl Host {
                 "creating transparent overlay failed"
             );
             host._state.owner.set(host.owner);
+            host._state.overlay.set(host.overlay);
             if tray {
                 host._state.icon.set(companion_icon()?);
                 ensure!(
@@ -380,10 +460,16 @@ impl Host {
         let queued = std::mem::take(&mut *self._state.events.borrow_mut());
         let mut events = Vec::new();
         for event in queued {
-            if event == Event::OpenMenu {
-                if let Some(event) = self.menu()? {
-                    events.push(event);
-                }
+            let event = if event == Event::OpenMenu {
+                let Some(selected) = self.menu()? else {
+                    continue;
+                };
+                selected
+            } else {
+                event
+            };
+            if event == Event::OpenFrameRate {
+                self.frame_rate_window()?;
             } else {
                 events.push(event);
             }
@@ -401,6 +487,7 @@ impl Host {
                 (3, "Follow cursor", self.controls.tracking),
                 (4, "Foot IK", self.controls.foot_ik),
                 (6, "Roam primary monitor work area", self.controls.roaming),
+                (7, "Frame rate...", false),
                 (5, "Exit", false),
             ] {
                 if AppendMenuW(
@@ -436,9 +523,145 @@ impl Host {
                 4 => Some(Event::FootIk),
                 5 => Some(Event::Quit),
                 6 => Some(Event::Roaming),
+                7 => Some(Event::OpenFrameRate),
                 _ => None,
             })
         }
+    }
+
+    fn frame_rate_controls(&self) -> Result<()> {
+        unsafe {
+            if self._state.frame_window.get().is_null() {
+                let initialization = INITCOMMONCONTROLSEX {
+                    dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
+                    dwICC: ICC_BAR_CLASSES,
+                };
+                check(
+                    InitCommonControlsEx(&initialization),
+                    "initializing native slider",
+                )?;
+                let instance = GetModuleHandleW(ptr::null());
+                let class = WNDCLASSW {
+                    lpfnWndProc: Some(procedure),
+                    hInstance: instance,
+                    hbrBackground: (COLOR_WINDOW + 1) as HBRUSH,
+                    lpszClassName: SETTINGS_CLASS,
+                    ..Default::default()
+                };
+                if RegisterClassW(&class) == 0 {
+                    ensure!(
+                        GetLastError() == ERROR_CLASS_ALREADY_EXISTS,
+                        "registering frame controls failed"
+                    );
+                }
+                let area = self.work_area()?;
+                let width = (440.0 * self.scale()) as i32;
+                let height = (180.0 * self.scale()) as i32;
+                let window = CreateWindowExW(
+                    WS_EX_TOOLWINDOW,
+                    SETTINGS_CLASS,
+                    wide("Desktop Companion frame rate").as_ptr(),
+                    WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
+                    area.x + (area.width as i32 - width) / 2,
+                    area.y + (area.height as i32 - height) / 2,
+                    width,
+                    height,
+                    self.owner,
+                    ptr::null_mut(),
+                    instance,
+                    (&*self._state as *const State).cast(),
+                );
+                ensure!(!window.is_null(), "creating frame-rate controls failed");
+                let scale = self.scale();
+                let x = (20.0 * scale) as i32;
+                let label = CreateWindowExW(
+                    0,
+                    wide("STATIC").as_ptr(),
+                    frame_label(self.controls.frame_limit).as_ptr(),
+                    WS_CHILD | WS_VISIBLE,
+                    x,
+                    x,
+                    width - x * 2,
+                    (24.0 * scale) as i32,
+                    window,
+                    ptr::null_mut(),
+                    instance,
+                    ptr::null(),
+                );
+                let slider = CreateWindowExW(
+                    0,
+                    TRACKBAR_CLASSW,
+                    ptr::null(),
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | TBS_HORZ | TBS_NOTICKS,
+                    x,
+                    (52.0 * scale) as i32,
+                    width - x * 2,
+                    (40.0 * scale) as i32,
+                    window,
+                    ptr::null_mut(),
+                    instance,
+                    ptr::null(),
+                );
+                if label.is_null() || slider.is_null() {
+                    DestroyWindow(window);
+                    bail!("creating native frame-rate slider failed");
+                }
+                self._state.frame_window.set(window);
+                self._state.label.set(label);
+                self._state.slider.set(slider);
+                SendMessageW(
+                    label,
+                    WM_SETFONT,
+                    GetStockObject(DEFAULT_GUI_FONT) as usize,
+                    1,
+                );
+                SendMessageW(slider, TBM_SETRANGEMIN, 0, 0);
+                SendMessageW(slider, TBM_SETRANGEMAX, 1, 1000);
+                SendMessageW(slider, TBM_SETPAGESIZE, 0, 10);
+                let hint = CreateWindowExW(
+                    0,
+                    wide("STATIC").as_ptr(),
+                    wide("Left end: Unlimited. Arrow keys fine tune.").as_ptr(),
+                    WS_CHILD | WS_VISIBLE,
+                    x,
+                    (100.0 * scale) as i32,
+                    width - x * 2,
+                    (24.0 * scale) as i32,
+                    window,
+                    ptr::null_mut(),
+                    instance,
+                    ptr::null(),
+                );
+                if !hint.is_null() {
+                    SendMessageW(
+                        hint,
+                        WM_SETFONT,
+                        GetStockObject(DEFAULT_GUI_FONT) as usize,
+                        1,
+                    );
+                }
+            }
+            SetWindowTextW(
+                self._state.label.get(),
+                frame_label(self.controls.frame_limit).as_ptr(),
+            );
+            SendMessageW(
+                self._state.slider.get(),
+                TBM_SETPOS,
+                1,
+                self.controls.frame_limit as isize,
+            );
+        }
+        Ok(())
+    }
+
+    fn frame_rate_window(&self) -> Result<()> {
+        self.frame_rate_controls()?;
+        unsafe {
+            ShowWindow(self._state.frame_window.get(), SW_SHOWNORMAL);
+            SetForegroundWindow(self._state.frame_window.get());
+        }
+        Ok(())
     }
 
     pub fn choose_model(&self) -> Result<Option<PathBuf>> {
@@ -558,6 +781,23 @@ impl Host {
         }
     }
 
+    pub fn move_to(&self, x: i32, y: i32) -> Result<()> {
+        unsafe {
+            check(
+                SetWindowPos(
+                    self.overlay,
+                    ptr::null_mut(),
+                    x,
+                    y,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE,
+                ),
+                "moving companion",
+            )
+        }
+    }
+
     pub fn notify_error(&self, text: &str) {
         eprintln!("{text}");
         if !self.tray {
@@ -576,16 +816,26 @@ impl Host {
         }
     }
 
-    pub fn wait(&self, duration: Duration) {
+    pub fn wait(&self, duration: Duration) -> Result<()> {
+        if duration.is_zero() {
+            return Ok(());
+        }
         unsafe {
-            MsgWaitForMultipleObjectsEx(
-                0,
-                ptr::null(),
-                duration.as_millis().min(u32::MAX as u128) as u32,
+            let deadline = -((duration.as_nanos() / 100).clamp(1, i64::MAX as u128) as i64);
+            check(
+                SetWaitableTimer(self.timer, &deadline, 0, None, ptr::null(), 0),
+                "scheduling frame timer",
+            )?;
+            let result = MsgWaitForMultipleObjectsEx(
+                1,
+                &self.timer,
+                INFINITE,
                 QS_ALLINPUT,
                 MWMO_INPUTAVAILABLE,
             );
+            ensure!(result != WAIT_FAILED, "waiting for frame timer failed");
         }
+        Ok(())
     }
 }
 
@@ -598,6 +848,9 @@ impl Drop for Host {
             if !self.overlay.is_null() {
                 DestroyWindow(self.overlay);
             }
+            if !self._state.frame_window.get().is_null() {
+                DestroyWindow(self._state.frame_window.get());
+            }
             if !self.owner.is_null() {
                 DestroyWindow(self.owner);
             }
@@ -606,6 +859,9 @@ impl Drop for Host {
             }
             if !self.mutex.is_null() {
                 CloseHandle(self.mutex);
+            }
+            if !self.timer.is_null() {
+                CloseHandle(self.timer);
             }
             if !self.dpi_context.is_null() {
                 SetThreadDpiAwarenessContext(self.dpi_context);
@@ -646,6 +902,33 @@ pub fn probe() -> Result<()> {
         "monitor work area unavailable"
     );
     ensure!(host.pump()?.is_empty(), "unexpected native event");
+    host.wait(Duration::from_millis(1))?;
+    host.controls(Controls {
+        frame_limit: 60,
+        ..Default::default()
+    });
+    host.frame_rate_controls()?;
+    ensure!(
+        unsafe { SendMessageW(host._state.slider.get(), WM_USER, 0, 0) } == 60,
+        "native slider did not retain frame limit"
+    );
+    host.controls(Controls {
+        frame_limit: 0,
+        ..Default::default()
+    });
+    host.frame_rate_controls()?;
+    ensure!(
+        unsafe { SendMessageW(host._state.slider.get(), WM_USER, 0, 0) } == 0,
+        "native slider rejected Unlimited"
+    );
+    ensure!(
+        unsafe { IsWindowVisible(host._state.frame_window.get()) } == 0,
+        "frame-rate probe unexpectedly became visible"
+    );
+    ensure!(
+        unsafe { GetForegroundWindow() } == foreground,
+        "frame-rate probe changed focus"
+    );
     Ok(())
 }
 

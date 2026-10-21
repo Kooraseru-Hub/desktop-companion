@@ -5,6 +5,12 @@ edition = "2024"
 publish = false
 default-run = "desktop-companion"
 
+[workspace]
+members = ["platform/windows-host", "platform/wayland-gpu"]
+default-members = ["."]
+exclude = ["vendor/bevy_vrm"]
+resolver = "3"
+
 [[bin]]
 name = "desktop-companion"
 path = "app/main.rs"
@@ -38,6 +44,7 @@ companion-windows-host = { path = "platform/windows-host" }
 
 [profile.dev]
 debug = 0
+opt-level = 2
 
 [profile.dev.package."*"]
 opt-level = 2

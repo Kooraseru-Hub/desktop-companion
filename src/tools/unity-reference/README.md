@@ -2,7 +2,7 @@
 
 The active route is **LocalPoseReference**, using the original target VRM0 rig and its Avatar settings. Run `../unity-reference.py --editor EDITOR_PATH --local-poses`; this is now the default. It samples PET_IDLE and both PET_WALK clips into a model-bound reference cache, including world-space samples for the native FK checker. `--work-dir` and `--output` allow separate comparison runs under different Editor versions. No imported input scripts are executed.
 
-The earlier normalized VRMA export experiment remains available only through `--legacy-vrma` for diagnosis. It is not the active Mate-Engine playback path. Neither route supplies an end-user Unity importer or embeds Unity in the application. See [the current validation report](../../LOCOMOTION_VALIDATION.md).
+The earlier normalized VRMA export experiment remains available only through `--legacy-vrma` for diagnosis. It is not the active Mate-Engine playback path. Neither route supplies an end-user Unity importer or embeds Unity in the application. See [the application guide](../../README.md).
 
 
 This project evaluates reference Humanoid clips in Unity and exports skeletal VRMA data for comparison and native playback. It is not part of the application, an extension runtime, or a promised general Unity-free importer. No Unity DLLs, Editor or Player are linked into or distributed with the companion.
