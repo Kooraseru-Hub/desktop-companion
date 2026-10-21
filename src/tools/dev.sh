@@ -54,7 +54,7 @@ case "${1:-restart}" in
             exit 0
         fi
         if [[ "${1:-restart}" != start ]]; then
-            (cd -- "$source_dir" && cargo build --locked --bin desktop-companion -j 4)
+            (cd -- "$project_dir" && CARGO_TARGET_DIR="$project_dir/build/target" cargo --config src/cargo/config.toml build --locked --manifest-path src/cargo/Cargo.toml --bin desktop-companion -j 4)
         fi
         cmake -S "$source_dir/plasma" -B "$project_dir/build/plasma" -DCMAKE_BUILD_TYPE=Debug
         cmake --build "$project_dir/build/plasma" --target companion-cursor -j 4

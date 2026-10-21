@@ -28,7 +28,7 @@ struct Key {
     value: [f32; 3],
 }
 fn main() -> Result<()> {
-    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets");
     let source: Source =
         serde_json::from_slice(&std::fs::read(directory.join("idle.source.json"))?)?;
     let mapping: HashMap<&str, usize> = source

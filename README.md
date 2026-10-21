@@ -115,7 +115,7 @@ The executable, working directory, PID, log, and control lock live under `$XDG_R
 For a foreground launch instead:
 
 ```sh
-(cd src && cargo build --locked -j 4)
+cargo --config src/cargo/config.toml build --locked --manifest-path src/cargo/Cargo.toml -j 4
 ./build/target/debug/desktop-companion --model ./mambo.vrm
 ```
 
@@ -132,9 +132,9 @@ The personal test model and rendered captures are Git-ignored. The model metadat
 
 ## Implementation
 
-- `src/Cargo.toml`, `src/Cargo.lock`: pinned Rust application dependencies.
-- `.cargo/config.toml`: Cargo output goes to root `build/target/` from either the repository root or `src/`.
-- `src/Cargo.toml`: one workspace for the application and its native platform crates, sharing `src/Cargo.lock`.
+- `src/cargo/Cargo.toml`, `src/cargo/Cargo.lock`: pinned Rust application dependencies.
+- `src/cargo/config.toml`: Cargo output goes to root `build/target/` when the source-owned configuration is explicitly selected.
+- `src/cargo/Cargo.toml`: one workspace for the application and its native platform crates, sharing `src/cargo/Cargo.lock`.
 - `src/app/main.rs`: command line and lifecycle.
 - `src/app/model.rs`: container inspection, bounds, and VRM 0 rest-pose checks.
 - `src/app/render.rs`: headless Bevy, `bevy_vrm`, MToon, orthographic camera, transparent GPU render target, and readback with correct linear/sRGB alpha conversion.
@@ -144,8 +144,8 @@ The personal test model and rendered captures are Git-ignored. The model metadat
 - `src/app/skin.rs`: in-memory compaction of unused skin joints to fit Bevy’s per-skin GPU limit.
 - `src/tests/`: presentation-format contract fixtures.
 - `src/tools/dev.sh`: build and manage the temporary per-user development instance.
-- `.luaurc`, `.luau-lsp/`, `.vscode/settings.json`: strict Luau configuration adapted from the template. No application Luau executes in this milestone.
-- `.kero/`: imported repository contracts and mounted language guidance.
+- `config/luau/`: tracked Luau, editor and Rust Analyzer configuration; no application Luau runs in this milestone.
+- `rules/`: plain Markdown language, repository and project rules. Locally generated `AGENTS.md` remains Git-ignored.
 
 Bevy's winit backend is not enabled. The renderer has no primary window and renders to an image. The host creates a native `wl_surface` with the **layer-surface** role on the **overlay** layer, with KWin’s recognized `dock` scope so Peek at Desktop leaves it visible. It never requests an `xdg_toplevel`. Keyboard interactivity is `none`, the input region is empty (the entire character is click-through), and the exclusive zone is `-1` (no reserved space; ignore other exclusive zones). Before an area is selected, positioning is bottom-right with a 480 × 560 logical-pixel frame. Selecting an area switches to output-local top/left positioning.
 
@@ -156,15 +156,15 @@ The supplied model is VRM 0.0, exported by UniVRM 0.53.0, with two meshes, seven
 ## Validation
 
 ```sh
-(cd src && cargo fmt --check)
-(cd src && cargo clippy --locked --all-targets -- -D warnings)
-(cd src && cargo test --locked)
+cargo --config src/cargo/config.toml fmt --manifest-path src/cargo/Cargo.toml --all --check
+cargo --config src/cargo/config.toml clippy --locked --manifest-path src/cargo/Cargo.toml --workspace --all-targets -- -D warnings
+cargo --config src/cargo/config.toml test --locked --manifest-path src/cargo/Cargo.toml --workspace
 WAYLAND_DEBUG=client ./build/target/debug/desktop-companion --capture ./build/mambo.png --run-for 10 > ./build/wayland.log 2>&1
 ```
 
 Inspect `build/wayland.log` for `get_layer_surface`, overlay layer `3`, `set_keyboard_interactivity(0)`, `set_exclusive_zone(-1)`, an empty `set_input_region`, and no `get_xdg_surface`/`get_toplevel` requests. The compositor, rather than window decorations or appearance, establishes the surface role.
 
-The existing VS Code Luau extension supplies its language server on this machine. Its `bin/server analyze --platform=standard --settings=.luau-lsp/settings.json` command can validate future Luau files. `.luaurc` enables strict typing, all lint categories, and type/lint errors. There is no application Luau to validate yet.
+The existing VS Code Luau extension supplies its language server on this machine. Its `bin/server analyze --platform=standard --settings=config/luau/luau-lsp/settings.json` command can validate future Luau files. `config/luau/.luaurc` enables strict typing, all lint categories, and type/lint errors. There is no application Luau to validate yet.
 
 Measured validation and performance reports belong under ignored `build/reports/`. Historical reports from the earlier milestones have been archived there; implementation history remains in Git.
 
@@ -224,10 +224,13 @@ Animation import, user-library storage, commands and format support boundaries a
 
 ## Template infrastructure and CI
 
-This repository follows the [template architecture](.kero/data/contracts/repository/template-architecture.md).
+Run `bash ci/run.sh validate` for Luau infrastructure validation and `bash ci/run.sh rules sync` to generate the ignored agent index. The sole public repository CI command is `ci/run.sh`; `src/ci/build.sh` is an internal, project-owned build operation selected by the fabricator. The project-specific implementation rules live in `rules/projects/desktop-companion.md`.
+
+
+This repository follows the [template architecture](rules/contracts/repository/template-architecture.md).
 Application dependencies, both native build systems and compiler/environment choices
 remain under `src/`. `src/build.toml` selects Linux and Windows x64 and ARM64 builds.
-Linux uses the source-owned `src/ci/Dockerfile`; Windows uses `src/ci/windows.ps1`
+Linux uses the source-owned `src/ci/Dockerfile`; Windows uses Bash via `src/ci/build.sh`
 on native MSVC runners. Both run formatting, unit tests, Clippy and compilation;
 Linux also builds Plasma. Exported artifacts live under `build/distribution/`;
 the personal test model is excluded from the build context.
