@@ -135,7 +135,7 @@ fn options() -> Result<Options> {
             }
             Some("--help" | "-h") => {
                 println!(
-                    "desktop-companion --list-packages | --list-animations | --import-animation FILE ID | --set-walk-animation FILE_OR_ID\n desktop-companion [--model FILE.vrm] [--animation FILE_OR_ID | --tpose] [--walk-animation FILE_OR_ID] [--foot-ik | --no-foot-ik] [--capture FILE.png] [--render-only --time SECONDS] [--run-for SECONDS]\nWindows: native notification-area controls and click-through overlay. Linux: Wayland layer-shell. --windows-host-check exercises hidden Windows host setup without GPU/model requirements."
+                    "desktop-companion --decode-animation FILE.anim [SECONDS] | --list-packages | --list-animations | --import-animation FILE ID | --set-walk-animation FILE_OR_ID\n desktop-companion [--model FILE.vrm] [--animation FILE_OR_ID | --tpose] [--walk-animation FILE_OR_ID] [--foot-ik | --no-foot-ik] [--capture FILE.png] [--render-only --time SECONDS] [--run-for SECONDS]\nWindows: native notification-area controls and click-through overlay. Linux: Wayland layer-shell. --windows-host-check exercises hidden Windows host setup without GPU/model requirements."
                 );
                 std::process::exit(0);
             }

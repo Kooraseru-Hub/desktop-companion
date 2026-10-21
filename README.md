@@ -164,11 +164,11 @@ Bevy was selected because its existing VRM loader covers the actual VRM 0 model 
 
 ## Animation and mouse tracking
 
-The active Mambo profile uses Mate-Engine idle/walk poses evaluated against her original rig, with native locomotion, directional transitions and idle head/eye tracking. It bypasses the experimental VRMA walk retargeting. The user-bound reference poses live in the animation library selected by `playback.json`; the companion has no Unity runtime dependency. The native pose comparison is available through `--check-mate-reference`; write its reports under `build/reports/`.
+When installed, the earlier Linux Mambo reference profile uses Mate-Engine idle/walk poses evaluated against her original rig, with native locomotion, directional transitions and idle head/eye tracking. It bypasses the experimental VRMA walk retargeting. The user-bound reference poses live in the animation library selected by `playback.json`; the companion has no Unity runtime dependency. The native pose comparison is available through `--check-mate-reference`; write its reports under `build/reports/`.
 
 The tray popup exposes **Follow mouse while idle** and **Look transition**. Tracking waits for locomotion to finish and blends in smoothly; controls apply live. KDE/KWin supplies global cursor position through the small Qt DBus helper, preserving the overlay's empty input region. This input adapter is currently KDE-specific.
 
-For models without the local reference profile, the authored fallback idle remains in `src/assets/idle.source.json` and the VRMA importer remains available. Optional foot IK corrects a sampled pose; it does not generate the active walk. Terrain, collisions, hand targets and spring/cloth simulation remain future work. General Unity `.anim`/`.me`, FBX, BVH and MMD imports are not implemented.
+For models without the local reference profile, the authored fallback idle remains in `src/assets/idle.source.json` and the VRMA importer remains available. Optional foot IK corrects a sampled pose; it does not generate the active walk. Terrain, collisions, hand targets and spring/cloth simulation remain future work. The Unity plugin can decode and inspect source `.anim` scalar curves. Native skeletal playback, `.me` containers, FBX, BVH and MMD imports remain unimplemented.
 
 Open `desktop-companion.code-workspace` to inspect the companion and the adjacent
 [Mate-Engine upstream source](https://github.com/shinyflvre/Mate-Engine) together.

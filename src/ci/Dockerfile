@@ -14,9 +14,9 @@ RUN curl --fail --location --retry 3 https://sh.rustup.rs -o /tmp/rustup-init.sh
 WORKDIR /workspace
 COPY . src/
 ENV CARGO_TARGET_DIR=/workspace/build/target CARGO_BUILD_JOBS=2
-RUN cargo fmt --manifest-path src/Cargo.toml --check
-RUN cargo test --locked --manifest-path src/Cargo.toml
-RUN cargo clippy --locked --manifest-path src/Cargo.toml --all-targets -- -D warnings
+RUN cargo fmt --manifest-path src/Cargo.toml --all --check
+RUN cargo test --locked --manifest-path src/Cargo.toml --workspace
+RUN cargo clippy --locked --manifest-path src/Cargo.toml --workspace --all-targets -- -D warnings
 RUN cargo build --locked --manifest-path src/Cargo.toml --release --bin desktop-companion
 FROM environment AS plasma-build
 WORKDIR /workspace

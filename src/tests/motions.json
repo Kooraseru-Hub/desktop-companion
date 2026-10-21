@@ -1,8 +1,6 @@
 {
   "invalid_ids": ["", "..", "../walk", "/tmp/walk", "walk/right", "a.b"],
   "unsupported": [
-    {"file": "walk.anim", "contents": "AnimationClip:\n  attribute: Left Upper Leg Front-Back", "error": "muscle evaluator"},
-    {"file": "generic.anim", "contents": "AnimationClip:\n  m_RotationCurves: []", "error": "source skeleton"},
     {"file": "motions.unitypackage", "contents": "", "error": "GUID"},
     {"file": "walk.vmd", "contents": "", "error": "MMD constraints"}
   ]

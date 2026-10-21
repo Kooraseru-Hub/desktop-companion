@@ -1,0 +1,16 @@
+[package]
+name = "companion-unity"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+anyhow = "1"
+companion-plugin-api = { path = "../../../api/plugin" }
+yaml-rust2 = { version = "0.13", default-features = false }
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -19,7 +19,7 @@ current capabilities are `model.import.vrm` and `motion.import.vrma`.
 
 The host owns the file-extension candidates and compiled function registrations.
 A descriptor cannot invent a provider, execution mode or permission. Built-in
-status comes only from these compiled registrations. Both current providers have
+status comes only from these compiled registrations. The model and VRMA providers have
 no additional permissions or required capabilities. Unknown fields, unsupported
 capabilities, unmatched entries and missing implementations fail explicitly.
 Selection rejects ambiguous providers; the selected provider inspects real input
@@ -69,12 +69,12 @@ Imports validate first, preserve the original bytes and refuse existing IDs. An 
 | Source | Current behavior | Work required for native support |
 | --- | --- | --- |
 | `.vrma` | Validated and playable; imported or direct | Extend supported channels beyond humanoid rotations and hips translation as needed |
-| Unity text `.anim` | Reports an explicit unsupported error; identifies common Humanoid muscle attributes | Parse full curves, interpolation and bindings; Generic clips require a source skeleton mapping; Humanoid clips require avatar-aware muscle evaluation |
+| Unity text `.anim` | Native plugin decodes scalar source curves; inspection/sampling only, not skeletal playback | Avatar-aware muscle/goal evaluation, source skeleton binding and controller integration |
 | Unity binary `.anim` | Unsupported | Unity serialization reader, then the same evaluators |
 | `.unitypackage` | Unsupported with dependency explanation | gzip/tar asset inventory, GUID resolution, nested clip/avatar dependencies; package contents must remain data, never executable editor scripts |
 | MMD `.vmd` / `.vpd` | Unsupported with constraint explanation | Actual content validation, name decoding, bone profile, interpolation, coordinates/units, append transforms and IK controls |
 
-The dispatcher does not claim that checking an extension implements a format. Rejected sources are never registered as playable library entries. Unity diagnostic detection is a limited text probe, not a full YAML parser.
+The dispatcher does not claim that checking an extension implements a format. Rejected sources are never registered as playable library entries. Unity scalar curve decoding uses a bounded YAML parser; it is not a complete Unity asset loader or Humanoid evaluator.
 
 Adapters should produce a common skeletal motion representation: source hierarchy and reference pose, mapped humanoid tracks, interpolation, duration/loop metadata, separate root trajectory, events and format-specific constraints. The existing `Clip`/`Track` evaluator is the first implementation of this boundary; its glTF parser and storage types still need separating before a second playable adapter lands. Do not discard unsupported channels silently during future imports. Skeleton mappings belong to reusable profiles, not hardcoded per-character hacks. Cache entries should carry importer version and source identity once conversion caching exists; original assets remain available.
 
@@ -219,3 +219,58 @@ values and apply notifications are checked separately through the native control
 This assists visual review but does not prove pointer interaction or accessibility
 with a screen reader. The native probe checks real command/slider notifications,
 exact look-transition values, invalid regions and unchanged foreground focus.
+
+## Unity/Mate decoder plugin
+
+`plugins/builtin/unity` is a separate native Rust module registered through
+`api/plugin`'s typed `AnimationDecoder` interface. It has no Bevy, Unity, renderer,
+filesystem, subprocess, network or window dependency. The host supplies bounded
+bytes and validates the returned motion buffer independently. The descriptor
+provides `animation.decode.unity` with no requested permissions. This is a trusted
+compiled-in provider; external plugin discovery, installation and sandboxed
+execution are not implemented by this registration.
+
+The implemented input is a text Unity `.anim` AnimationClip with scalar float
+curves. The original properties, binding paths/classes, flags, keys, tangents,
+weighted tangents and source infinity settings are retained. The shared curve
+primitive evaluates Hermite/weighted Bezier/step segments with explicitly clamped
+key bounds. It does not guess Unity-specific infinity semantics. The source clip's
+selected time range and loop flag are distinct from those per-curve settings.
+Nested aliases, duplicate fields, script bindings, unsupported curve collections,
+invalid times/numbers and budget overruns fail explicitly. Native binary serialized
+assets, `.me` AssetBundles/ZIP mods, controller execution and scene/model import
+are not implemented yet and are not advertised as registered extensions.
+
+Inspect and sample original source curves without opening the renderer:
+
+```sh
+./build/target/debug/desktop-companion --decode-animation PATH.anim 0.5
+```
+
+On Windows the executable has the `.exe` suffix. Output explicitly reports
+`playback_supported: false` and the required muscle, goal, root-motion or transform
+binding stages. A successful curve decode does not establish skeletal playback.
+An attempt to select these curves as a playable motion fails with those requirements;
+it never substitutes the bundled animation. VRMA remains the implemented playable
+motion provider. The earlier Mate local-pose reference path remains available for
+comparison while the native Humanoid evaluator is unfinished.
+
+For native Mate playback, the remaining work is avatar-aware muscle evaluation,
+goal constraints, root conventions and controller/binding integration. Their result
+must be checked against reference poses before claiming matching animation or IK.
+After that, bundle/model support can use the same plugin boundary rather than put
+Unity-specific code in the Windows host or application controller.
+
+Original Mate reference inputs are kept locally under
+`build/reference/mate-engine/originals`, preserving upstream paths and `.meta` GUIDs.
+They are not part of application packaging or a replacement pose cache. The source
+revision and upstream license accompany them; Mate's asset redistribution terms
+must be respected rather than treating public source availability as a permissive
+asset license.
+
+References:
+
+- [Mate model exporter](https://github.com/shinyflvre/Mate-Engine/blob/2c5ea6b8f4cf5e1773a0816b46d9267cda5174d4/Assets/Editor/MEModelExporter.cs)
+- [Mate mod exporter](https://github.com/shinyflvre/Mate-Engine/blob/2c5ea6b8f4cf5e1773a0816b46d9267cda5174d4/Assets/Editor/ModExporterWindow.cs)
+- [Upstream asset terms](https://github.com/shinyflvre/Mate-Engine/blob/2c5ea6b8f4cf5e1773a0816b46d9267cda5174d4/LICENSE.md)
+- [Unity weighted keyframes](https://docs.unity3d.com/ScriptReference/Keyframe-weightedMode.html)

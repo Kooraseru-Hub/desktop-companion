@@ -1,6 +1,7 @@
 //! Application-owned importer API and trusted bundled capability registrations.
 use crate::{clip::Clip, model::Model};
 use anyhow::{Context, Result, ensure};
+use companion_plugin_api::{AnimationDecoder, DecodeLimits, MotionBuffer};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, path::Path};
 
@@ -8,6 +9,7 @@ use std::{collections::HashSet, path::Path};
 pub enum Kind {
     Model,
     Motion,
+    AnimationSource,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -48,6 +50,7 @@ impl MotionPackage for Vrma {
 
 type ModelImporter = fn(&Path) -> Result<Model>;
 type MotionImporter = fn(&[u8]) -> Result<Clip>;
+type AnimationSourceDecoder = fn(&[u8], DecodeLimits) -> Result<MotionBuffer>;
 
 struct Registration {
     descriptor: Descriptor,
@@ -57,6 +60,7 @@ struct Registration {
     extensions: &'static [&'static str],
     model: Option<ModelImporter>,
     motion: Option<MotionImporter>,
+    decoder: Option<AnimationSourceDecoder>,
 }
 
 impl Registration {
@@ -91,8 +95,12 @@ impl Registration {
         );
         ensure!(
             match self.kind {
-                Kind::Model => self.model.is_some() && self.motion.is_none(),
-                Kind::Motion => self.motion.is_some() && self.model.is_none(),
+                Kind::Model =>
+                    self.model.is_some() && self.motion.is_none() && self.decoder.is_none(),
+                Kind::Motion =>
+                    self.motion.is_some() && self.model.is_none() && self.decoder.is_none(),
+                Kind::AnimationSource =>
+                    self.decoder.is_some() && self.model.is_none() && self.motion.is_none(),
             },
             "registration does not implement its declared API"
         );
@@ -112,6 +120,7 @@ fn registrations() -> Result<Vec<Registration>> {
             extensions: &["vrm"],
             model: Some(|path| Vrm.import_model(path)),
             motion: None,
+            decoder: None,
         },
         Registration {
             descriptor: serde_json::from_str(include_str!("../plugins/builtin/vrma/plugin.json"))?,
@@ -121,6 +130,17 @@ fn registrations() -> Result<Vec<Registration>> {
             extensions: &["vrma"],
             model: None,
             motion: Some(|bytes| Vrma.import_motion(bytes)),
+            decoder: None,
+        },
+        Registration {
+            descriptor: serde_json::from_str(include_str!("../plugins/builtin/unity/plugin.json"))?,
+            name: "unity",
+            capability: "animation.decode.unity",
+            kind: Kind::AnimationSource,
+            extensions: &["anim"],
+            model: None,
+            motion: None,
+            decoder: Some(|bytes, limits| companion_unity::Unity.decode(bytes, limits)),
         },
     ];
     let mut identifiers = HashSet::new();
@@ -182,6 +202,24 @@ pub fn motion(path: &Path, bytes: &[u8]) -> Result<Option<Clip>> {
     Ok(Some(import(bytes)?))
 }
 
+/// Decoders return data, not playback authority. Validate provider results again at the host boundary.
+pub fn animation_source(path: &Path, bytes: &[u8]) -> Result<Option<MotionBuffer>> {
+    let Some(registration) = select_from(path, Kind::AnimationSource, registrations()?)? else {
+        return Ok(None);
+    };
+    let limits = DecodeLimits::default();
+    ensure!(
+        bytes.len() <= limits.bytes,
+        "animation input exceeds host budget"
+    );
+    let decoder = registration
+        .decoder
+        .context("animation decoder API is not registered")?;
+    let buffer = decoder(bytes, limits)?;
+    buffer.validate(limits)?;
+    Ok(Some(buffer))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,9 +227,10 @@ mod tests {
     #[test]
     fn bundled_providers_match_host_interfaces() -> Result<()> {
         let descriptors = descriptors()?;
-        assert_eq!(descriptors.len(), 2);
+        assert_eq!(descriptors.len(), 3);
         assert_eq!(descriptors[0].provides, ["model.import.vrm"]);
         assert_eq!(descriptors[1].provides, ["motion.import.vrma"]);
+        assert_eq!(descriptors[2].provides, ["animation.decode.unity"]);
         Ok(())
     }
 
@@ -224,6 +263,25 @@ mod tests {
         let mut entries = registrations()?;
         entries.extend(registrations()?);
         assert!(select_from(Path::new("model.vrm"), Kind::Model, entries).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn decoder_registration_cannot_impersonate_playback_or_gain_permissions() -> Result<()> {
+        let mut entry = registrations()?.remove(2);
+        entry.descriptor.permissions.push("filesystem.read".into());
+        assert!(entry.validate().is_err());
+        entry.descriptor.permissions.clear();
+        entry.kind = Kind::Motion;
+        assert!(entry.validate().is_err());
+        assert!(
+            select_from(
+                Path::new("model.me"),
+                Kind::AnimationSource,
+                registrations()?
+            )?
+            .is_none()
+        );
         Ok(())
     }
 

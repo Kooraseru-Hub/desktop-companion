@@ -6,7 +6,7 @@ publish = false
 default-run = "desktop-companion"
 
 [workspace]
-members = ["platform/windows-host", "platform/wayland-gpu"]
+members = ["platform/windows-host", "platform/wayland-gpu", "api/plugin", "plugins/builtin/unity"]
 default-members = ["."]
 exclude = ["vendor/bevy_vrm"]
 resolver = "3"
@@ -20,6 +20,8 @@ name = "generate-idle"
 path = "tools/generate_idle.rs"
 
 [dependencies]
+companion-plugin-api = { path = "api/plugin" }
+companion-unity = { path = "plugins/builtin/unity" }
 anyhow = "1"
 bevy = { version = "0.20.0", default-features = false, features = ["reflect_auto_register", "debug", "std", "async_executor", "multi_threaded", "bevy_asset", "bevy_log", "bevy_gltf", "bevy_pbr", "bevy_render", "bevy_scene", "bevy_image", "bevy_camera", "bevy_light", "bevy_core_pipeline", "bevy_window", "png"] }
 bevy_vrm = { version = "0.5.0", default-features = false }

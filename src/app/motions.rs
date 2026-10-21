@@ -121,37 +121,20 @@ pub fn decode(path: &Path, bytes: &[u8]) -> Result<Clip> {
     if let Some(clip) = crate::packages::motion(path, bytes)? {
         return Ok(clip);
     }
+    if let Some(buffer) = crate::packages::animation_source(path, bytes)? {
+        bail!(
+            "{}: Unity plugin decoded {} source curves; skeletal playback requires {:?}. The native muscle evaluator/source skeleton binding is not implemented; no animation was substituted",
+            buffer.name,
+            buffer.channels.len(),
+            buffer.requirements
+        );
+    }
     match path
         .extension()
         .and_then(|x| x.to_str())
         .map(str::to_ascii_lowercase)
         .as_deref()
     {
-        Some("anim") => {
-            let text = std::str::from_utf8(bytes).context(
-                "Unity animation is not text YAML; binary Unity serialization is not supported yet",
-            )?;
-            ensure!(
-                text.contains("AnimationClip:"),
-                "not a Unity AnimationClip YAML document"
-            );
-            let humanoid = text.lines().any(|line| {
-                let name = line.trim().strip_prefix("attribute: ").unwrap_or("");
-                name.starts_with("RootT.")
-                    || name.starts_with("RootQ.")
-                    || name.contains("Front-Back")
-                    || name.contains("Down-Up")
-                    || name.contains("Stretch")
-            });
-            if humanoid {
-                bail!(
-                    "Unity Humanoid clip recognized: muscle/root curves require an avatar-aware Unity-free muscle evaluator (not implemented); they cannot be interpreted as bone Euler angles"
-                )
-            }
-            bail!(
-                "Unity AnimationClip recognized: transform-curve import requires a source skeleton/bone mapping (not implemented)"
-            )
-        }
         Some("unitypackage") => bail!(
             "Unity package import is not implemented: archive assets, GUID links and avatar dependencies must be resolved before evaluating clips"
         ),
@@ -203,6 +186,40 @@ pub fn import_at(root: &Path, source: &Path, id: &str) -> Result<Manifest> {
 pub fn command() -> Result<bool> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     match args.first().and_then(|x| x.to_str()) {
+        Some("--decode-animation") => {
+            ensure!(
+                args.len() == 2 || args.len() == 3,
+                "usage: --decode-animation FILE.anim [SECONDS]"
+            );
+            let path = Path::new(&args[1]);
+            let limits = companion_plugin_api::DecodeLimits::default();
+            use std::io::Read;
+            let file = std::fs::File::open(path).context("opening source animation")?;
+            let mut bytes = Vec::new();
+            file.take(limits.bytes as u64 + 1).read_to_end(&mut bytes)?;
+            let buffer = crate::packages::animation_source(path, &bytes)?
+                .context("no registered decoder for this source")?;
+            let time = if args.len() == 3 {
+                args[2]
+                    .to_str()
+                    .context("invalid sample time")?
+                    .parse::<f32>()?
+            } else {
+                0.0
+            };
+            let values = buffer.sample_clamped(time)?;
+            let channels:Vec<_>=buffer.channels.iter().zip(values).map(|(channel,value)| serde_json::json!({
+                "path":channel.path,"target":channel.target,"property":channel.property,"keys":channel.keys.len(),"value":value,"source_wrap":channel.source_wrap
+            })).collect();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "name":buffer.name,"duration":buffer.duration(),"looping":buffer.looping,
+                    "evaluation_requirements":buffer.requirements,"playback_supported":false,
+                    "sampling":"clip time with explicitly clamped curve bounds","sample_time":time,"channels":channels
+                }))?
+            );
+        }
         Some("--check-mate-reference") => {
             ensure!(
                 args.len() == 3,

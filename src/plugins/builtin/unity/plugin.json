@@ -1,0 +1,7 @@
+{
+  "id": "org.desktop-companion.unity",
+  "provides": ["animation.decode.unity"],
+  "requires": [],
+  "permissions": [],
+  "entry": { "mode": "builtin", "name": "unity" }
+}
