@@ -23,12 +23,13 @@ local function resolveExecutable(executable: string): string
 		return executable
 	end
 
-	local roots = {
-		Process.env["ProgramFiles"],
-		Process.env["PROGRAMFILES"],
-		"C:/Program Files",
-		"C:/Program Files (x86)",
-	}
+	local roots = { "C:/Program Files", "C:/Program Files (x86)" }
+	for _, name in { "ProgramFiles", "PROGRAMFILES" } do
+		local root = Process.env[name]
+		if root and root ~= "" then
+			table.insert(roots, 1, root)
+		end
+	end
 
 	for _, root in roots do
 		if root and root ~= "" then
