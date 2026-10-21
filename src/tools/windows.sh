@@ -11,7 +11,7 @@ Usage: bash src/tools/windows.sh [start|check|test|preview|decode|evaluate|help]
   start [app arguments]    Build current source and launch the Windows companion.
   check                   Build and run hidden native checks, without visible UI.
   test                    Run formatting, workspace tests and Clippy.
-  preview                 Build and save an offscreen flyout PNG under build/reports/.
+  preview                 Save offscreen flyout and synthetic area-selector PNGs.
   decode FILE.anim [TIME]  Build and inspect Unity curves, not skeletal playback.
   evaluate FILE.anim [TIME] Sample native Humanoid muscles/body/goals, without a model.
 
@@ -83,7 +83,8 @@ case "$operation" in
         build_current
         mkdir -p build/reports/windows-controls
         "$binary" --windows-controls-preview build/reports/windows-controls/flyout.png
-        echo 'Saved build/reports/windows-controls/flyout.png'
+        "$binary" --windows-selection-preview build/reports/windows-controls/selection.png
+        echo 'Saved flyout.png and selection.png under build/reports/windows-controls/'
         ;;
     decode)
         build_current

@@ -1,6 +1,8 @@
 //! App-owned Quick Settings-style flyout and explicit, cancellable desktop region selection.
 //! Native buttons/trackbars retain keyboard and accessibility behavior; the avatar stays click-through.
 use super::*;
+#[path = "selection.rs"]
+mod selection;
 use windows_sys::Win32::{
     Graphics::Dwm::*,
     UI::{Accessibility::*, Input::KeyboardAndMouse::*},
@@ -31,6 +33,7 @@ const HEIGHT: usize = 123;
 pub(super) struct State {
     panel: Cell<HWND>,
     selector: Cell<HWND>,
+    selection: RefCell<Option<selection::Session>>,
     controls: Cell<Controls>,
     scale: Cell<f32>,
     font: Cell<HFONT>,
@@ -698,99 +701,33 @@ pub(super) fn toggle(host: &Host) -> Result<()> {
     Ok(())
 }
 
-fn ensure_selector(host: &Host) -> Result<()> {
-    register(SELECTOR)?;
-    let ui = &host._state.ui;
-    unsafe {
-        if ui.selector.get().is_null() {
-            let window = CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED,
-                SELECTOR,
-                windows_sys::w!("Roaming area - resize or move, Enter applies, Escape cancels"),
-                WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_CLIPCHILDREN,
-                0,
-                0,
-                1,
-                1,
-                host.owner,
-                ptr::null_mut(),
-                GetModuleHandleW(ptr::null()),
-                (&*host._state as *const super::State).cast(),
-            );
-            ensure!(!window.is_null(), "creating screen-area selector failed");
-            ui.selector.set(window);
-            check(
-                SetLayeredWindowAttributes(window, 0, 190, LWA_ALPHA),
-                "setting area selector opacity",
-            )?;
-        }
-    }
-    Ok(())
-}
-
 pub(super) fn select(host: &Host) -> Result<()> {
     dismiss(host);
-    ensure_selector(host)?;
-    let area = host
-        .resolve_area(host.controls.area)
-        .or_else(|_| host.work_area())?;
-    let ui = &host._state.ui;
-    unsafe {
-        let window = ui.selector.get();
-        // The outer frame is the selected screen rectangle, in physical pixels.
-        // Windows owns resizing/moving, including keyboard sizing and cancellation.
-        host.hide();
-        SetWindowPos(
-            window,
-            HWND_TOPMOST,
-            area.x,
-            area.y,
-            area.width as i32,
-            area.height as i32,
-            SWP_NOACTIVATE,
-        );
-        ShowWindow(window, SW_SHOWNORMAL);
-        SetForegroundWindow(window);
-        SetFocus(window);
-    }
-    Ok(())
+    ensure_panel(host)?;
+    selection::start(host)
 }
 
 pub(super) fn selecting(ui: &State) -> bool {
-    !ui.selector.get().is_null() && unsafe { IsWindowVisible(ui.selector.get()) } != 0
+    selection::active(ui)
 }
 
-fn close_selection(ui: &State) {
-    unsafe {
-        ShowWindow(ui.selector.get(), SW_HIDE);
-    }
+pub(super) fn selection_preview(host: &Host) -> Result<(u32, u32, Vec<u8>)> {
+    ensure_panel(host)?;
+    selection::preview(host)
 }
 
 pub(super) fn keyboard(host: &Host, message: &MSG) -> bool {
     unsafe {
         let ui = &host._state.ui;
-        if message.message == WM_KEYDOWN && message.wParam == VK_RETURN as usize && selecting(ui) {
-            let mut bounds = RECT::default();
-            if GetWindowRect(ui.selector.get(), &mut bounds) != 0 {
-                close_selection(ui);
-                host._state.events.borrow_mut().push(Event::Area(Rect {
-                    x: bounds.left,
-                    y: bounds.top,
-                    width: bounds.right.abs_diff(bounds.left),
-                    height: bounds.bottom.abs_diff(bounds.top),
-                }));
-            }
+        if selection::keyboard(host, message) {
             return true;
         }
-        if message.message == WM_KEYDOWN && message.wParam == VK_ESCAPE as usize {
-            if IsWindowVisible(ui.selector.get()) != 0 {
-                close_selection(ui);
-                return true;
-            }
-            if IsWindowVisible(ui.panel.get()) != 0 {
-                dismiss(host);
-                return true;
-            }
+        if message.message == WM_KEYDOWN
+            && message.wParam == VK_ESCAPE as usize
+            && IsWindowVisible(ui.panel.get()) != 0
+        {
+            dismiss(host);
+            return true;
         }
         !ui.panel.get().is_null()
             && IsWindowVisible(ui.panel.get()) != 0
@@ -806,67 +743,8 @@ pub(super) fn message(
     lparam: LPARAM,
 ) -> Option<LRESULT> {
     let ui = &state.ui;
-    if window == ui.selector.get() && !window.is_null() {
-        match message {
-            WM_CLOSE | WM_CANCELMODE => {
-                close_selection(ui);
-                return Some(0);
-            }
-            WM_SIZING | WM_MOVING => {
-                let bounds = unsafe { &mut *(lparam as *mut RECT) };
-                let monitor = unsafe { MonitorFromRect(bounds, MONITOR_DEFAULTTONEAREST) };
-                let mut info = MONITORINFO {
-                    cbSize: size_of::<MONITORINFO>() as u32,
-                    ..Default::default()
-                };
-                if unsafe { GetMonitorInfoW(monitor, &mut info) } != 0 {
-                    *bounds = constrain_region(*bounds, info.rcWork);
-                }
-                return Some(1);
-            }
-            WM_GETMINMAXINFO => {
-                let info = unsafe { &mut *(lparam as *mut MINMAXINFO) };
-                info.ptMinTrackSize = POINT { x: 160, y: 180 };
-                info.ptMaxTrackSize = POINT { x: 8192, y: 8192 };
-                return Some(0);
-            }
-            WM_ACTIVATE if wparam & 0xffff == WA_INACTIVE as usize => {
-                close_selection(ui);
-                return Some(0);
-            }
-            WM_ERASEBKGND => return Some(1),
-            WM_PAINT => {
-                unsafe {
-                    let mut paint = PAINTSTRUCT::default();
-                    let dc = BeginPaint(window, &mut paint);
-                    let mut rect = RECT::default();
-                    GetClientRect(window, &mut rect);
-                    fill(dc, &rect, 0x00181818);
-                    SetBkMode(dc, TRANSPARENT as i32);
-                    SetTextColor(dc, 0x00ffffff);
-                    let font = if ui.font.get().is_null() {
-                        GetStockObject(DEFAULT_GUI_FONT)
-                    } else {
-                        ui.font.get()
-                    };
-                    let old_font = SelectObject(dc, font);
-                    let help = wide("Move or resize this frame.\nEnter applies; Escape cancels.");
-                    rect.top += 32;
-                    DrawTextW(
-                        dc,
-                        help.as_ptr(),
-                        help.len() as i32 - 1,
-                        &mut rect,
-                        DT_CENTER | DT_TOP | DT_WORDBREAK,
-                    );
-                    SelectObject(dc, old_font);
-                    EndPaint(window, &paint);
-                }
-                return Some(0);
-            }
-            _ => {}
-        }
-        return None;
+    if let Some(result) = selection::message(state, window, message, wparam, lparam) {
+        return Some(result);
     }
     if window != ui.panel.get() || window.is_null() {
         return None;
@@ -1175,23 +1053,6 @@ pub(super) fn message(
     }
 }
 
-fn constrain_region(bounds: RECT, work: RECT) -> RECT {
-    let width = (bounds.right as i64 - bounds.left as i64)
-        .clamp(160, 8192)
-        .min((work.right as i64 - work.left as i64).max(0));
-    let height = (bounds.bottom as i64 - bounds.top as i64)
-        .clamp(180, 8192)
-        .min((work.bottom as i64 - work.top as i64).max(0));
-    let left = (bounds.left as i64).clamp(work.left as i64, work.right as i64 - width);
-    let top = (bounds.top as i64).clamp(work.top as i64, work.bottom as i64 - height);
-    RECT {
-        left: left as i32,
-        top: top as i32,
-        right: (left + width) as i32,
-        bottom: (top + height) as i32,
-    }
-}
-
 pub(super) fn preview(host: &Host) -> Result<(u32, u32, Vec<u8>)> {
     let panel = host._state.ui.panel.get();
     let mut rect = RECT::default();
@@ -1234,12 +1095,7 @@ pub(super) fn preview(host: &Host) -> Result<(u32, u32, Vec<u8>)> {
             );
             RestoreDC(bitmap.dc, saved);
         }
-        let pixels = std::slice::from_raw_parts(bitmap.pixels, bitmap.length);
-        let mut rgba = Vec::with_capacity(pixels.len());
-        for pixel in pixels.as_chunks::<4>().0 {
-            rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
-        }
-        Ok((width, height, rgba))
+        Ok((width, height, bitmap.rgba()?))
     }
 }
 
@@ -1274,39 +1130,7 @@ impl Drop for State {
 
 pub(super) fn probe(host: &mut Host, foreground: HWND) -> Result<()> {
     ensure_panel(host)?;
-    ensure_selector(host)?;
-    let selector = host._state.ui.selector.get();
-    let mut area = host.work_area()?;
-    let mut bounds = RECT {
-        left: area.x,
-        top: area.y,
-        right: area.x + area.width as i32,
-        bottom: area.y + area.height as i32 + 100,
-    };
-    unsafe {
-        SendMessageW(
-            selector,
-            WM_SIZING,
-            WMSZ_BOTTOM as usize,
-            (&mut bounds as *mut RECT) as isize,
-        );
-    }
-    area.x = bounds.left;
-    area.y = bounds.top;
-    area.width = bounds.right.abs_diff(bounds.left);
-    area.height = bounds.bottom.abs_diff(bounds.top);
-    host.validate_area(area)?;
-    ensure!(
-        !host.selecting_area(),
-        "hidden selector suspended presentation"
-    );
-    unsafe {
-        SendMessageW(selector, WM_CLOSE, 0, 0);
-    }
-    ensure!(
-        host.pump()?.is_empty(),
-        "cancelling selector changed controller state"
-    );
+    selection::probe(host)?;
     let panel = host._state.ui.panel.get();
     ensure!(
         unsafe { SendMessageW(item(panel, FRAME), WM_USER, 0, 0) } == 60,
@@ -1426,63 +1250,4 @@ pub(super) fn probe(host: &mut Host, foreground: HWND) -> Result<()> {
         "flyout probe changed focus"
     );
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn native_sizing_stays_inside_work_area_and_preserves_negative_origins() {
-        let work = RECT {
-            left: -1920,
-            top: -200,
-            right: 0,
-            bottom: 840,
-        };
-        for (input, expected) in [
-            (
-                RECT {
-                    left: -2000,
-                    top: -300,
-                    right: -1400,
-                    bottom: 0,
-                },
-                RECT {
-                    left: -1920,
-                    top: -200,
-                    right: -1320,
-                    bottom: 100,
-                },
-            ),
-            (
-                RECT {
-                    left: -800,
-                    top: 400,
-                    right: 200,
-                    bottom: 1080,
-                },
-                RECT {
-                    left: -1000,
-                    top: 160,
-                    right: 0,
-                    bottom: 840,
-                },
-            ),
-            (
-                RECT {
-                    left: -1920,
-                    top: -200,
-                    right: 0,
-                    bottom: 880,
-                },
-                work,
-            ),
-        ] {
-            let actual = constrain_region(input, work);
-            assert_eq!(
-                (actual.left, actual.top, actual.right, actual.bottom),
-                (expected.left, expected.top, expected.right, expected.bottom)
-            );
-        }
-    }
 }

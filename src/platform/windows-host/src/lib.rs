@@ -202,6 +202,18 @@ impl Bitmap {
             (1..=4096).contains(&width) && (1..=4096).contains(&height),
             "invalid overlay dimensions"
         );
+        Self::surface(width, height)
+    }
+
+    /// Temporary selector surfaces can span several displays. Keep their allocation
+    /// bounded independently of the much smaller avatar overlay.
+    fn surface(width: u32, height: u32) -> Result<Self> {
+        ensure!(
+            (1..=16384).contains(&width)
+                && (1..=16384).contains(&height)
+                && width as u64 * height as u64 <= 33_554_432,
+            "desktop selection exceeds the supported 32-megapixel surface budget"
+        );
         let info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -219,8 +231,11 @@ impl Bitmap {
         let mut pixels = ptr::null_mut();
         let bitmap =
             unsafe { CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut pixels, ptr::null_mut(), 0) };
-        if bitmap.is_null() {
+        if bitmap.is_null() || pixels.is_null() {
             unsafe {
+                if !bitmap.is_null() {
+                    DeleteObject(bitmap);
+                }
                 DeleteDC(dc);
             }
             bail!("creating overlay bitmap failed");
@@ -236,6 +251,33 @@ impl Bitmap {
             height,
         })
     }
+
+    fn write_bgra(&mut self, source: &[u8]) -> Result<()> {
+        ensure!(
+            source.len() == self.length,
+            "bitmap pixel buffer length mismatch"
+        );
+        check(unsafe { GdiFlush() }, "finishing bitmap drawing")?;
+        // SAFETY: CreateDIBSection allocated exactly length writable bytes. This
+        // object owns that allocation, and the source is an independent Rust slice.
+        // Flush completes queued GDI access before CPU writes begin.
+        unsafe {
+            ptr::copy_nonoverlapping(source.as_ptr(), self.pixels, self.length);
+        }
+        Ok(())
+    }
+
+    fn rgba(&self) -> Result<Vec<u8>> {
+        check(unsafe { GdiFlush() }, "finishing bitmap drawing")?;
+        // SAFETY: the owned top-down 32-bit DIB remains alive for this copy; its
+        // allocation size was validated at construction. No borrowed view escapes.
+        let source = unsafe { std::slice::from_raw_parts(self.pixels, self.length) };
+        let mut rgba = Vec::with_capacity(self.length);
+        for pixel in source.as_chunks::<4>().0 {
+            rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
+        }
+        Ok(rgba)
+    }
 }
 
 impl Drop for Bitmap {
@@ -249,9 +291,9 @@ impl Drop for Bitmap {
 }
 
 fn companion_icon() -> Result<HICON> {
-    let bitmap = Bitmap::new(32, 32)?;
+    let mut bitmap = Bitmap::new(32, 32)?;
     // Small original companion face. Premultiplied pixels and an empty legacy mask.
-    let pixels = unsafe { std::slice::from_raw_parts_mut(bitmap.pixels, bitmap.length) };
+    let mut pixels = vec![0u8; 32 * 32 * 4];
     for y in 0..32_i32 {
         for x in 0..32_i32 {
             let inside = (x - 16).pow(2) + (y - 16).pow(2) < 14 * 14;
@@ -268,6 +310,7 @@ fn companion_icon() -> Result<HICON> {
             pixels[at..at + 4].copy_from_slice(&color);
         }
     }
+    bitmap.write_bgra(&pixels)?;
     unsafe {
         let mask = CreateBitmap(32, 32, 1, 1, [0u8; 128].as_ptr().cast());
         ensure!(!mask.is_null(), "creating tray icon mask failed");
@@ -649,13 +692,9 @@ impl Host {
         {
             self.bitmap = Some(Bitmap::new(rect.width, rect.height)?);
         }
-        let bitmap = self.bitmap.as_ref().unwrap();
-        ensure!(
-            pixels.len() == bitmap.length,
-            "overlay pixel buffer length mismatch"
-        );
+        let bitmap = self.bitmap.as_mut().unwrap();
+        bitmap.write_bgra(pixels)?;
         unsafe {
-            ptr::copy_nonoverlapping(pixels.as_ptr(), bitmap.pixels, bitmap.length);
             let position = POINT {
                 x: rect.x,
                 y: rect.y,
@@ -796,6 +835,18 @@ impl Drop for Host {
 }
 
 /// Render the actual native controls into a memory bitmap without showing UI or changing focus.
+pub fn selection_preview() -> Result<(u32, u32, Vec<u8>)> {
+    let foreground = unsafe { GetForegroundWindow() };
+    let host = Host::create(false)?;
+    let result = flyout::selection_preview(&host)?;
+    ensure!(
+        unsafe { GetForegroundWindow() } == foreground,
+        "selection preview changed focus"
+    );
+    Ok(result)
+}
+
+/// Render the actual native controls into a memory bitmap without showing UI or changing focus.
 pub fn controls_preview() -> Result<(u32, u32, Vec<u8>)> {
     let foreground = unsafe { GetForegroundWindow() };
     let mut host = Host::create(false)?;
@@ -861,6 +912,15 @@ pub fn probe() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bitmap_copy_checks_lengths_and_owns_its_pixel_conversion() {
+        let mut bitmap = super::Bitmap::new(1, 1).unwrap();
+        assert!(bitmap.write_bgra(&[]).is_err());
+        assert!(bitmap.write_bgra(&[0; 8]).is_err());
+        bitmap.write_bgra(&[1, 2, 3, 255]).unwrap();
+        assert_eq!(bitmap.rgba().unwrap(), [3, 2, 1, 255]);
+    }
+
     #[test]
     fn hidden_windows_can_be_created_uploaded_and_destroyed_repeatedly() {
         for _ in 0..4 {

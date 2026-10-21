@@ -161,15 +161,23 @@ fn main() -> Result<()> {
     #[cfg(target_os = "windows")]
     if std::env::args_os().nth(1).as_deref()
         == Some(std::ffi::OsStr::new("--windows-controls-preview"))
+        || std::env::args_os().nth(1).as_deref()
+            == Some(std::ffi::OsStr::new("--windows-selection-preview"))
     {
         let path = std::env::args_os()
             .nth(2)
-            .context("--windows-controls-preview requires a PNG path")?;
+            .context("Windows preview requires a PNG path")?;
         ensure!(
             std::env::args_os().len() == 3,
-            "--windows-controls-preview requires exactly one path"
+            "Windows preview requires exactly one path"
         );
-        let (width, height, pixels) = companion_windows_host::controls_preview()?;
+        let (width, height, pixels) = if std::env::args_os().nth(1).as_deref()
+            == Some(std::ffi::OsStr::new("--windows-selection-preview"))
+        {
+            companion_windows_host::selection_preview()?
+        } else {
+            companion_windows_host::controls_preview()?
+        };
         image::RgbaImage::from_raw(width, height, pixels)
             .context("invalid controls preview")?
             .save(path)?;

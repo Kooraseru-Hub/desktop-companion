@@ -40,12 +40,17 @@ tracking, foot ground IK and roaming, plus model and area selection. Escape or
 clicking outside dismisses it. No service, startup entry or administrator privilege
 is required. Release builds do not create a console window.
 
-**Choose area** opens a native Windows move/resize frame. Move it by its title bar,
-resize its borders, then press Enter to apply or Escape to cancel. The outside of
-the frame is the selected region. Windows' sizing loop keeps it inside one display's
-work area, including when moving across displays. Companion presentation and roaming
-pause while selecting so the avatar cannot compete with the sizing window.
-Cancelling preserves the previous region. Selecting a valid region
+**Choose area** opens a borderless, Spectacle-style selector on a frozen desktop.
+Drag a clear rectangle, drag inside it to move it, or adjust its eight resize handles.
+Dimensions are shown in physical pixels. Mouse release leaves the area adjustable;
+**✓ Apply** or Enter commits it, while Cancel or Escape preserves the previous area.
+Small selections cannot be applied. The selection stays inside one display's work
+area, and can be moved onto another display. There is no native title bar or
+window frame. Companion presentation and roaming pause while selecting so the avatar
+cannot compete with the selection UI. Desktop capture stays in memory and is
+released when selection closes; it does not use the clipboard or save screenshots.
+This matches Spectacle's interaction without adding Qt as a Windows dependency.
+Selecting a valid region
 also enables roaming. Width and height can be edited and applied in the panel;
 **Use primary display work area** clears the custom region. Coordinates and sizes
 are physical desktop pixels, including negative origins on secondary displays.
