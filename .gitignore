@@ -18,3 +18,7 @@ __pycache__/
 .env
 .env.*
 !.env.example
+
+# Visual Studio Code
+.vscode/
+*.code-workspace

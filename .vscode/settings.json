@@ -6,5 +6,6 @@
   "rust-analyzer.linkedProjects": [
     "src/Cargo.toml"
   ],
-  "rust-analyzer.check.command": "clippy"
+  "rust-analyzer.check.command": "clippy",
+  "cmake.sourceDirectory": "C:/Users/Kooraseru.Arc_COS/Documents/GitHub/desktop-companion/src/plasma"
 }
