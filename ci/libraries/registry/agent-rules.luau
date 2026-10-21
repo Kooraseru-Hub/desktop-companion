@@ -22,6 +22,7 @@ local required = {
     "rules/languages/rust/language/writing.md",
     "rules/languages/rust/language/comments.md",
     "rules/languages/rust/structures/structure-system.md",
+    "rules/projects/desktop-companion.md",
 }
 
 local function output(): string
@@ -38,7 +39,8 @@ local function output(): string
         "- Luau: `rules/languages/luau/README.md`, its control-flow rule, and module-root guidance",
         "- Rust: `rules/languages/rust/README.md`, `language/writing.md`, `language/comments.md`, and its chosen structure",
         "",
-        "Read applicable tracked contracts under `rules/contracts/` when migrated.",
+        "Project architecture and validation rules: `rules/projects/desktop-companion.md`.",
+        "Read applicable tracked contracts under `rules/contracts/`.",
         "The `rules/` Markdown documents are authoritative. Do not use KERO.",
         "",
     }, "\n")

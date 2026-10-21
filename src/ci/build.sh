@@ -6,7 +6,7 @@ case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*)
         bash src/tools/windows.sh test
         cargo_bin=$(command -v cargo.exe || command -v cargo)
-        if [[ -n "$USERPROFILE" ]]; then
+        if [[ -n "${USERPROFILE:-}" ]]; then
             preferred="$(cygpath -u "$USERPROFILE")/.cargo/bin/cargo.exe"
             [[ ! -x "$preferred" ]] || cargo_bin="$preferred"
         fi

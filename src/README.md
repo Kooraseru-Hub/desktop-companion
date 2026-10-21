@@ -1,7 +1,7 @@
 # Application
 
 Build and launch instructions live in the [repository README](../README.md).
-Cargo uses one workspace and lockfile under `src/`; native platform crates isolate
+Cargo uses one workspace and lockfile under `src/cargo/`; native platform crates isolate
 FFI from the application crate. All generated output belongs under root `build/`.
 
 ## Format and simulation packages
@@ -103,18 +103,17 @@ Primary references:
 ## Application CI
 
 `build.toml` owns the platform selections and calls `build.sh`. Linux compilers
-and dependencies live in the Dockerfile; Windows uses `windows.ps1` with native
+and dependencies live in the Dockerfile; Windows uses `src/ci/build.sh` with native
 MSVC and the explicitly selected Rust toolchain. Application build requirements
 remain source-owned.
 
 From the repository root, `bash src/ci/build.sh` builds and exports the final
 artifact stage to `build/distribution/` on Linux. Docker chooses the runnable host
-architecture. On Windows, Git Bash dispatches to `pwsh -NoProfile -File
-src/ci/windows.ps1`. Hosted CI selects independent Linux and Windows x64 and ARM64
+architecture. On Windows, the internal Bash build helper runs native Cargo/MSVC commands directly. Hosted CI selects independent Linux and Windows x64 and ARM64
 runners. Windows builds the Rust application, not the KDE controller. macOS remains
 unimplemented.
 
-The Windows script runs Rust formatting, unit tests, Clippy and release compilation.
+The Windows Bash build path runs Rust formatting, unit tests, Clippy and release compilation.
 Its native-host check creates hidden HWNDs and exercises real GDI bitmap upload and
 resource cleanup. It never opens a model picker or moves the pointer. The packaged
 output is `build/distribution/bin/desktop-companion.exe`. This does not establish
@@ -141,7 +140,7 @@ docker build --target plasma-build --file src/ci/Dockerfile src
 ```
 
 This is a component build, not extension workflow evidence. For actual local
-workflow runs follow [local testing](../.kero/data/contracts/repository/local-testing.md).
+workflow runs follow [local testing](../rules/contracts/repository/local-testing.md).
 Full visual acceptance still needs a supported Windows or KDE/Wayland session and
 permitted local model assets; CI cannot establish that coverage from headless unit
 tests. Docker/act running Linux on a Windows host cannot validate native Windows
