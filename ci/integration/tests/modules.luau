@@ -15,8 +15,8 @@ local VerifyRepository = require("../../publication/repo/verify")
 --# Helpers
 
 local function probe(source: string, env: { [string]: string }?)
-	local path = "build/validation/probe-" .. tostring(math.random(1, 1000000000)) .. ".luau"
-	Fs.writeDir("build/validation")
+	local path = "build/results/evidence/validation/probe-" .. tostring(math.random(1, 1000000000)) .. ".luau"
+	Fs.writeDir("build/results/evidence/validation")
 	Fs.writeFile(path, "-- Generated module test.\n" .. source)
 	local options: Process.ExecutionOptions = { env = env }
 	local success, result = pcall(Process.exec, "lune", { "run", path }, options)
@@ -33,7 +33,7 @@ function ModuleTests.Run()
 	local lines = {}
 	local sentinels = {}
 
-	for _, root in { "build/tests/artifacts", "build/tests/rules" } do
+	for _, root in { "build/temp/tests/artifacts", "build/temp/tests/rules" } do
 		Fs.writeDir(root)
 		local sentinel = root .. "/import-preserved"
 		Fs.writeFile(sentinel, "preserved")
@@ -47,7 +47,7 @@ function ModuleTests.Run()
 			table.insert(
 				lines,
 				"do\nlocal subject = require("
-					.. Serde.encode("json", "../../" .. modulePath)
+					.. Serde.encode("json", "../../../../" .. modulePath)
 					.. ")\nassert(type(subject) == 'table')"
 			)
 
@@ -65,8 +65,8 @@ function ModuleTests.Run()
 		end
 
 		probe(
-			[[local Repository = require("../../ci/publication/repo/build")
-local Config = require("../../ci/libraries/registry/config")
+			[[local Repository = require("../../../../ci/publication/repo/build")
+local Config = require("../../../../ci/libraries/registry/config")
 local config = Config.Read()
 config.repository.enabled = false
 assert(not pcall(Repository.Generate, config, {source = "test", repository = "test"}))
@@ -74,16 +74,16 @@ assert(not pcall(Repository.Generate, config, {source = "test", repository = "te
 			{ RUNNER_TEMP = "", GITHUB_PATH = "", GITHUB_EVENT_NAME = "", CI_INPUT_REF = "" }
 		)
 
-		Fs.writeDir("build/repo")
-		Fs.writeFile("build/repo/stale-output", "stale")
-		probe([[require("../../ci/publication/repo/build").Run()]], {
+		Fs.writeDir("build/results/repo/main")
+		Fs.writeFile("build/results/repo/main/stale-output", "stale")
+		probe([[require("../../../../ci/publication/repo/build").Run()]], {
 			GITHUB_SHA = string.rep("a", 40),
 			GITHUB_REPOSITORY = "fixture/project",
 			GITHUB_EVENT_NAME = "",
 			CI_INPUT_REF = "",
 		})
-		assert(not Fs.isFile("build/repo/stale-output"), "repository generation retained stale output")
-		local publication = Rules.Entries(Serde.decode("json", Fs.readFile("build/repo/publication.json")))
+		assert(not Fs.isFile("build/results/repo/main/stale-output"), "repository generation retained stale output")
+		local publication = Rules.Entries(Serde.decode("json", Fs.readFile("build/results/repo/main/publication.json")))
 		assert(
 			publication.source == string.rep("a", 40) and publication.repository == "fixture/project",
 			"repository identity differs"
@@ -91,7 +91,7 @@ assert(not pcall(Repository.Generate, config, {source = "test", repository = "te
 
 		for _, file in Fs.readDir("ci/publication/repo/templates") do
 			assert(
-				Fs.readFile("build/repo/" .. file) == Fs.readFile("ci/publication/repo/templates/" .. file),
+				Fs.readFile("build/results/repo/main/" .. file) == Fs.readFile("ci/publication/repo/templates/" .. file),
 				"repository template differs"
 			)
 		end

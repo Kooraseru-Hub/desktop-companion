@@ -37,7 +37,7 @@ local function policy(): C.Value
 end
 
 local function temporary(category: string): string
-	return "build/tmp/receipts/" .. category .. "/" .. Native.UUID()
+	return "build/temp/work/receipts/" .. category .. "/" .. Native.UUID()
 end
 
 local function findAsset(release: C.Value, name: string): C.Value
@@ -259,11 +259,11 @@ function Hosted.Discover(
 			if materialize then
 				Files.Copy(
 					candidate.Root .. "/distributions/" .. Shape.Relative(D.Text(target, "artifact")),
-					"build/accepted-distributions/" .. Shape.Relative(D.Text(entry, "artifact"))
+					"build/temp/staging/accepted-distributions/" .. Shape.Relative(D.Text(entry, "artifact"))
 				)
 				Files.Copy(
 					candidate.Root .. "/logs/" .. Shape.Relative(D.Text(target, "log_artifact")),
-					"build/accepted-logs/build-logs-"
+					"build/results/evidence/accepted-logs/build-logs-"
 						.. D.Text(entry, "source_sha")
 						.. "-"
 						.. Shape.Relative(D.Text(entry, "name"))
@@ -326,7 +326,7 @@ function Hosted.Restore(entry: C.Value, destination: string): C.Value
 	Bundles.Unpack(root .. "/bundle.tar.gz", root .. "/bundle")
 	Collection.VerifyBundle(root .. "/bundle", receipt)
 	Files.Copy(root .. "/bundle/distributions/" .. Shape.Relative(D.Text(target, "artifact")), destination)
-	Files.Copy(root .. "/bundle/logs/" .. Shape.Relative(D.Text(target, "log_artifact")), "build/logs")
+	Files.Copy(root .. "/bundle/logs/" .. Shape.Relative(D.Text(target, "log_artifact")), "build/debug/logs")
 	return target
 end
 
@@ -348,7 +348,7 @@ function Hosted.Upload(envelope: C.Value, archive: string): C.Value
 		end
 	end
 	local tag = prefix .. Native.UUID()
-	local root = "build/tmp/receipts/upload/" .. tag
+	local root = "build/temp/work/receipts/upload/" .. tag
 	D.Write(root .. "/receipt.json", envelope)
 	Files.Copy(archive, root .. "/bundle.tar.gz")
 	local release = api().JSON(

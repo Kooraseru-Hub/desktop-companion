@@ -30,7 +30,7 @@ local function arrayValue(raw: unknown): Canonical.Array
 end
 
 local function write(path: string, value: Canonical.Value)
-	Fs.writeDir("build/tmp/releases")
+	Fs.writeDir("build/temp/work/releases")
 	Fs.writeFile(path, assert(Canonical.Encode(value)) .. "\n")
 end
 
@@ -254,8 +254,8 @@ function Plan.Finalize(raw: unknown): (Rules.Dictionary, { [string]: string })
 		release_matrix = assert(Canonical.Encode(Canonical.Object({ include = arrayValue(releaseMatrix) }))),
 		images_enabled = tostring(#images > 0),
 	}
-	write("build/tmp/releases/plan.json", Canonical.Object(fields))
-	write("build/tmp/releases/outputs.json", Canonical.FromLune(output))
+	write("build/temp/work/releases/plan.json", Canonical.Object(fields))
+	write("build/temp/work/releases/outputs.json", Canonical.FromLune(output))
 
 	return plan, output
 end

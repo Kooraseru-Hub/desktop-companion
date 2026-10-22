@@ -30,7 +30,7 @@ not public release types.
 
 ## Assembly and notes
 
-Internal assembly lives under `build/releases/<version>/`. Its manifest records
+Internal assembly lives under `build/results/releases/<version>/`. Its manifest records
 version, source, and build identity. Transient controller and receipt locations
 remain in an internal publication manifest. Normalize archive timestamps and
 ownership so restaging identical builds preserves payload bytes.

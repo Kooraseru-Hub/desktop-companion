@@ -50,9 +50,9 @@ Missing native coverage is explicit; the admin completes those targets.
 
 ```powershell
 bash ci/integration/run.sh ci/security/receipts/cli.luau claim-context 17
-act workflow_dispatch --eventpath build/tmp/receipts/event.json --artifact-server-path build/cache/act-artifacts/claims --container-architecture linux/amd64
-bash ci/integration/run.sh ci/security/receipts/cli.luau collect-act build/cache/act-artifacts/claims/1 build/receipts/claim
-bash ci/integration/run.sh ci/security/receipts/cli.luau claim-submit build/receipts/claim/receipt.json
+act workflow_dispatch --eventpath build/temp/work/receipts/event.json --artifact-server-path build/temp/cache/act-artifacts/claims --container-architecture linux/amd64
+bash ci/integration/run.sh ci/security/receipts/cli.luau collect-act build/temp/cache/act-artifacts/claims/1 build/results/evidence/receipts/claim
+bash ci/integration/run.sh ci/security/receipts/cli.luau claim-submit build/results/evidence/receipts/claim/receipt.json
 ```
 
 Use a fresh artifact-server directory for each run. The collector requires its
@@ -80,8 +80,8 @@ objects without checking out proposed controller code, then run act:
 
 ```powershell
 bash ci/integration/run.sh ci/security/receipts/cli.luau local-context 17
-act workflow_dispatch --eventpath build/tmp/receipts/event.json --artifact-server-path build/cache/act-artifacts/admin --container-architecture linux/amd64
-bash ci/integration/run.sh ci/security/receipts/cli.luau collect-act build/cache/act-artifacts/admin/1 build/receipts/admin
+act workflow_dispatch --eventpath build/temp/work/receipts/event.json --artifact-server-path build/temp/cache/act-artifacts/admin --container-architecture linux/amd64
+bash ci/integration/run.sh ci/security/receipts/cli.luau collect-act build/temp/cache/act-artifacts/admin/1 build/results/evidence/receipts/admin
 ```
 
 This produces only executed Linux targets. Collect, sign, and stage outside act:
@@ -90,8 +90,8 @@ This produces only executed Linux targets. Collect, sign, and stage outside act:
 # One-time key creation; choose a new private-key path outside the repository:
 # bash ci/integration/run.sh ci/security/receipts/cli.luau keygen C:/Users/USER/AppData/Local/TemplateCI/admin.pem
 # Enroll the printed PUBLIC record in keys.json through an admin source PR.
-bash ci/integration/run.sh ci/security/receipts/cli.luau sign build/receipts/admin/receipt.json ENROLLED_KEY_ID C:/Users/USER/AppData/Local/TemplateCI/admin.pem
-bash ci/integration/run.sh ci/security/receipts/cli.luau submit build/receipts/admin/receipt.json
+bash ci/integration/run.sh ci/security/receipts/cli.luau sign build/results/evidence/receipts/admin/receipt.json ENROLLED_KEY_ID C:/Users/USER/AppData/Local/TemplateCI/admin.pem
+bash ci/integration/run.sh ci/security/receipts/cli.luau submit build/results/evidence/receipts/admin/receipt.json
 bash ci/integration/run.sh ci/security/receipts/cli.luau request 17
 ```
 
@@ -141,7 +141,7 @@ This runs the exact same-repository activation PR head, with all required target
 Its base must provably predate this contract. The run artifact binds the original
 receipt and the current admin identity. Bootstrap cannot be requested for a
 later base that already contains the contract. Bootstrap local preview uses
-`local-context 17 build/tmp/receipts/event.json --bootstrap`; this does not grant
+`local-context 17 build/temp/work/receipts/event.json --bootstrap`; this does not grant
 new local keys trust before their protected-source enrollment.
 
 References: https://docs.github.com/en/rest/checks/runs and

@@ -72,7 +72,7 @@ active. When execution ends, inspect its saved log for the exit code and job res
 a finished task alone does not mean success. The extension remains the owner of
 History and logs.
 
-Discovery uses `build/runtime/local-actions/session.json` in the open workspace.
+Discovery uses `build/temp/runtime/local-actions/session.json` in the open workspace.
 The client handles the session credential internally. Do not commit or print that
 file, create it by hand, or copy it between machines. A missing or unresponsive
 session means editor access is unavailable. After a timeout, query status and logs

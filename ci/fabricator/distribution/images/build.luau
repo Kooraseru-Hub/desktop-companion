@@ -30,17 +30,17 @@ local function exportRecipes(): string
 		return "ci/fabricator/distribution/images"
 	end
 
-	local root = "build/tmp/image-input/" .. ref
+	local root = "build/temp/work/image-input/" .. ref
 	local recipes = "ci/fabricator/distribution/images"
 
 	Fs.writeDir(root)
 
 	local archive =
-		Process.exec("git", { "archive", "--format=tar", "--output=build/tmp/image-source.tar", ref, recipes })
+		Process.exec("git", { "archive", "--format=tar", "--output=build/temp/work/image-source.tar", ref, recipes })
 
 	assert(archive.ok, "cannot export selected image recipes")
 
-	local extracted = Process.exec("tar", { "-xf", "build/tmp/image-source.tar", "-C", root })
+	local extracted = Process.exec("tar", { "-xf", "build/temp/work/image-source.tar", "-C", root })
 
 	assert(extracted.ok, "cannot extract selected image recipes")
 
@@ -166,7 +166,7 @@ function Images.Run(provided: { string }?)
 	assert(identity:match("^[a-z0-9%-]+$"), "invalid image identity")
 
 	local root = exportRecipes()
-	local output = "build/images/" .. image.name
+	local output = "build/results/builds/images/" .. image.name
 	local tag = "template-ci/" .. image.name .. ":" .. identity
 	local baseTag = "template-ci/base-" .. image.name .. ":" .. identity
 

@@ -17,7 +17,7 @@ type Input = { System: string, Manifest: string?, ExpectedCommand: string }
 --# Helpers
 
 local function discover(input: Input): boolean
-	local root = "build/tests/target-discovery"
+	local root = "build/temp/tests/target-discovery"
 	local previous = Inputs.ref
 	Inputs.ref = ""
 	Files.Reset(root)

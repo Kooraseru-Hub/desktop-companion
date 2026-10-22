@@ -16,12 +16,12 @@ type Input = { Remove: string?, Replace: { [string]: string }? }
 --# Helpers
 
 local function execute(input: Input): boolean
-	local result = Process.exec("git", { "ls-files", "-z" })
+	local result = Process.exec("git", { "ls-files", "--cached", "--others", "--exclude-standard", "--deduplicate", "-z" })
 	assert(result.ok, "cannot inventory template fixture")
 	local files: { string } = {}
 	local seen: { [string]: boolean } = {}
 	for path in result.stdout:gmatch("[^%z]+") do
-		if not input.Remove or (path ~= input.Remove and path:sub(1, #input.Remove + 1) ~= input.Remove .. "/") then
+		if Fs.isFile(path) and (not input.Remove or (path ~= input.Remove and path:sub(1, #input.Remove + 1) ~= input.Remove .. "/")) then
 			table.insert(files, path)
 			seen[path] = true
 		end
@@ -59,7 +59,7 @@ local definition: Test.Definition<Input, boolean> = {
 
 		{
 			Name = "Additional language source is permitted",
-			Input = { Replace = { ["src/go/main.go"] = "package main" } },
+			Input = { Replace = { ["source/go/main.go"] = "package main" } },
 			Expected = true,
 		},
 		{
@@ -93,12 +93,12 @@ local definition: Test.Definition<Input, boolean> = {
 		},
 		{
 			Name = "Application may select its own build commands",
-			Input = { Replace = { ["src/build.toml"] = "[build]\ncommands = [['my-builder', 'compile']]\n" } },
+			Input = { Replace = { ["source/build.toml"] = "[build]\ncommands = [['my-builder', 'compile']]\n" } },
 			Expected = true,
 		},
 		{
 			Name = "Malformed application build shape is drift",
-			Input = { Replace = { ["src/build.toml"] = "build = 42\n" } },
+			Input = { Replace = { ["source/build.toml"] = "build = 42\n" } },
 			Expected = false,
 		},
 		{
@@ -108,7 +108,7 @@ local definition: Test.Definition<Input, boolean> = {
 		},
 		{
 			Name = "Tracked build output is drift",
-			Input = { Replace = { ["build/unwanted.txt"] = "output" } },
+			Input = { Replace = { ["build/temp/tests/unwanted.txt"] = "output" } },
 			Expected = false,
 		},
 		{

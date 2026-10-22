@@ -17,7 +17,7 @@ type ManifestEntry = { path: string, sha256: string }
 
 --# Constants
 
-local OUTPUT_ROOT = "build/artifacts"
+local OUTPUT_ROOT = "build/results/builds/artifacts"
 
 --# Helpers
 
@@ -36,15 +36,15 @@ local function copyOutputs(paths: { string })
 end
 
 local function archiveOutputs()
-	local result = Process.exec("tar", { "-czf", "build/distribution.tar.gz", "-C", OUTPUT_ROOT, "." })
+	local result = Process.exec("tar", { "-czf", "build/results/builds/local.tar.gz", "-C", OUTPUT_ROOT, "." })
 
 	assert(result.ok, "package archive failed: " .. result.stderr)
 
-	Files.Copy("build/distribution.tar.gz", OUTPUT_ROOT .. "/distribution.tar.gz")
+	Files.Copy("build/results/builds/local.tar.gz", OUTPUT_ROOT .. "/distribution.tar.gz")
 end
 
 local function copyProvenance(spec: Config.BuildSpec)
-	local provenance = Fs.readFile("build/tmp/releases/execution.json")
+	local provenance = Fs.readFile("build/temp/work/releases/execution.json")
 	local metadata = Serde.decode("json", provenance) :: { source_sha: string, fingerprint: string }
 
 	assert(

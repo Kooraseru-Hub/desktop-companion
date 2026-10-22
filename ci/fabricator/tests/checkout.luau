@@ -24,9 +24,9 @@ local function execute(input: boolean): boolean
 			CI_BUILD_SPEC = Process.env.CI_BUILD_SPEC,
 			GITHUB_OUTPUT = Process.env.GITHUB_OUTPUT,
 		}
-		local output = "build/tests/worktree-preparation.env"
+		local output = "build/temp/tests/worktree-preparation.env"
 		local sha = Commands.Run("git", { "rev-parse", "HEAD" }):gsub("%s+$", "")
-		Fs.writeDir("build/tests")
+		Fs.writeDir("build/temp/tests")
 		Fs.writeFile(output, "")
 		Process.env.ACT = "true"
 		Process.env.CI_TESTED_SHA = sha
@@ -41,7 +41,7 @@ local function execute(input: boolean): boolean
 		assert(Fs.readFile(output):find("source_dir=" .. Process.cwd, 1, true), "local preparation discarded worktree")
 		return true
 	end
-	local root = "build/tests/native-checkout"
+	local root = "build/temp/tests/native-checkout"
 	Files.Reset(root)
 	Fs.writeDir(root .. "/build")
 	local installed = Commands.Run(if Process.os == "windows" then "where.exe" else "which", { "lune" })

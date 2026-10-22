@@ -90,7 +90,7 @@ end
 
 function Gate.Run()
 	local controls = Request.Read()
-	local path = "build/tmp/releases/plan.json"
+	local path = "build/temp/work/releases/plan.json"
 	local plan = Rules.Entries(if Fs.isFile(path) then Serde.decode("json", Fs.readFile(path)) else {})
 	local errors = Gate.Check(
 		controls,

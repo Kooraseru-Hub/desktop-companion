@@ -254,7 +254,7 @@ function Publish.Selected(version: string)
 	local repository = assert(Process.env.GITHUB_REPOSITORY)
 	local api = Client.new(repository)
 	Protection.Require(repository, api)
-	local root = "build/releases/" .. version
+	local root = "build/results/releases/" .. version
 	local metadata, publication = D.Read(root .. "/release.json"), D.Read(root .. "/publication.json")
 	assert(
 		D.Get(metadata, "version") == version
@@ -273,7 +273,7 @@ function Publish.Selected(version: string)
 			"release requires accepted admin validation"
 		)
 		local name = Shape.Relative(D.Text(target, "name"))
-		local acceptedRoot = "build/tmp/receipts/publication/" .. version .. "/" .. name
+		local acceptedRoot = "build/temp/work/receipts/publication/" .. version .. "/" .. name
 		Hosted.Restore(contract, acceptedRoot)
 		local expected = Distributions.Verify(acceptedRoot, contract)
 		local packaged = Distributions.Verify(root .. "/packages/" .. name, contract)

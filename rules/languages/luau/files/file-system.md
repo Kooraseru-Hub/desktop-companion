@@ -67,7 +67,7 @@ Serialize.luau
 ## Basic Module Template
 
 ```luau
--- src/app/Render/Text.luau
+-- source/app/Render/Text.luau
 --!strict
 
 --# Modules

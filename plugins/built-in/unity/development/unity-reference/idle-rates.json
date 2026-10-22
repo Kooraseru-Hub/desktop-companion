@@ -1,0 +1,12 @@
+{
+  "motions": [
+    {
+      "name": "PET_IDLE",
+      "rate": 0.4
+    },
+    {
+      "name": "PET_IDLE_9",
+      "rate": 0.75
+    }
+  ]
+}

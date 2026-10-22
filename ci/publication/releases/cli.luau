@@ -30,30 +30,30 @@ function Releases.Prepare()
 	local reused = false
 	local acceptance = D.Get(entry, "accepted")
 	if acceptance then
-		local staged = "build/accepted-distributions/" .. Shape.Relative(D.Text(entry, "artifact"))
+		local staged = "build/temp/staging/accepted-distributions/" .. Shape.Relative(D.Text(entry, "artifact"))
 		if Fs.isDir(staged) then
-			Files.Copy(staged, "build/artifacts")
-			local logs = "build/accepted-logs/build-logs-" .. sha .. "-" .. Shape.Relative(D.Text(entry, "name"))
+			Files.Copy(staged, "build/results/builds/artifacts")
+			local logs = "build/results/evidence/accepted-logs/build-logs-" .. sha .. "-" .. Shape.Relative(D.Text(entry, "name"))
 			if Fs.isDir(logs) then
-				Files.Copy(logs, "build/logs")
+				Files.Copy(logs, "build/debug/logs")
 			end
 		else
-			Hosted.Restore(entry, "build/artifacts")
+			Hosted.Restore(entry, "build/results/builds/artifacts")
 		end
-		Distributions.Verify("build/artifacts", entry)
+		Distributions.Verify("build/results/builds/artifacts", entry)
 		reused = true
 	end
-	if not reused and D.Get(entry, "cache_run") ~= "" and Fs.isFile("build/artifacts/provenance.json") then
-		local ok, failure = pcall(Distributions.Verify, "build/artifacts", entry)
+	if not reused and D.Get(entry, "cache_run") ~= "" and Fs.isFile("build/results/builds/artifacts/provenance.json") then
+		local ok, failure = pcall(Distributions.Verify, "build/results/builds/artifacts", entry)
 		reused = ok
 		if not ok then
-			Files.Reset("build/artifacts")
-			Fs.writeDir("build/reports")
-			Fs.writeFile("build/reports/rejected-cache.txt", tostring(failure))
+			Files.Reset("build/results/builds/artifacts")
+			Fs.writeDir("build/debug/reports")
+			Fs.writeFile("build/debug/reports/rejected-cache.txt", tostring(failure))
 		end
 	end
-	D.Write("build/tmp/releases/build-spec.json", entry)
-	local relative = "build/tmp/source/" .. sha
+	D.Write("build/temp/work/releases/build-spec.json", entry)
+	local relative = "build/temp/work/source/" .. sha
 	local source = Process.cwd:gsub("\\", "/"):gsub("/$", "") .. "/" .. relative
 	local worktree = Process.env.ACT == "true" and sha == Process.env.CI_TESTED_SHA
 	if worktree then
@@ -80,7 +80,7 @@ function Releases.Run(provided: { string }?)
 	elseif operation == "verify" then
 		Distributions.Verify(assert(args[2]), C.Decode(assert(Process.env.CI_BUILD_SPEC)))
 	elseif operation == "assemble" then
-		Render.Assemble(D.Read("build/tmp/releases/plan.json"))
+		Render.Assemble(D.Read("build/temp/work/releases/plan.json"))
 	elseif operation == "publish" then
 		Publish.Run()
 	elseif operation == "protect" then
@@ -98,7 +98,7 @@ function Releases.Run(provided: { string }?)
 		end
 		assert(Protection.Valid(sets), "required source protections absent")
 		local snapshot = C.Object({ repository = repository, rulesets = C.Array(sets) })
-		D.Write("build/reports/source-protection-attestation.json", snapshot)
+		D.Write("build/debug/reports/source-protection-attestation.json", snapshot)
 		Commands.Run(
 			"gh",
 			{ "variable", "set", "CI_SOURCE_PROTECTION", "--repo", repository },

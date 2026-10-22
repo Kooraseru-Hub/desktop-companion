@@ -20,7 +20,7 @@ export type Repository = { Root: string, Commits: { [string]: string } }
 --# Functions
 
 function Fixture.Create(): Repository
-	local root = "build/tests/releases/history"
+	local root = "build/temp/tests/releases/history"
 	Files.Reset(root)
 	Git.Bytes({ "init", "--initial-branch=source", root })
 	Git.Bytes({ "config", "user.name", "Test Committer" }, root)

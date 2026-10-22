@@ -73,7 +73,7 @@ function History.Read(selection: C.Value, repository: string?, repoURL: string?)
 			end
 		end
 	end
-	local mapDir = "build/tmp/mailmap/" .. source
+	local mapDir = "build/temp/work/mailmap/" .. source
 	Fs.writeDir(mapDir)
 	local mapPath = Process.cwd:gsub("\\", "/"):gsub("/$", "") .. "/" .. mapDir .. "/mailmap"
 	local mailmap = Commands.Execute("git", { "show", source .. ":.mailmap" }, nil, cwd)

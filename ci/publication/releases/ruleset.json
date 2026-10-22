@@ -402,7 +402,7 @@
             ]
           ],
           "package_paths": [
-            "build/program"
+            "build/temp/tests/program"
           ],
           "numeric": [
             1e-07,

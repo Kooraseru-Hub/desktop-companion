@@ -17,7 +17,7 @@ type Input = { Targets: unknown, Select: { string }?, CargoConfig: boolean?, She
 --# Helpers
 
 local function cargoConfig(): boolean
-	local path = "build/tests/cargo-configuration"
+	local path = "build/temp/tests/cargo-configuration"
 	Fs.writeDir(path)
 	local filename = path .. "/config.toml"
 	if Fs.isFile(filename) then Fs.removeFile(filename) end
@@ -72,17 +72,17 @@ local definition: Test.Definition<Input, boolean> = {
 		{ Name = "Executor selects a usable Bash shell", Input = { Targets = {}, ShellProbe = true }, Expected = true },
 		{
 			Name = "Cargo source",
-			Input = { Targets = { { id = "app", system = "cargo", path = "src/custom" } } },
+			Input = { Targets = { { id = "app", system = "cargo", path = "source/custom" } } },
 			Expected = true,
 		},
 		{
 			Name = "Non-Rust source",
-			Input = { Targets = { { id = "native", system = "cmake", path = "src/cpp" } } },
+			Input = { Targets = { { id = "native", system = "cmake", path = "source/cpp" } } },
 			Expected = true,
 		},
 		{
 			Name = "Unknown build system",
-			Input = { Targets = { { id = "app", system = "magic", path = "src" } } },
+			Input = { Targets = { { id = "app", system = "magic", path = "source" } } },
 			Expected = false,
 		},
 		{
@@ -92,12 +92,12 @@ local definition: Test.Definition<Input, boolean> = {
 		},
 		{
 			Name = "Unsafe output identifier",
-			Input = { Targets = { { id = "../app", system = "cmake", path = "src" } } },
+			Input = { Targets = { { id = "../app", system = "cmake", path = "source" } } },
 			Expected = false,
 		},
 		{
 			Name = "Unknown fields",
-			Input = { Targets = { { id = "app", system = "cargo", path = "src", version = 1 } } },
+			Input = { Targets = { { id = "app", system = "cargo", path = "source", version = 1 } } },
 			Expected = false,
 		},
 		{ Name = "Unknown selection", Input = { Targets = {}, Select = { "missing" } }, Expected = false },
@@ -105,8 +105,8 @@ local definition: Test.Definition<Input, boolean> = {
 			Name = "Select CMake independently",
 			Input = {
 				Targets = {
-					{ id = "rust", system = "cargo", path = "src/rust" },
-					{ id = "native", system = "cmake", path = "src/native" },
+					{ id = "rust", system = "cargo", path = "source/rust" },
+					{ id = "native", system = "cmake", path = "source/native" },
 				},
 				Select = { "native" },
 			},

@@ -89,7 +89,7 @@ function Targets.Commands(target: Target): { { string } }
 		return { options }
 	end
 
-	local directory = "build/targets/" .. target.id
+	local directory = "build/temp/targets/" .. target.id
 
 	return {
 		{ "cmake", "-S", target.path, "-B", directory, "-DCMAKE_BUILD_TYPE=Release" },

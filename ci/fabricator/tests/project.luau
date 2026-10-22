@@ -19,7 +19,7 @@ local function combine(input: Input): boolean
 
 	local repository = input.Repository
 		or {
-			repository = { enabled = false, publish = false, include = { "src" } },
+			repository = { enabled = false, publish = false, include = { "source" } },
 			pages = { enabled = false, publish = false },
 			release = { enabled = false, publish = false },
 		}
@@ -41,7 +41,7 @@ local definition: Test.Definition<Input, boolean> = {
 		{ Name = "Source-free template uses build defaults", Input = { Source = {} }, Expected = true },
 		{
 			Name = "Source declares commands and package paths",
-			Input = { Source = { build = { commands = { { "cargo", "build" } }, package_paths = { "build/bin" } } } },
+			Input = { Source = { build = { commands = { { "cargo", "build" } }, package_paths = { "build/temp/bin" } } } },
 			Expected = true,
 		},
 		{

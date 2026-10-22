@@ -1,25 +1,37 @@
 # Project configuration
 
 `project.toml` controls repository, Pages, and release publication.
-`src/build.toml` owns application targets, compiler requirements, environment
+`source/build.toml` owns application targets, compiler requirements, environment
 selections, commands, and package contents. Native dependencies and lockfiles
 stay alongside their source manifests. The template does not require application source or a
 specific language. `source` is authored; `main` is generated after authorization.
 
+## Docker configuration
+
+`docker/companion.Dockerfile` and its adjacent
+`companion.Dockerfile.dockerignore` define application container packaging.
+The repository root is the build context. Buildx is required so Docker honors
+this named ignore file; no root `.dockerignore` adapter is needed.
+Run application packaging through `source/packaging/build.sh`.
+
+`docker/actrc` is the maintained configuration for local Actions runs.
+`bash ci/run.sh configure-editor` generates an ignored root `.actrc` adapter
+because act discovers configuration there. Edit the file under `config/`.
+
 ## Source-owned build configuration
 
-The following declarations belong in `src/build.toml`:
+The following declarations belong in `source/build.toml`:
 
 ```toml
 [[targets]]
 id = "application"
 system = "cargo"
-path = "src/cargo"
+path = "source/cargo"
 
 [[targets]]
 id = "native-library"
 system = "cmake"
-path = "src/cpp/native-library"
+path = "source/cpp/native-library"
 ```
 
 Target identifiers are unique and safe as output directory names. Paths are
@@ -36,7 +48,7 @@ and carried with the selected source snapshot, rather than inferred from the
 publication controller checkout.
 
 Fabricator invokes the native build tool without an implicit shell. Cargo uses
-`build --locked --release`; CMake configures into `build/targets/<id>` and builds
+`build --locked --release`; CMake configures into `build/temp/targets/<id>` and builds
 Release. Extra `build.commands` run before source-target compilation. Configure
 required tools and `build.package_paths` explicitly. Compilation output belongs
 under ignored `build/`; publication consumes completed distributions and evidence.
@@ -53,7 +65,7 @@ is supported. Internal receipt staging is independent of public releases.
 Native setup definitions live under `tools/`. Shared Luau bootstrap utilities and
 the locked native canonical-number/Ed25519 helper live under `libraries/bootstrap/`.
 That helper is template infrastructure, not a requirement to implement an
-application in Rust. Generated binaries stay in `build/native/`.
+application in Rust. Generated binaries stay in `build/temp/native/`.
 
 ## Migration status
 

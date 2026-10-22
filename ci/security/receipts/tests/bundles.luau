@@ -50,7 +50,7 @@ local function tar(name: string, kind: string): string
 end
 
 local function reuse(): boolean
-	local root = "build/tests/receipt-reuse"
+	local root = "build/temp/tests/receipt-reuse"
 	Files.Reset(root)
 	local tested, selected = string.rep("a", 40), string.rep("b", 40)
 	local fingerprint, controller, tree, manifestHash =
@@ -190,11 +190,11 @@ local function reuse(): boolean
 		Process.env.CI_BUILD_SPEC = previousSpec
 		Process.env.GITHUB_OUTPUT = previousOutput
 		assert(prepared, tostring(preparationFailure))
-		assert(D.Get(Distributions.Verify("build/artifacts", accepted).metadata, "source_sha") == tested)
+		assert(D.Get(Distributions.Verify("build/results/builds/artifacts", accepted).metadata, "source_sha") == tested)
 		local destination = root .. "/restored"
 		Hosted.Restore(accepted, destination)
 		assert(D.Get(Distributions.Verify(destination, accepted).metadata, "source_sha") == tested)
-		assert(not Fs.isDir("build/tmp/source/" .. selected), "reuse must not prepare a compiler checkout")
+		assert(not Fs.isDir("build/temp/work/source/" .. selected), "reuse must not prepare a compiler checkout")
 		enrollment = D.Set(enrollment, "revoked", true)
 		assert(#Hosted.Discover(plan).Accepted == 0, "revoked key must not grant reuse")
 	end)
@@ -209,7 +209,7 @@ local function execute(kind: string): boolean
 	if kind == "signed-reuse" then
 		return reuse()
 	end
-	local root = "build/tests/bundle-safety"
+	local root = "build/temp/tests/bundle-safety"
 	Files.Reset(root)
 	if kind == "manifest" then
 		Fs.writeFile(root .. "/file.txt", "original")

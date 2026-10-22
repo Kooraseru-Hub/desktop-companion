@@ -238,14 +238,14 @@ function Validate.Run(onStage: ((string, boolean) -> ())?)
 		table.insert(summary, "| " .. group.name .. " | " .. (if passed then "Passed" else "Failed") .. " |")
 	end
 
-	Fs.writeDir("build/validation")
-	Fs.writeFile("build/validation/evidence.json", Serde.encode("json", evidence, true))
+	Fs.writeDir("build/results/evidence/validation")
+	Fs.writeFile("build/results/evidence/validation/evidence.json", Serde.encode("json", evidence, true))
 
 	if Process.env.GITHUB_STEP_SUMMARY and Process.env.GITHUB_STEP_SUMMARY ~= "" then
 		append(Process.env.GITHUB_STEP_SUMMARY, table.concat(summary, "\n") .. "\n")
 	end
 
-	local path = "build/tmp/releases/plan.json"
+	local path = "build/temp/work/releases/plan.json"
 
 	if Fs.isFile(path) then
 		local plan = Rules.Entries(Serde.decode("json", Fs.readFile(path)))

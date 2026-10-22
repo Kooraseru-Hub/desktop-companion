@@ -63,7 +63,7 @@ function Template.Check(read: Reader, files: { string }): { Finding }
 			reported[root] = true
 			table.insert(findings, {
 				Path = root,
-				Message = "Place authored code and dependencies under src/, or infrastructure under its owning template subsystem.",
+				Message = "Place authored code and dependencies under source/ or plugins/, resources under assets/, or infrastructure under its owning template subsystem.",
 			})
 		end
 	end
@@ -98,7 +98,7 @@ function Template.Check(read: Reader, files: { string }): { Finding }
 
 	check("config/project.toml", function()
 		local repository = Serde.decode("toml", read("config/project.toml"))
-		local source = if inventory["src/build.toml"] then Serde.decode("toml", read("src/build.toml")) else {}
+		local source = if inventory["source/build.toml"] then Serde.decode("toml", read("source/build.toml")) else {}
 		Config.Validate(Project.Combine(repository, source))
 	end)
 
@@ -158,7 +158,7 @@ function Template.Run(provided: { string }?)
 	local args = provided or Process.args
 	local root = assert(args[1], "expected downstream checkout path")
 	local upstream = assert(args[2], "expected examined upstream commit")
-	local destination = Process.env.TEMPLATE_REPORT or "build/template-conformance.json"
+	local destination = Process.env.TEMPLATE_REPORT or "build/debug/reports/template-conformance.json"
 	local listed = Process.exec("git", { "-C", root, "ls-files", "--stage", "-z" })
 	assert(listed.ok, "cannot inventory downstream checkout")
 	local files: { string } = {}

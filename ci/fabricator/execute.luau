@@ -17,10 +17,10 @@ local Shell = require("../libraries/bootstrap/shell")
 
 
 function BuildExecutor.Run(config: ConfigModule.Config, target: ConfigModule.BuildEntry)
-	Fs.writeDir("build/logs")
+	Fs.writeDir("build/debug/logs")
 	local container: string? = nil
 	local environment: { [string]: string } = table.clone(target.environment or {})
-	environment.CARGO_TARGET_DIR = "build/cargo"
+	environment.CARGO_TARGET_DIR = "build/temp/cargo"
 	environment.CI_BUILD_TARGET = target.name
 	environment.CI_TARGET_TRIPLE = target.target or ""
 
@@ -66,7 +66,7 @@ function BuildExecutor.Run(config: ConfigModule.Config, target: ConfigModule.Bui
 		end
 
 		local image = Catalogue.Image(target.image)
-		local imageRecord = Serde.decode("json", Fs.readFile("build/selected-image/image.json")) :: {
+		local imageRecord = Serde.decode("json", Fs.readFile("build/temp/staging/selected-image/image.json")) :: {
 			name: string,
 			platform: string,
 			base: string,
@@ -88,7 +88,7 @@ function BuildExecutor.Run(config: ConfigModule.Config, target: ConfigModule.Bui
 			)
 		end
 
-		local loaded = Process.exec("docker", { "load", "--input", "build/selected-image/image.tar" })
+		local loaded = Process.exec("docker", { "load", "--input", "build/temp/staging/selected-image/image.tar" })
 		assert(loaded.ok, "could not load generated build image: " .. loaded.stderr)
 		local inspected = Process.exec("docker", { "image", "inspect", tag, "--format", "{{json .}}" })
 
@@ -103,7 +103,7 @@ function BuildExecutor.Run(config: ConfigModule.Config, target: ConfigModule.Bui
 
 		-- Copy a standalone source checkout, including its selected Git HEAD.
 		-- Docker cp works with remote/shared daemons without host-path mounts.
-		local staging = "build/tmp/container-input/" .. target.name
+		local staging = "build/temp/work/container-input/" .. target.name
 		Files.Reset(staging)
 		local listing = Process.exec("git", { "ls-files", "--cached", "--others", "--exclude-standard", "-z" })
 		assert(listing.ok, "could not enumerate repository inputs")
@@ -146,7 +146,7 @@ function BuildExecutor.Run(config: ConfigModule.Config, target: ConfigModule.Bui
 
 		for index, probe in probes do
 			local result = command(probe.argv)
-			Fs.writeFile("build/logs/probe-" .. tostring(index) .. ".log", result.stdout .. result.stderr)
+			Fs.writeFile("build/debug/logs/probe-" .. tostring(index) .. ".log", result.stdout .. result.stderr)
 			assert(result.code == probe.code, "toolchain probe failed for " .. target.name .. ": " .. result.stderr)
 
 			if probe.stdout_contains then
@@ -164,7 +164,7 @@ function BuildExecutor.Run(config: ConfigModule.Config, target: ConfigModule.Bui
 
 		for index, argv in commands do
 			local result = command(argv)
-			local logPath = "build/logs/command-" .. tostring(index) .. ".log"
+			local logPath = "build/debug/logs/command-" .. tostring(index) .. ".log"
 			Fs.writeFile(logPath, result.stdout .. result.stderr)
 
 			if not result.ok then
@@ -181,7 +181,7 @@ function BuildExecutor.Run(config: ConfigModule.Config, target: ConfigModule.Bui
 		end
 
 		if #commands == 0 then
-			Fs.writeFile("build/logs/build.log", "No project build commands configured.\n")
+			Fs.writeFile("build/debug/logs/build.log", "No project build commands configured.\n")
 		end
 
 		return true

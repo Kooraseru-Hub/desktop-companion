@@ -1,2 +1,2 @@
---artifact-server-path=build/cache/act-artifacts
+--artifact-server-path=build/temp/cache/act-artifacts
 --pull=false

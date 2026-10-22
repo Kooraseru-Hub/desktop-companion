@@ -205,8 +205,8 @@ jobs:
       - name: Verify companion Cargo workspace and formatting
         shell: bash
         run: |
-          cargo --config src/cargo/config.toml metadata --locked --no-deps --format-version 1 --manifest-path src/cargo/Cargo.toml > /dev/null
-          cargo --config src/cargo/config.toml fmt --manifest-path src/cargo/Cargo.toml --all --check
+          cargo --config source/cargo/config.toml metadata --locked --no-deps --format-version 1 --manifest-path source/cargo/Cargo.toml > /dev/null
+          cargo --config source/cargo/config.toml fmt --manifest-path source/cargo/Cargo.toml --all --check
       - name: Initialize native MSVC linker environment
         if: matrix.os == 'windows-latest'
         uses: ilammy/msvc-dev-cmd@v1
@@ -215,7 +215,7 @@ jobs:
       - name: Check explicit MSVC linker selection
         if: matrix.os == 'windows-latest'
         shell: bash
-        run: bash src/ci/build.sh --toolchain-check
+        run: bash source/packaging/build.sh --toolchain-check
       - name: Full repository validation and host shell compatibility
         shell: bash
         run: bash ci/run.sh validate
@@ -309,19 +309,19 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: validation-evidence
-          path: build/validation
+          path: build/results/evidence/validation
           if-no-files-found: warn
       - uses: actions/upload-artifact@v7
         with:
           name: release-plan
-          path: build/tmp/releases/plan.json
+          path: build/temp/work/releases/plan.json
           if-no-files-found: error
       - name: Transfer verified accepted distributions
         if: steps.context.outputs.accepted_available == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: accepted-distributions
-          path: build/accepted-distributions
+          path: build/temp/staging/accepted-distributions
           include-hidden-files: true
           if-no-files-found: error
       - name: Transfer verified accepted logs
@@ -329,7 +329,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: accepted-logs
-          path: build/accepted-logs
+          path: build/results/evidence/accepted-logs
           if-no-files-found: error
 
   images:
@@ -353,7 +353,7 @@ jobs:
         if: inputs.cache_policy != 'Rebuild images and outputs'
         uses: actions/cache/restore@v4
         with:
-          path: build/images/${{ matrix.name }}
+          path: build/results/builds/images/${{ matrix.name }}
           key: ci-image-${{ matrix.artifact }}
       - name: Build and export image
         if: steps.image-cache.outputs.cache-hit != 'true'
@@ -367,12 +367,12 @@ jobs:
         if: steps.image-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: build/images/${{ matrix.name }}
+          path: build/results/builds/images/${{ matrix.name }}
           key: ci-image-${{ matrix.artifact }}
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
-          path: build/images/${{ matrix.name }}
+          path: build/results/builds/images/${{ matrix.name }}
           retention-days: 1
           if-no-files-found: error
 
@@ -402,13 +402,13 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: accepted-distributions
-          path: build/accepted-distributions
+          path: build/temp/staging/accepted-distributions
       - name: Download verified accepted logs
         if: matrix.accepted
         uses: actions/download-artifact@v8
         with:
           name: accepted-logs
-          path: build/accepted-logs
+          path: build/results/evidence/accepted-logs
       - id: prepared
         env:
           GH_TOKEN: ${{ github.token }}
@@ -418,7 +418,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: ${{ matrix.image_artifact }}
-          path: build/selected-image
+          path: build/temp/staging/selected-image
       - name: Set up native MSVC
         if: steps.prepared.outputs.reused != 'true' && matrix.msvc_arch != ''
         uses: ilammy/msvc-dev-cmd@v1
@@ -442,18 +442,18 @@ jobs:
       - name: Package selected distribution
         run: bash ci/run.sh distribution-package
         if: steps.prepared.outputs.reused != 'true'
-      - run: bash ci/run.sh release-cli verify build/artifacts
+      - run: bash ci/run.sh release-cli verify build/results/builds/artifacts
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
-          path: build/artifacts
+          path: build/results/builds/artifacts
           include-hidden-files: true
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: build-logs-${{ matrix.source_sha }}-${{ matrix.name }}
-          path: build/logs
+          path: build/debug/logs
 
   repository:
     name: Build / Repository
@@ -470,11 +470,11 @@ jobs:
       - name: Generate repository content
         run: bash ci/run.sh repo-build
       - name: Archive publication tree preserving file modes
-        run: tar -cf build/repository.tar -C build/repo .
+        run: tar -cf build/results/repo/repository.tar -C build/results/repo/main .
       - uses: actions/upload-artifact@v7
         with:
           name: repository
-          path: build/repository.tar
+          path: build/results/repo/repository.tar
           include-hidden-files: true
           if-no-files-found: error
 
@@ -497,7 +497,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: pages-preview
-          path: build/pages
+          path: build/results/pages
           if-no-files-found: error
 
   release:
@@ -519,29 +519,29 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           pattern: distribution-*
-          path: build/distributions
+          path: build/temp/staging/distributions
       - uses: actions/download-artifact@v8
         if: needs.validation-receipt.result != 'success'
         with:
           name: release-plan
-          path: build/tmp/releases
+          path: build/temp/work/releases
       - uses: actions/download-artifact@v8
         if: needs.validation-receipt.result == 'success'
         with:
           name: accepted-release-plan
-          path: build/tmp/accepted
+          path: build/temp/work/accepted
       - name: Evidence / Select accepted release plan
         if: needs.validation-receipt.result == 'success'
         run: |
-          mkdir -p build/tmp/releases
-          cp build/tmp/accepted/accepted-plan.json build/tmp/releases/plan.json
+          mkdir -p build/temp/work/releases
+          cp build/temp/work/accepted/accepted-plan.json build/temp/work/releases/plan.json
       - run: bash ci/run.sh release-build
         env:
           GH_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@v7
         with:
           name: release
-          path: build/releases
+          path: build/results/releases
           include-hidden-files: true
           if-no-files-found: error
 
@@ -568,7 +568,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: release-plan
-          path: build/tmp/releases
+          path: build/temp/work/releases
       - name: Fetch tested objects without executing proposed controller code
         env:
           GH_TOKEN: ${{ github.token }}
@@ -576,11 +576,11 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           pattern: distribution-*
-          path: build/distributions
+          path: build/temp/staging/distributions
       - uses: actions/download-artifact@v8
         with:
           pattern: build-logs-*
-          path: build/validation-logs
+          path: build/results/evidence/validation-logs
       - run: bash ci/run.sh receipts collect
       - run: bash ci/run.sh receipts report
         env:
@@ -588,14 +588,14 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: validation-receipt
-          path: build/receipts/receipt.json
+          path: build/results/evidence/receipts/receipt.json
           retention-days: 30
           if-no-files-found: error
       - name: Evidence / Store accepted release plan
         uses: actions/upload-artifact@v7
         with:
           name: accepted-release-plan
-          path: build/receipts/accepted-plan.json
+          path: build/results/evidence/receipts/accepted-plan.json
           if-no-files-found: error
       - run: bash ci/run.sh receipts accepted-check
         env:
@@ -617,7 +617,7 @@ jobs:
         if: needs.validate.result == 'success'
         with:
           name: release-plan
-          path: build/tmp/releases
+          path: build/temp/work/releases
       - name: Gate / Selected stages and policies
         env:
           RESULTS: >-
@@ -704,10 +704,10 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: pages-preview
-          path: build/pages
+          path: build/results/pages
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: build/pages
+          path: build/results/pages
       - id: deployment
         uses: actions/deploy-pages@v5
 
@@ -738,7 +738,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: release
-          path: build/releases
+          path: build/results/releases
       - name: Publish selected release
         env:
           GH_TOKEN: ${{ github.token }}

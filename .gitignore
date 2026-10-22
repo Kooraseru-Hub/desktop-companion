@@ -1,13 +1,13 @@
 /build/
-/src/target/
+/source/target/
 # Personal test assets and rendered captures stay local.
 *.vrm
 *.vrma
 
 # Original animation generated from the tracked idle source.
-!/src/assets/idle.vrma
+!/assets/animations/idle.vrma
 # CC0 walking clip; provenance is recorded alongside it.
-!/src/assets/walk.vrma
+!/assets/animations/walk.vrma
 
 # Infrastructure caches and local tooling.
 /.cache/
@@ -22,4 +22,4 @@ __pycache__/
 *.code-workspace
 /AGENTS.md
 /.actrc
-/src/cargo/target/
+/source/cargo/target/

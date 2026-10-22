@@ -173,7 +173,7 @@ local function fixture(): (Client.API, State)
 end
 
 local function prepare(version: string, payload: string?): (string, C.Value)
-	local root = "build/tests/publication/" .. version
+	local root = "build/temp/tests/publication/" .. version
 	Files.Reset(root)
 	Fs.writeFile(root .. "/notes.md", "## What's Changed\n\nFixture changes.\n")
 	local files = {}

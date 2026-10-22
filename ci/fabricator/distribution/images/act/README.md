@@ -12,8 +12,8 @@ executor is a development tool, not a project release package.
 For Windows ARM64:
 
 ```sh
-docker build -f ci/fabricator/distribution/images/act/Dockerfile --output type=local,dest=build/tools/act .
-build/tools/act/act.exe push
+docker build -f ci/fabricator/distribution/images/act/Dockerfile --output type=local,dest=build/temp/tools/act .
+build/temp/tools/act/act.exe push
 ```
 
 Set `TARGET_OS` and `TARGET_ARCH` build arguments for other hosts. The output name

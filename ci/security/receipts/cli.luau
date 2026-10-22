@@ -66,10 +66,10 @@ local function parent(path: string): string
 end
 
 local function storeCollection(arguments: { string })
-	local plan = D.Read(arguments[2] or "build/tmp/releases/plan.json")
-	local context = D.Get(plan, "context") or D.Read("build/tmp/receipts/context.json")
-	local distributions, logs = arguments[3] or "build/distributions", arguments[4] or "build/validation-logs"
-	local destination = arguments[5] or "build/receipts"
+	local plan = D.Read(arguments[2] or "build/temp/work/releases/plan.json")
+	local context = D.Get(plan, "context") or D.Read("build/temp/work/receipts/context.json")
+	local distributions, logs = arguments[3] or "build/temp/staging/distributions", arguments[4] or "build/results/evidence/validation-logs"
+	local destination = arguments[5] or "build/results/evidence/receipts"
 	local receipt = Collection.Collect(plan, distributions, logs, context)
 	Collection.Bundle(destination .. "/bundle", receipt, distributions, logs)
 	Commands.Run("tar", { "-czf", destination .. "/bundle.tar.gz", "-C", destination .. "/bundle", "." })
@@ -139,7 +139,7 @@ function Receipts.Authorize()
 		diagnostic = localRun or (dispatch and Request.Diagnostic(controls)),
 		event = Process.env.GITHUB_EVENT_NAME or "local",
 	})
-	D.Write("build/tmp/receipts/context.json", context)
+	D.Write("build/temp/work/receipts/context.json", context)
 	Outputs.Write(Process.env.GITHUB_ENV, {
 		CI_TESTED_SHA = tested,
 		CI_VALIDATION_REQUESTED = tostring(D.Get(context, "requested")),
@@ -149,8 +149,8 @@ function Receipts.Authorize()
 end
 
 function Receipts.Plan()
-	local context = D.Read("build/tmp/receipts/context.json")
-	local plan = D.Set(D.Read("build/tmp/releases/plan.json"), "context", context)
+	local context = D.Read("build/temp/work/receipts/context.json")
+	local plan = D.Set(D.Read("build/temp/work/releases/plan.json"), "context", context)
 	plan = D.Set(plan, "tested_sha", D.Required(context, "tested_sha"))
 	local controls = D.Required(context, "controls")
 	local localRun = D.Get(context, "local") == true
@@ -158,7 +158,7 @@ function Receipts.Plan()
 		local pr = D.Required(context, "pr")
 		local discovered = Hosted.Discover(plan, if D.Number(pr, "number") > 0 then pr else nil, true)
 		plan = discovered.Plan
-		D.Write("build/receipts/rejected-staging.json", D.From(discovered.Rejected))
+		D.Write("build/results/evidence/receipts/rejected-staging.json", D.From(discovered.Rejected))
 	end
 	local builds = D.Items(plan, "builds")
 	local complete, anyAccepted = true, false
@@ -227,12 +227,12 @@ function Receipts.Plan()
 	plan = D.Set(plan, "local_executing", #executing)
 	if localRun then
 		D.Write(
-			"build/validation/local-coverage.json",
+			"build/results/evidence/validation/local-coverage.json",
 			C.Object({ skipped = C.Array(skipped), executing = #executing })
 		)
 	end
-	D.Write("build/tmp/releases/plan.json", plan)
-	local outputs = D.Read("build/tmp/releases/outputs.json")
+	D.Write("build/temp/work/releases/plan.json", plan)
+	local outputs = D.Read("build/temp/work/releases/outputs.json")
 	local fields: { [string]: C.Value } = {
 		images_enabled = tostring(#images > 0),
 		image_matrix = assert(C.Encode(C.Object({ include = C.Array(images) }))),
@@ -248,7 +248,7 @@ function Receipts.Plan()
 	for key, value in fields do
 		outputs = D.Set(outputs, key, value)
 	end
-	D.Write("build/tmp/releases/outputs.json", outputs)
+	D.Write("build/temp/work/releases/outputs.json", outputs)
 end
 
 function Receipts.Execution()
@@ -259,7 +259,7 @@ function Receipts.Execution()
 	local arch = if Process.arch == "aarch64" then "arm64" else "x64"
 	local execution: C.Value = C.Object({ kind = "native", os = os, arch = arch })
 	if Json.Truthy(D.Get(spec, "image")) then
-		local image = D.Read("build/selected-image/image.json")
+		local image = D.Read("build/temp/staging/selected-image/image.json")
 		assert(
 			D.Text(image, "id"):match("^sha256:[a-f0-9]+$")
 				and #D.Text(image, "id") == 71
@@ -272,12 +272,12 @@ function Receipts.Execution()
 			arch = if D.Text(spec, "platform"):match("arm64$") then "arm64" else "x64",
 			host_os = os,
 			host_arch = arch,
-			image_archive_sha256 = Serde.hash("sha256", Fs.readFile("build/selected-image/image.tar")),
+			image_archive_sha256 = Serde.hash("sha256", Fs.readFile("build/temp/staging/selected-image/image.tar")),
 			image_record = image,
 		})
 	end
 	local probes: { C.Value } = {}
-	for _, file in Bundles.Manifest("build/logs").items do
+	for _, file in Bundles.Manifest("build/debug/logs").items do
 		if D.Text(file, "path"):match("^probe%-%d+%.log$") then
 			table.insert(probes, file)
 		end
@@ -290,11 +290,11 @@ function Receipts.Execution()
 	fields.controller_sha = Process.env.GITHUB_SHA or "local"
 	fields.execution = execution
 	fields.resolved_fingerprint = C.Hash(C.Object({ inputs = D.Required(spec, "fingerprint"), execution = execution }))
-	D.Write("build/tmp/releases/execution.json", C.Object(fields))
+	D.Write("build/temp/work/releases/execution.json", C.Object(fields))
 end
 
 function Receipts.Report()
-	local plan = D.Read("build/tmp/releases/plan.json")
+	local plan = D.Read("build/temp/work/releases/plan.json")
 	local context = D.Required(plan, "context")
 	assert(
 		Process.env.ACT ~= "true"
@@ -304,7 +304,7 @@ function Receipts.Report()
 			and GitHub.IsAdmin(GitHub.Actor()),
 		"trusted admin source workflow required"
 	)
-	local envelope = D.Read("build/receipts/receipt.json")
+	local envelope = D.Read("build/results/evidence/receipts/receipt.json")
 	local receipt = D.Set(D.Required(envelope, "receipt"), "comparison", C.Array({}))
 	Hosted.FreshPR(receipt)
 	envelope = D.Set(envelope, "receipt", receipt)
@@ -318,10 +318,10 @@ function Receipts.Report()
 			bootstrap = if D.Get(context, "bootstrap") == true then true else C.Missing,
 		})
 	)
-	D.Write("build/receipts/receipt.json", envelope)
-	local release = Hosted.Upload(envelope, "build/receipts/bundle.tar.gz")
+	D.Write("build/results/evidence/receipts/receipt.json", envelope)
+	local release = Hosted.Upload(envelope, "build/results/evidence/receipts/bundle.tar.gz")
 	D.Write(
-		"build/receipts/acceptance.json",
+		"build/results/evidence/receipts/acceptance.json",
 		C.Object({ release_id = D.Required(release, "id"), differences = C.Array({}) })
 	)
 	local archive: C.Value? = nil
@@ -356,7 +356,7 @@ function Receipts.Report()
 		end
 		table.insert(builds, entry)
 	end
-	D.Write("build/receipts/accepted-plan.json", D.Set(plan, "builds", C.Array(builds)))
+	D.Write("build/results/evidence/receipts/accepted-plan.json", D.Set(plan, "builds", C.Array(builds)))
 end
 
 function Receipts.Run(provided: { string }?)
@@ -388,8 +388,8 @@ function Receipts.Run(provided: { string }?)
 		}))) .. "\n")
 	elseif operation == "collect-act" then
 		Collection.Clean()
-		local store = args[2] or "build/cache/act-artifacts/1"
-		local extracted = "build/tmp/receipts/act/" .. Native.UUID()
+		local store = args[2] or "build/temp/cache/act-artifacts/1"
+		local extracted = "build/temp/work/receipts/act/" .. Native.UUID()
 		local function extract(name: string, destination: string)
 			local directory = store .. "/" .. Shape.Relative(name)
 			local archives: { string } = {}
@@ -446,12 +446,12 @@ function Receipts.Run(provided: { string }?)
 			planFile,
 			extracted .. "/distributions",
 			extracted .. "/logs",
-			args[3] or "build/receipts",
+			args[3] or "build/results/evidence/receipts",
 		})
 	elseif operation == "report" then
 		Receipts.Report()
 	elseif operation == "accepted-check" then
-		local envelope = D.Read("build/receipts/receipt.json")
+		local envelope = D.Read("build/results/evidence/receipts/receipt.json")
 		local receipt = D.Required(envelope, "receipt")
 		Hosted.FreshPR(receipt)
 		if D.Get(receipt, "diagnostic") == true then
@@ -472,7 +472,7 @@ function Receipts.Run(provided: { string }?)
 			"Independent admin validation completed; receipt retained in validation-receipt artifact."
 		)
 	elseif operation == "verify-pr" then
-		local plan = D.Read("build/tmp/releases/plan.json")
+		local plan = D.Read("build/temp/work/releases/plan.json")
 		local before = D.Required(D.Required(plan, "context"), "pr")
 		local pr = Hosted.CurrentPR(D.Number(before, "number"))
 		assert(D.Equal(pr, before), "PR changed")
@@ -487,7 +487,7 @@ function Receipts.Run(provided: { string }?)
 		)
 		assert(complete, "waiting for independent admin validation")
 	elseif operation == "check-ready" then
-		local plan = D.Read("build/tmp/releases/plan.json")
+		local plan = D.Read("build/temp/work/releases/plan.json")
 		local context = D.Required(plan, "context")
 		if D.Get(context, "local") ~= true and D.Get(context, "requested") ~= true then
 			for _, entry in D.Items(plan, "builds") do
@@ -510,7 +510,7 @@ function Receipts.Run(provided: { string }?)
 			fetch(D.Text(pr, "head_sha"), (Commands.Run("gh", { "auth", "token" }):gsub("%s+$", "")))
 		end
 		D.Write(
-			args[3] or "build/tmp/receipts/event.json",
+			args[3] or "build/temp/work/receipts/event.json",
 			C.Object({
 				inputs = C.Object({ operation = "Build", pull_request = "#" .. D.Number(pr, "number") }),
 				receipt_context = pr,
@@ -597,7 +597,7 @@ function Receipts.Run(provided: { string }?)
 		Process.env.CI_TESTED_SHA = previous.CI_TESTED_SHA
 		Process.env.CI_RECEIPT_PR = previous.CI_RECEIPT_PR
 		assert(ok, tostring(failure))
-		local plan = D.Read("build/tmp/releases/plan.json")
+		local plan = D.Read("build/temp/work/releases/plan.json")
 		assert(
 			#Hosted.Discover(plan, pr).Accepted == #D.Items(plan, "builds"),
 			"all targets require accepted admin validation"

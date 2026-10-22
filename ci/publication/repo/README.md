@@ -4,7 +4,7 @@
 CI configuration and source-run context; `Generate(config, publication)` accepts
 those values explicitly. Requiring the module does not generate files or log.
 
-Generation resets `build/repo`, copies selected source inputs while excluding
+Generation resets `build/results/repo/main`, copies selected source inputs while excluding
 nested Git/build state, overlays `templates/`, and adds optional root licensing
 files. `publication.json` records the source commit and repository identity.
 Templates are editable source; generated copies are disposable output.

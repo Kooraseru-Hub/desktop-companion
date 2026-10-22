@@ -22,9 +22,9 @@ function ValidateReleases.Run()
 		local source = Process.exec("git", { "rev-parse", "HEAD" })
 
 		assert(source.ok, "cannot resolve trusted source controller")
-		Fs.writeDir("build/tmp/releases")
+		Fs.writeDir("build/temp/work/releases")
 		Fs.writeFile(
-			"build/tmp/releases/validation.json",
+			"build/temp/work/releases/validation.json",
 			Serde.encode("json", {
 				versions = document,
 				source_tip = source.stdout:gsub("%s+$", ""),

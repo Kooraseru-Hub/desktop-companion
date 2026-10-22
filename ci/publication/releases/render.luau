@@ -259,7 +259,7 @@ function Render.Assemble(plan: C.Value, options: AssemblyOptions?)
 	for _, selection in D.Items(plan, "selections") do
 		local version, sha = D.Text(selection, "version"), D.Text(selection, "source_sha")
 		Versions.Parse(version)
-		local root = "build/releases/" .. version
+		local root = "build/results/releases/" .. version
 		Files.Reset(root)
 		Fs.writeDir(root .. "/packages")
 		local targets: { C.Value } = {}
@@ -271,9 +271,9 @@ function Render.Assemble(plan: C.Value, options: AssemblyOptions?)
 			local name = Shape.Relative(D.Text(entry, "name"))
 			local artifact = Shape.Relative(D.Text(entry, "artifact"))
 			if #D.Items(plan, "builds") == 1 then
-				Bundles.Normalize("build/distributions", artifact, "provenance.json")
+				Bundles.Normalize("build/temp/staging/distributions", artifact, "provenance.json")
 			end
-			local input = "build/distributions/" .. artifact
+			local input = "build/temp/staging/distributions/" .. artifact
 			local verified = Distributions.Verify(input, entry)
 			Files.Copy(input, root .. "/packages/" .. name)
 			local contract: { [string]: C.Value } = {}

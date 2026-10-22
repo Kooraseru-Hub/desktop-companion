@@ -43,9 +43,9 @@ function Pages.Run()
 	local config = Config.Read()
 
 	assert(config.pages.enabled, "Pages generation is disabled")
-	Files.Reset("build/pages")
-	render("ci/publication/pages/templates", "build/pages", config.pages.title)
-	assert(Fs.isFile("build/pages/index.html"), "Pages requires an index page")
+	Files.Reset("build/results/pages")
+	render("ci/publication/pages/templates", "build/results/pages", config.pages.title)
+	assert(Fs.isFile("build/results/pages/index.html"), "Pages requires an index page")
 end
 
 return Pages

@@ -177,7 +177,7 @@ local function execute(input: Input): boolean
 		local sha = source.Commits.merge
 		local version = "9.8.7-pre.6"
 		local artifact = "distribution-" .. sha .. "-fixture"
-		local inputRoot = "build/distributions/" .. artifact
+		local inputRoot = "build/temp/staging/distributions/" .. artifact
 		Files.Reset(inputRoot)
 		local fingerprint = Serde.hash("sha256", "assembly fixture")
 		D.Write(
@@ -237,7 +237,7 @@ local function execute(input: Input): boolean
 				end,
 			}
 			Render.Assemble(plan, options)
-			local root = "build/releases/" .. version
+			local root = "build/results/releases/" .. version
 			local before = Fs.readFile(root .. "/release.json")
 			assert(not before:find("release_id", 1, true))
 			assert(#D.Items(D.Read(root .. "/release.json"), "assets") == 1)
@@ -253,7 +253,7 @@ local function execute(input: Input): boolean
 		return true
 	elseif input.Kind == "provenance" then
 		local scenario = assert(input.Scenario)
-		local root = "build/tests/provenance"
+		local root = "build/temp/tests/provenance"
 		Files.Reset(root)
 		local source = string.rep("a", 40)
 		local fingerprint = Serde.hash("sha256", "inputs")

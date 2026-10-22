@@ -611,13 +611,13 @@
           "use": "relative",
           "prefix": "build/",
           "not_values": [
-            "build/artifacts",
-            "build/manifest.json",
-            "build/distribution.tar.gz",
-            "build/provenance.json"
+            "build/results/builds/artifacts",
+            "build/results/builds/manifest.json",
+            "build/results/builds/local.tar.gz",
+            "build/results/builds/provenance.json"
           ],
           "reject_patterns": [
-            "^build/artifacts/"
+            "^build/results/builds/artifacts/"
           ]
         },
         {
@@ -1219,7 +1219,7 @@
   },
   "artifacts": {
     "cases": {
-      "root": "build/tests/artifacts",
+      "root": "build/temp/tests/artifacts",
       "baseline": {
         "files": {
           "example.txt": "original"
@@ -1432,7 +1432,7 @@
       "ci/publication/repo",
       "ci/publication/pages",
       "ci/publication/releases",
-      "src",
+      "source",
       ".gitignore"
     ],
     "documents": [
@@ -1453,8 +1453,10 @@
     "root_directories": [
       "config",
       "rules",
-      "src",
-      "ci"
+      "source",
+      "ci",
+      "plugins",
+      "assets"
     ]
   }
 }

@@ -15,7 +15,7 @@ function ReleaseBuild.Run()
 	local config = Config.Read()
 
 	assert(config.release.enabled, "release generation is disabled")
-	Render.Assemble(Documents.Read("build/tmp/releases/plan.json"))
+	Render.Assemble(Documents.Read("build/temp/work/releases/plan.json"))
 end
 
 return ReleaseBuild

@@ -8,7 +8,7 @@ import zipfile
 
 source = Path(__file__).resolve().parent
 repository = source.parents[2]
-output = repository / "build" / "tools" / "editor-bridge.vsix"
+output = repository / "build" / "temp" / "tools" / "editor-bridge.vsix"
 output.parent.mkdir(parents=True, exist_ok=True)
 manifest = json.loads((source / "package.json").read_text(encoding="utf-8"))
 xml = f'''<?xml version="1.0" encoding="utf-8"?>

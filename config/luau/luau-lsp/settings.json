@@ -14,8 +14,9 @@
   "stylua.configPath": "config/luau/stylua/.stylua.toml",
   "luau-lsp.server.baseLuaurc": "config/luau/.luaurc",
   "rust-analyzer.linkedProjects": [
-    "src/cargo/Cargo.toml"
+    "source/cargo/Cargo.toml"
   ],
   "rust-analyzer.check.command": "clippy",
-  "cmake.sourceDirectory": "${workspaceFolder}/src/plasma"
+  "cmake.sourceDirectory": "${workspaceFolder}/source/platform/linux/plasma",
+  "rust-analyzer.cargo.configPath": "source/cargo/config.toml"
 }

@@ -2,10 +2,10 @@
 set -euo pipefail
 bash ci/run.sh access-require-publication
 
-mkdir -p build/repo
-tar -xf build/repository.tar -C build/repo
+mkdir -p build/results/repo/main
+tar -xf build/results/repo/repository.tar -C build/results/repo/main
 bash ci/run.sh repo-verify
-cd build/repo
+cd build/results/repo/main
 git init --initial-branch=main
 git config user.name "github-actions[bot]"
 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

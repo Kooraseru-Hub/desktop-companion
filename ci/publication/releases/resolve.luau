@@ -27,7 +27,7 @@ function ResolveReleases.Run()
 		assert(headResult.ok, "cannot resolve controller commit")
 		local head = headResult.stdout:gsub("%s+$", "")
 		local tested = Process.env.CI_TESTED_SHA or head
-		Fs.writeDir("build/tmp/releases")
+		Fs.writeDir("build/temp/work/releases")
 		local releasing = config.release.enabled and (Process.env.CI_RECEIPT_PR or "0") == "0"
 		local versions = if releasing
 			then Serde.decode("toml", Fs.readFile("ci/publication/releases/versions.toml"))
@@ -101,7 +101,7 @@ function ResolveReleases.Run()
 			end
 		end
 		Fs.writeFile(
-			"build/tmp/releases/inputs.json",
+			"build/temp/work/releases/inputs.json",
 			Serde.encode("json", {
 				controller_sha = head,
 				builds = builds,

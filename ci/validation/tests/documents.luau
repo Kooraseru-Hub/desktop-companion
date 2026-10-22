@@ -30,7 +30,7 @@ local function execute(kind: string): boolean
 			not pcall(
 				Native.Call,
 				"keygen",
-				{ path = Process.cwd .. "/build/forbidden-signing-key.pem", workspace = Process.cwd }
+				{ path = Process.cwd .. "/build/temp/tests/forbidden-signing-key.pem", workspace = Process.cwd }
 			)
 		)
 	elseif kind == "client" then

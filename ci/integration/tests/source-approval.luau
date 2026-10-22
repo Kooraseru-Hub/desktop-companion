@@ -18,7 +18,7 @@ function SourceApprovalTests.Run()
 	local document = Rules.Entries(Serde.decode("json", Fs.readFile("ci/integration/ruleset.json")))
 	local definition = Rules.Entries(document.sourceApproval)
 	local baseline = Rules.Entries(definition.baseline)
-	local root = "build/tests/source-approval"
+	local root = "build/temp/tests/source-approval"
 	Files.Reset(root)
 	local success, failure = pcall(function()
 		for _, raw in Rules.Array(definition.cases) do

@@ -75,7 +75,7 @@ local definition: Test.Definition<Input, boolean> = {
 			["Input"] = {
 				["patch"] = {
 					["build.package_paths"] = {
-						"src",
+						"source",
 					},
 				},
 			},
@@ -165,7 +165,7 @@ local definition: Test.Definition<Input, boolean> = {
 			["Input"] = {
 				["patch"] = {
 					["build.package_paths"] = {
-						"build/artifacts",
+						"build/results/builds/artifacts",
 					},
 				},
 			},
@@ -189,7 +189,7 @@ local definition: Test.Definition<Input, boolean> = {
 			["Input"] = {
 				["patch"] = {
 					["build.package_paths"] = {
-						"build/manifest.json",
+						"build/results/builds/manifest.json",
 					},
 				},
 			},
@@ -410,7 +410,7 @@ local definition: Test.Definition<Input, boolean> = {
 			["Input"] = {
 				["patch"] = {
 					["build.package_paths"] = {
-						"build/provenance.json",
+						"build/results/builds/provenance.json",
 					},
 				},
 			},
@@ -442,9 +442,9 @@ local definition: Test.Definition<Input, boolean> = {
 			["Compare"] = Test.Equal,
 		},
 		{
-			["Name"] = "Path src/../secret",
+			["Name"] = "Path source/../secret",
 			["Input"] = {
-				["Path"] = "src/../secret",
+				["Path"] = "source/../secret",
 			},
 			["Expected"] = false,
 			["Compare"] = Test.Equal,
@@ -458,9 +458,9 @@ local definition: Test.Definition<Input, boolean> = {
 			["Compare"] = Test.Equal,
 		},
 		{
-			["Name"] = "Path src",
+			["Name"] = "Path source",
 			["Input"] = {
-				["Path"] = "src",
+				["Path"] = "source",
 			},
 			["Expected"] = true,
 			["Compare"] = Test.Equal,
@@ -474,9 +474,9 @@ local definition: Test.Definition<Input, boolean> = {
 			["Compare"] = Test.Equal,
 		},
 		{
-			["Name"] = "Path build/artifacts/package.zip",
+			["Name"] = "Path build/results/builds/artifacts/package.zip",
 			["Input"] = {
-				["Path"] = "build/artifacts/package.zip",
+				["Path"] = "build/results/builds/artifacts/package.zip",
 			},
 			["Expected"] = true,
 			["Compare"] = Test.Equal,

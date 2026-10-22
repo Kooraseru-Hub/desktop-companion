@@ -31,13 +31,13 @@
             "g++",
             "ci/fabricator/tests/smoke.cpp",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -76,13 +76,13 @@
             "g++",
             "ci/fabricator/tests/smoke.cpp",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -121,13 +121,13 @@
             "clang++",
             "ci/fabricator/tests/smoke.cpp",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -166,13 +166,13 @@
             "clang++",
             "ci/fabricator/tests/smoke.cpp",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -208,13 +208,13 @@
             "rustc",
             "ci/fabricator/tests/smoke.rs",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -250,13 +250,13 @@
             "rustc",
             "ci/fabricator/tests/smoke.rs",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -295,13 +295,13 @@
             "g++",
             "ci/fabricator/tests/smoke.cpp",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -340,13 +340,13 @@
             "g++",
             "ci/fabricator/tests/smoke.cpp",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -385,13 +385,13 @@
             "clang++",
             "ci/fabricator/tests/smoke.cpp",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -430,13 +430,13 @@
             "clang++",
             "ci/fabricator/tests/smoke.cpp",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -472,13 +472,13 @@
             "rustc",
             "ci/fabricator/tests/smoke.rs",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -514,13 +514,13 @@
             "rustc",
             "ci/fabricator/tests/smoke.rs",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -560,7 +560,7 @@
             "x86_64-w64-mingw32-g++",
             "ci/fabricator/tests/smoke.cpp",
             "-o",
-            "build/toolchain-smoke.exe"
+            "build/temp/toolchain-smoke.exe"
           ],
           "code": 0
         }
@@ -599,7 +599,7 @@
             "x86_64-w64-mingw32-g++",
             "ci/fabricator/tests/smoke.cpp",
             "-o",
-            "build/toolchain-smoke.exe"
+            "build/temp/toolchain-smoke.exe"
           ],
           "code": 0
         }
@@ -637,13 +637,13 @@
             "g++",
             "ci/fabricator/tests/smoke.cpp",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -682,13 +682,13 @@
             "g++",
             "ci/fabricator/tests/smoke.cpp",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -727,13 +727,13 @@
             "clang++",
             "ci/fabricator/tests/smoke.cpp",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -772,13 +772,13 @@
             "clang++",
             "ci/fabricator/tests/smoke.cpp",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -817,13 +817,13 @@
             "g++",
             "ci/fabricator/tests/smoke.cpp",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -862,13 +862,13 @@
             "g++",
             "ci/fabricator/tests/smoke.cpp",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -907,13 +907,13 @@
             "clang++",
             "ci/fabricator/tests/smoke.cpp",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -952,13 +952,13 @@
             "clang++",
             "ci/fabricator/tests/smoke.cpp",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -997,13 +997,13 @@
             "g++",
             "ci/fabricator/tests/smoke.cpp",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -1042,13 +1042,13 @@
             "clang++",
             "ci/fabricator/tests/smoke.cpp",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -1079,14 +1079,14 @@
             "/nologo",
             "/EHsc",
             "ci/fabricator/tests/smoke.cpp",
-            "/Fobuild/toolchain-smoke.obj",
-            "/Febuild/toolchain-smoke.exe"
+            "/Fobuild/temp/toolchain-smoke.obj",
+            "/Febuild/temp/toolchain-smoke.exe"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke.exe"
+            "build/temp/toolchain-smoke.exe"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -1123,13 +1123,13 @@
             "rustc",
             "ci/fabricator/tests/smoke.rs",
             "-o",
-            "build/toolchain-smoke.exe"
+            "build/temp/toolchain-smoke.exe"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke.exe"
+            "build/temp/toolchain-smoke.exe"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -1160,14 +1160,14 @@
             "/nologo",
             "/EHsc",
             "ci/fabricator/tests/smoke.cpp",
-            "/Fobuild/toolchain-smoke.obj",
-            "/Febuild/toolchain-smoke.exe"
+            "/Fobuild/temp/toolchain-smoke.obj",
+            "/Febuild/temp/toolchain-smoke.exe"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke.exe"
+            "build/temp/toolchain-smoke.exe"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -1204,13 +1204,13 @@
             "rustc",
             "ci/fabricator/tests/smoke.rs",
             "-o",
-            "build/toolchain-smoke.exe"
+            "build/temp/toolchain-smoke.exe"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke.exe"
+            "build/temp/toolchain-smoke.exe"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -1249,13 +1249,13 @@
             "clang++",
             "ci/fabricator/tests/smoke.cpp",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -1291,13 +1291,13 @@
             "rustc",
             "ci/fabricator/tests/smoke.rs",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -1336,13 +1336,13 @@
             "clang++",
             "ci/fabricator/tests/smoke.cpp",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"
@@ -1378,13 +1378,13 @@
             "rustc",
             "ci/fabricator/tests/smoke.rs",
             "-o",
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0
         },
         {
           "argv": [
-            "build/toolchain-smoke"
+            "build/temp/toolchain-smoke"
           ],
           "code": 0,
           "stdout_contains": "toolchain ready"

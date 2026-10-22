@@ -62,7 +62,7 @@ build fingerprints, execution evidence and manifest checksums. Verified admin
 source pushes or manual requests permit missing builds to execute. Publication
 continues to require protected hosted source execution and fresh controller inputs.
 
-Output lives under `build/releases/<version>/`. Only packaged native executables
+Output lives under `build/results/releases/<version>/`. Only packaged native executables
 and scripts with a shebang are uploaded to GitHub Releases. Libraries, reports,
 metadata, receipts and package archives remain internal workflow artifacts.
 Without executables, GitHub's automatic source archives are the only downloads.

@@ -64,7 +64,7 @@ function RequestTests.Run()
 		assert(Request.Diagnostic(Request.Normalize(inputs)), "partial selection must be diagnostic")
 	end
 
-	local root = "build/tests/request"
+	local root = "build/temp/tests/request"
 	Files.Reset(root)
 	local success, failure = pcall(function()
 		local event = root .. "/event.json"

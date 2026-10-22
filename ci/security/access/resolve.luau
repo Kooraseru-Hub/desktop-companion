@@ -23,7 +23,7 @@ function ResolveAccess.Run()
 
 	Receipts.Plan()
 
-	local matrices = Serde.decode("json", Fs.readFile("build/tmp/releases/outputs.json")) :: { [string]: string }
+	local matrices = Serde.decode("json", Fs.readFile("build/temp/work/releases/outputs.json")) :: { [string]: string }
 	local canPublish = Policy.CanPublish(Context.Read(Process.env))
 	local values = {
 		publish = tostring(canPublish),

@@ -24,7 +24,7 @@ end
 
 function VerifyRepository.Run()
 	VerifyRepository.Check(
-		Serde.decode("json", Fs.readFile("build/repo/publication.json")),
+		Serde.decode("json", Fs.readFile("build/results/repo/main/publication.json")),
 		Process.env.GITHUB_SHA,
 		Process.env.GITHUB_REPOSITORY
 	)

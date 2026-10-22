@@ -20,7 +20,7 @@ export type Publication = {
 
 --# Constants
 
-local OUTPUT_ROOT = "build/repo"
+local OUTPUT_ROOT = "build/results/repo/main"
 local TEMPLATE_ROOT = "ci/publication/repo/templates"
 local OPTIONAL_FILES = { "LICENSE", "CITATION.cff" }
 
@@ -53,7 +53,7 @@ end
 --# Functions
 
 -- The caller supplies validated configuration and the source-run identity.
--- All generated files belong to build/repo; templates override copied input names.
+-- All generated files belong to build/results/repo/main; templates override copied input names.
 function Repository.Generate(config: Config.Config, publication: Publication): string
 	assert(config.repository.enabled, "repository generation is disabled")
 

@@ -11,7 +11,7 @@
 [repository]
 enabled = true
 publish = false
-include = ["src"]
+include = ["source", "plugins", "assets"]
 
 
 # Documentation
@@ -33,4 +33,4 @@ enabled = true
 publish = false
 
 
-# Application build and environment selections live in src/build.toml.
+# Application build and environment selections live in source/build.toml.

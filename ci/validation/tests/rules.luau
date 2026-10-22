@@ -17,7 +17,7 @@ type Input = { Document: unknown, Value: unknown }
 --# Helpers
 
 local function validate(input: Input): boolean
-	local root = "build/tests/rules"
+	local root = "build/temp/tests/rules"
 	Files.Reset(root)
 	local success = pcall(function()
 		local path = root .. "/document.json"
