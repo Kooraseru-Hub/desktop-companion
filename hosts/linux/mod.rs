@@ -1,0 +1,64 @@
+//! Linux application integration and native Wayland/Plasma coordination.
+
+pub(crate) mod cursor;
+mod frame;
+pub(crate) mod present;
+mod session;
+
+use crate::app::{
+    self, animation,
+    cli::Options,
+    content::{motions, resources, selection::Selection},
+    preferences::Store,
+    rendering::Renderer,
+};
+use crate::host_api::DesktopHost;
+use anyhow::Result;
+
+/// Compiled Linux desktop backend; renderer and content providers remain shared.
+pub(crate) struct Linux;
+
+impl DesktopHost for Linux {
+    fn run(options: Options) -> Result<()> {
+        let store = Store::user()?;
+        let factory = resources::Factory::locate()?;
+        let mut selection = Selection::read(&store, factory.as_ref())?;
+        if !options.model.as_os_str().is_empty() {
+            selection.request(options.model.clone());
+        }
+        let prepared = selection.prepare(&store)?;
+        selection.publish()?;
+        let Some(model) = prepared else {
+            return session::wait_for_model(options.run_for);
+        };
+
+        // Connect before creating renderer threads so they inherit the host's
+        // signal mask. Model activation still waits for successful presentation.
+        let host = session::Host::connect()?;
+        let clip = app::idle_clip(&options)?;
+        let mut renderer = Renderer::new(model, clip, options.foot_ik)?;
+        let walk = options
+            .walk_animation
+            .or(motions::selection()?.walk.map(std::path::PathBuf::from));
+        let walk = match walk {
+            Some(path) => Some(path),
+            None => resources::default_asset("walk")?,
+        };
+        if let Some(path) = walk
+            && renderer
+                .app
+                .world()
+                .resource::<animation::Playback>()
+                .reference
+                .is_none()
+        {
+            let mut playback = renderer
+                .app
+                .world_mut()
+                .resource_mut::<animation::Playback>();
+            playback.live = None;
+            playback.walk_clip = motions::load(&path)?;
+        }
+        host.show(renderer, options.run_for, options.capture, selection)
+    }
+}

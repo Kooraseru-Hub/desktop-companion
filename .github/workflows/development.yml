@@ -1,0 +1,36 @@
+name: Development
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    name: Source / Native checks and build
+    if: github.actor == 'nektos/act'
+    runs-on: self-hosted
+    timeout-minutes: 90
+    env:
+      CI_BUILD_TARGET: native
+      CI_BUILD_PROFILE: development
+    steps:
+      - name: Validate repository contracts on Windows
+        if: runner.os == 'Windows'
+        shell: cmd
+        working-directory: ${{ env.CI_LOCAL_SOURCE_DIR }}
+        run: lune run ci/main.luau validate
+      - name: Validate repository contracts on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        working-directory: ${{ env.CI_LOCAL_SOURCE_DIR }}
+        run: lune run ci/main.luau validate
+      - name: Check and build the native Windows host
+        if: runner.os == 'Windows'
+        shell: cmd
+        working-directory: ${{ env.CI_LOCAL_SOURCE_DIR }}
+        run: lune run ci/main.luau project-build
+      - name: Check and build the native Linux host
+        if: runner.os == 'Linux'
+        shell: bash
+        working-directory: ${{ env.CI_LOCAL_SOURCE_DIR }}
+        run: lune run ci/main.luau project-build

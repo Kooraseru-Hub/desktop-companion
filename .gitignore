@@ -1,25 +1,26 @@
+# Disposable builds, downloaded tools, reports, and local workflow state.
 /build/
-/source/target/
-# Personal test assets and rendered captures stay local.
-*.vrm
-*.vrma
-
-# Original animation generated from the tracked idle source.
-!/assets/animations/idle.vrma
-# CC0 walking clip; provenance is recorded alongside it.
-!/assets/animations/walk.vrma
-
-# Infrastructure caches and local tooling.
 /.cache/
+
+# Accidental Cargo output when the explicit source configuration is omitted.
+/source/cargo/target/
+/source/target/
+
+# Python bytecode caches.
 __pycache__/
-*.nonce
+*.pyc
+*.pyo
+
+# Local credentials; example configuration remains trackable.
 .env
 .env.*
 !.env.example
 
-# Visual Studio Code
-.vscode/
-*.code-workspace
-/AGENTS.md
+# Generated root adapter; maintained input is config/docker/actrc.
 /.actrc
-/source/cargo/target/
+
+# Generated index of the tracked rules/ instructions.
+/AGENTS.md
+
+# Assets, editor settings, and workspace files are intentionally trackable.
+# Put machine-specific/private asset exclusions in .git/info/exclude.

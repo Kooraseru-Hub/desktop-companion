@@ -44,7 +44,10 @@ the actual runner or container; host availability alone is insufficient.
 ## Command-only extension access
 
 With this repository open in a trusted VS Code workspace and GitHub Local Actions
-installed, first run `bash ci/run.sh configure-editor` to generate ignored local `.vscode/settings.json` and `.actrc` adapters from `config/`, then install the editor bridge once. Python 3, the `code` CLI, Lune, and
+installed, open `config/vscode/desktop-companion.code-workspace` and run
+`bash ci/run.sh configure-editor` to configure that tracked workspace and generate
+the ignored `.actrc` adapter from `config/`, then install the editor bridge once.
+No root `.vscode/` directory is generated. Python 3, the `code` CLI, Lune, and
 Bash must be available to the calling agent:
 
 
@@ -84,7 +87,7 @@ that the source still matches the workspace file before calling that command.
 It does not spawn act itself.
 
 The local act executable still needs the artifact-protocol support documented in
-`fabricator/distribution/images/act/README.md`. `.actrc` reuses installed runner
+`ci/fabricator/distribution/images/act/README.md`. `.actrc` reuses installed runner
 images rather than forcing every run to pull; an absent required image still needs
 a working registry connection. Never classify a failed pull as a successful build.
 

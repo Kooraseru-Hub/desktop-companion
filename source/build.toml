@@ -8,7 +8,7 @@ matrix = [
     { name = "windows-x64", runner = "windows-2025", profile = "rust", rust_version = "1.98.0", msvc_arch = "x64" },
     { name = "windows-arm64", runner = "windows-11-arm", profile = "rust", rust_version = "1.98.0", msvc_arch = "arm64" },
 ]
-commands = [["bash", "source/packaging/build.sh"]]
+commands = [["lune", "run", "ci/main.luau", "project-build"]]
 package_paths = ["build/results/builds/local"]
 
 [images]

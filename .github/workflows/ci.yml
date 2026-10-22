@@ -215,7 +215,9 @@ jobs:
       - name: Check explicit MSVC linker selection
         if: matrix.os == 'windows-latest'
         shell: bash
-        run: bash source/packaging/build.sh --toolchain-check
+        run: bash ci/run.sh project-build --toolchain
+        env:
+          CI_BUILD_TARGET: windows-x64
       - name: Full repository validation and host shell compatibility
         shell: bash
         run: bash ci/run.sh validate

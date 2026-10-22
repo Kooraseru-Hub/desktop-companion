@@ -5,12 +5,13 @@ These rules apply to work on Desktop Companion. They supplement the tracked Rust
 ## Owners and boundaries
 
 - `source/cargo/` owns the Rust workspace manifest, lockfile and explicit Cargo configuration. Never add another root Cargo manifest or an implicit configuration copy.
-- `source/app/` owns Bevy rendering, model inspection, live animation, navigation and host-facing application lifecycle.
-- `source/platform/windows/` owns Windows native tray and overlay APIs. `source/platform/linux/wayland/` owns the narrow GPU/Wayland unsafe boundary.
+- `source/app/` owns shared rendering, animation, navigation, content selection and persistent preferences.
+- `hosts/windows/` owns Windows application integration, native tray/overlay APIs and the Windows build operation. `hosts/linux/` owns Linux integration and its build operation; `wayland/` isolates GPU/Wayland unsafe code.
+- `source/main.rs` composes the selected host with the shared application through `source/api/host.rs`. Application modules must not import concrete host implementations.
 - `source/api/plugin/` owns common plugin capabilities. `plugins/built-in/` owns compiled-in providers; external worker processes are not automatically trusted.
-- `source/platform/linux/plasma/` owns the KDE/Qt integration; the companion's character renderer must not become a conventional application window.
+- `hosts/linux/plasma/` owns the KDE/Qt integration; the companion's character renderer must not become a conventional application window.
 - `assets/animations/` contains tracked legal-to-redistribute reference animation assets only. Never commit private models, Mate exports, unlicensed media, or captured desktop content.
-- `source/packaging/` contains internal app build operations; the public repository CI entry remains `ci/run.sh` -> `ci/main.luau`.
+- `source/packaging/` owns shared factory-resource staging. `source/build.luau` delegates application builds to the selected host; these are importable modules, not independent CLIs.
 
 ## Runtime guarantees
 
@@ -27,7 +28,8 @@ These rules apply to work on Desktop Companion. They supplement the tracked Rust
 - Organize dense functions by clear phases with meaningful guard clauses; avoid nested positive paths that bury the core operation.
 - Keep unsafe and FFI contracts small, justified and documented. Application code continues to forbid unsafe Rust where the crate enforces that lint.
 - Keep Rust commands explicit: `cargo --config source/cargo/config.toml <command> --manifest-path source/cargo/Cargo.toml`.
-- Run `cargo fmt`, workspace tests and Clippy when updating application code, and use the appropriate host-specific validation for Windows or KDE/Wayland.
+- Run formatting, compiler checks, workspace tests and Clippy through extension-owned Local Actions workflows when updating application code. Native smoke checks run through the same workflow. Never substitute direct Cargo, act, development scripts or application launches for agent validation; report an unavailable bridge or native runner instead.
 - Headless checks cannot establish compositor layering, native UI focus, actual GPU output or model fidelity. Report untested runtime coverage accurately.
 
-See the project README and `source/README.md` for implemented-versus-planned subsystem status.
+Contributor commands belong in the root README; architecture progress belongs in
+`.github/planning/repository-architecture.md`. Do not add source-directory guides.

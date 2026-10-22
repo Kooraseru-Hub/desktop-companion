@@ -1,0 +1,52 @@
+{
+  "folders": [
+    {
+      "name": "Desktop Companion",
+      "path": "../.."
+    },
+    {
+      "name": "Mate-Engine (reference)",
+      "path": "../../../Mate-Engine"
+    },
+    {
+      "name": "MateEngine Steam (reference)",
+      "path": "C:/Program Files (x86)/Steam/steamapps/common/MateEngine"
+    }
+  ],
+  "settings": {
+    "[luau]": {
+      "editor.defaultFormatter": "JohnnyMorganz.stylua",
+      "editor.formatOnSave": true,
+      "editor.insertSpaces": false,
+      "editor.tabSize": 4
+    },
+    "cmake.sourceDirectory": "${workspaceFolder:Desktop Companion}/hosts/linux/plasma",
+    "files.watcherExclude": {
+      "**/Library/**": true,
+      "**/Temp/**": true,
+      "**/build/**": true
+    },
+    "githubLocalActions.actCommand": "\"C:/Users/Kooraseru.Arc_COS/Documents/GitHub/desktop-companion/build/temp/tools/act/act.exe\"",
+    "luau-lsp.analyzeLuaFiles": false,
+    "luau-lsp.fflags.enableNewSolver": true,
+    "luau-lsp.platform.type": "standard",
+    "luau-lsp.server.baseLuaurc": "config/luau/.luaurc",
+    "luau-lsp.sourcemap.autogenerate": false,
+    "luau-lsp.sourcemap.enabled": false,
+    "rust-analyzer.cargo.configPath": "source/cargo/config.toml",
+    "rust-analyzer.check.command": "clippy",
+    "rust-analyzer.linkedProjects": [
+      "source/cargo/Cargo.toml"
+    ],
+    "search.exclude": {
+      "**/Library/**": true,
+      "**/Temp/**": true,
+      "**/build/**": true
+    },
+    "stylua.configPath": "config/luau/stylua/.stylua.toml",
+    "stylua.targetReleaseVersion": "v2.6.0",
+    "cmake.buildDirectory": "${workspaceFolder:Desktop Companion}/build/temp/cmake/plasma",
+    "cmake.configureOnOpen": false,
+    "cmake.configureOnEdit": false
+  }
+}

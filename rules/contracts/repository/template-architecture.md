@@ -24,6 +24,11 @@ pipeline orchestration. Separate permission boundaries use separate jobs.
 Independent maintenance workflows may exist without participating in CI gates.
 Template conformance is owned by [the conformance contract](template-conformance.md).
 
+The optional local Development workflow exercises the current native host through
+the same source build modules. It cannot publish or mint accepted evidence and is
+not another hosted promotion pipeline. Native execution requires a trusted local
+checkout; hosted PRs must not activate that runner.
+
 
 ## Directory and build ownership
 
@@ -38,6 +43,7 @@ Template conformance is owned by [the conformance contract](template-conformance
 - `config/`: repository and developer-tool configuration
 - `rules/`: tracked Markdown guidance; ignored `AGENTS.md` is generated locally
 - `source/`: optional application implementation and `build.toml`
+- `hosts/`: optional native desktop backends, platform dependencies and build operations
 - `build/`: disposable Git-ignored output and local bridge state
 
 `source/build.toml` controls application compilation, selected environments, and package paths. A Rust consumer places its entire optional Cargo manifest/lockfile/config under `source/cargo/`. The fabricator uses explicit paths. `config/project.toml` controls publication. Source declarations cannot grant signing or publishing authority.

@@ -19,50 +19,68 @@ if op == "rules" then
 elseif op == "native-compat" then
     assert(args[2] == nil, "unexpected native-compat arguments")
     local result = Process.exec("node", { "--test", "ci/libraries/bootstrap/native.test.mjs" })
-    print(result.stdout)
+    Stdio.write(result.stdout)
     assert(result.ok, result.stderr)
 elseif op == "repo-publish" then
     assert(args[2] == nil, "unexpected repo-publish arguments")
     require("./security/access/require-publication").Run()
     local result = Process.exec("bash", { "ci/publication/repo/publish-internal.sh" })
     assert(result.ok, result.stderr)
-    print(result.stdout)
+    Stdio.write(result.stdout)
 elseif op == "release-publish" then
     assert(args[2] == nil, "unexpected release-publish arguments")
     require("./security/access/require-publication").Run()
     require("./publication/releases/publish").Run()
 else
-    local subject
-    if op == "validate" then subject = require("./validation")
-    elseif op == "template-check" then subject = require("./validation/template")
-    elseif op == "integration-refresh-prs" then subject = require("./integration/refresh-prs")
-    elseif op == "local-actions" then subject = require("./integration/local-actions")
-    elseif op == "configure-editor" then subject = require("./integration/configure-editor")
-    elseif op == "integration-dispatch" then subject = require("./integration/dispatch")
-    elseif op == "integration-gate" then subject = require("./integration/gate")
-    elseif op == "access-resolve" then subject = require("./security/access/resolve")
-    elseif op == "access-require-publication" then subject = require("./security/access/require-publication")
-    elseif op == "receipts" then subject = require("./security/receipts/cli")
-    elseif op == "validation-gate" then subject = require("./validation/gate")
-    elseif op == "images-build" then subject = require("./fabricator/distribution/images/build")
-    elseif op == "targets-build" then subject = require("./fabricator/workflow")
-    elseif op == "distribution-package" then subject = require("./fabricator/distribution/package")
-    elseif op == "release-cli" then subject = require("./publication/releases/cli")
-    elseif op == "release-build" then subject = require("./publication/releases/build")
-    elseif op == "repo-build" then subject = require("./publication/repo/build")
-    elseif op == "repo-verify" then subject = require("./publication/repo/verify")
-    elseif op == "pages-build" then subject = require("./publication/pages/build")
-    else error("unknown CI operation: " .. tostring(op), 0)
-    end
-    -- The Lune-provided Process.args table is read-only. Forward an explicit slice.
+    -- Each branch retains the actual module signature instead of widening
+    -- unrelated APIs into one union or casting away their differences.
     local forwarded: { string } = {}
-    for index = 2, #args do table.insert(forwarded, args[index]) end
-    local function stage(name: string, opening: boolean)
-        Stdio.write(if opening then "::group::Validate / " .. name .. "\n" else "::endgroup::\n")
+    for index = 2, #args do
+        table.insert(forwarded, args[index])
     end
-    if subject.Cases then
-        subject:Run()
+    if op == "validate" then
+        require("./validation").Run(function(name: string, opening: boolean)
+            Stdio.write(if opening then "::group::Validate / " .. name .. "\n" else "::endgroup::\n")
+        end)
+    elseif op == "template-check" then
+        require("./validation/template").Run(forwarded)
+    elseif op == "integration-refresh-prs" then
+        require("./integration/refresh-prs").Run(forwarded)
+    elseif op == "local-actions" then
+        require("./integration/local-actions").Run(forwarded)
+    elseif op == "configure-editor" then
+        require("./integration/configure-editor").Run()
+    elseif op == "integration-dispatch" then
+        require("./integration/dispatch").Run()
+    elseif op == "integration-gate" then
+        require("./integration/gate").Run()
+    elseif op == "access-resolve" then
+        require("./security/access/resolve").Run()
+    elseif op == "access-require-publication" then
+        require("./security/access/require-publication").Run()
+    elseif op == "receipts" then
+        require("./security/receipts/cli").Run(forwarded)
+    elseif op == "validation-gate" then
+        require("./validation/gate").Run()
+    elseif op == "images-build" then
+        require("./fabricator/distribution/images/build").Run(forwarded)
+    elseif op == "targets-build" then
+        require("./fabricator/workflow").Run()
+    elseif op == "project-build" then
+        require("../source/build").Run(forwarded)
+    elseif op == "distribution-package" then
+        require("./fabricator/distribution/package").Run()
+    elseif op == "release-cli" then
+        require("./publication/releases/cli").Run(forwarded)
+    elseif op == "release-build" then
+        require("./publication/releases/build").Run()
+    elseif op == "repo-build" then
+        require("./publication/repo/build").Run()
+    elseif op == "repo-verify" then
+        require("./publication/repo/verify").Run()
+    elseif op == "pages-build" then
+        require("./publication/pages/build").Run()
     else
-        if op == "validate" then subject.Run(stage) else subject.Run(forwarded) end
+        error("unknown CI operation: " .. tostring(op), 0)
     end
 end

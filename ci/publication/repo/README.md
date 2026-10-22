@@ -1,8 +1,10 @@
 # Repository publication
 
 `build.luau` returns the procedural `Repository` module. `Run()` reads validated
-CI configuration and source-run context; `Generate(config, publication)` accepts
-those values explicitly. Requiring the module does not generate files or log.
+CI configuration and source-run context; `Generate(config, publication, outputRoot)`
+requires an explicit destination under `build/`. Tests use
+`build/temp/tests/repository-publication` and remove it afterward. Requiring the
+module does not generate files or log.
 
 Generation resets `build/results/repo/main`, copies selected source inputs while excluding
 nested Git/build state, overlays `templates/`, and adds optional root licensing
@@ -18,6 +20,6 @@ automatic workflow token. Local or untrusted executions cannot publish.
 The Luau module is covered by the module policy, StyLua settings and strict LSP
 analysis. To generate locally without publishing:
 
-```powershell
-bash ci/integration/run.sh ci/publication/repo/build.luau
+```bash
+bash ci/run.sh repo-build
 ```

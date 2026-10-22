@@ -2,6 +2,7 @@
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
+/// Original local transform and parent index; -1 denotes a root and other indices reference nodes.
 #[derive(Serialize, Deserialize)]
 pub struct RigNode {
     pub parent: i32,
@@ -10,6 +11,7 @@ pub struct RigNode {
     pub scale: [f32; 3],
 }
 
+/// Canonical humanoid-bone binding to one node in the original rig.
 #[derive(Serialize, Deserialize)]
 pub struct RigBone {
     /// Canonical humanoid names, using VRM 1 thumb metacarpal/proximal semantics.
@@ -17,6 +19,7 @@ pub struct RigBone {
     pub node: usize,
 }
 
+/// Original hierarchy and humanoid bindings supplied to a motion provider for model binding.
 #[derive(Serialize, Deserialize)]
 pub struct MotionRig {
     pub nodes: Vec<RigNode>,
@@ -25,6 +28,7 @@ pub struct MotionRig {
     pub twist: [f32; 4],
 }
 
+/// Provider-produced bone-local translation and xyzw rotation for one canonical humanoid joint.
 #[derive(Serialize, Deserialize, Debug)]
 pub struct PoseJoint {
     pub bone: String,
@@ -32,6 +36,7 @@ pub struct PoseJoint {
     pub rotation: [f32; 4],
 }
 
+/// Host-owned timing and directional blend request; times are seconds and blend is normalized.
 #[derive(Clone, Copy, Serialize)]
 pub struct MotionSample {
     pub idle_time: f32,
@@ -41,9 +46,11 @@ pub struct MotionSample {
     pub foot_ik: bool,
 }
 
+/// Provider-owned live evaluator, independent of the application renderer and desktop host.
 pub trait MotionEvaluator: Send + Sync {
     /// Returns a directional blended pose. Facing is included; the host applies
     /// desktop translation and subsequent constraints, not another heading turn.
     fn sample(&self, request: MotionSample) -> Result<Vec<PoseJoint>>;
+    /// Returns the walking period in seconds used by the host-owned phase clock.
     fn walk_duration(&self) -> f32;
 }

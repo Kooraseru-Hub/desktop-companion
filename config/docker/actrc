@@ -1,2 +1,6 @@
 --artifact-server-path=build/temp/cache/act-artifacts
 --pull=false
+--concurrent-jobs=1
+-P self-hosted=-self-hosted
+-P ubuntu-24.04=catthehacker/ubuntu:act-latest
+-P ubuntu-24.04-arm=catthehacker/ubuntu:act-latest

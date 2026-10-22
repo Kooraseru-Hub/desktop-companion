@@ -1,0 +1,17 @@
+**
+!source/
+!source/**
+!hosts/
+!hosts/**
+!plugins/
+!plugins/**
+!assets/
+!assets/**
+**/*.vrm
+**/*.vrma
+!assets/animations/*.vrma
+!assets/models/**/*.vrm
+plugins/built-in/unity/development/
+plugins/built-in/unity/worker/
+**/target/
+**/__pycache__/

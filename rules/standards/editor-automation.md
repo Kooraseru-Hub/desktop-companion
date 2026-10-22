@@ -9,3 +9,12 @@ Adapters must be explicit about which operations they expose, avoid arbitrary
 command execution, preserve workspace trust, and refuse overlapping runs. Keep
 session credentials and machine-specific discovery data in ignored runtime state.
 Installation must not modify another extension's implementation or private storage.
+
+Read editor Problems through `bash ci/run.sh local-actions diagnostics` before
+and after fixing reported diagnostics. This returns the active language providers'
+messages, file paths, severities and one-based positions; it does not clear or
+filter errors. Compiler and analyzer execution remains necessary verification.
+
+Application builds and tests use extension-owned workflows. Disable automatic
+editor build/configure jobs that would bypass that route; retain language-server
+diagnostics and compiler checks. Explicit formatters are editing tools.

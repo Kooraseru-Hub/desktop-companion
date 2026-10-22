@@ -26,7 +26,9 @@ boundaries, referenced local actions, module structure, source ownership of buil
 settings, repository ownership of publication settings and disposable build output.
 Authored directories belong to the existing architecture. Hidden tooling metadata
 is permitted. Application source under `source/`, its language, dependencies, native
-manifests and configured commands may differ between projects.
+manifests and configured commands may differ between projects. Native backend
+implementations may live under optional `hosts/`; content providers remain under
+`plugins/`. Neither directory is mandatory for projects that do not need it.
 
 The checker reads the downstream checkout as data. It never requires downstream
 modules, invokes build commands, installs project dependencies or runs their tests.

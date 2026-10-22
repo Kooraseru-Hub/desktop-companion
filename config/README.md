@@ -8,11 +8,12 @@ specific language. `source` is authored; `main` is generated after authorization
 
 ## Docker configuration
 
-`docker/companion.Dockerfile` and its adjacent
-`companion.Dockerfile.dockerignore` define application container packaging.
+`hosts/linux/Dockerfile` and its adjacent `Dockerfile.dockerignore` define
+application container packaging under the Linux host owner.
 The repository root is the build context. Buildx is required so Docker honors
 this named ignore file; no root `.dockerignore` adapter is needed.
-Run application packaging through `source/packaging/build.sh`.
+Application packaging is selected through Local Actions and `source/build.luau`;
+host modules are internal implementation APIs, not alternate command entry points.
 
 `docker/actrc` is the maintained configuration for local Actions runs.
 `bash ci/run.sh configure-editor` generates an ignored root `.actrc` adapter

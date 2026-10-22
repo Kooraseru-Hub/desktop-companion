@@ -63,7 +63,7 @@ function Template.Check(read: Reader, files: { string }): { Finding }
 			reported[root] = true
 			table.insert(findings, {
 				Path = root,
-				Message = "Place authored code and dependencies under source/ or plugins/, resources under assets/, or infrastructure under its owning template subsystem.",
+				Message = "Place application code under source/, native backends under hosts/, providers under plugins/, resources under assets/, or infrastructure under its owning template subsystem.",
 			})
 		end
 	end

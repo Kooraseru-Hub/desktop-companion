@@ -1454,6 +1454,7 @@
       "config",
       "rules",
       "source",
+      "hosts",
       "ci",
       "plugins",
       "assets"

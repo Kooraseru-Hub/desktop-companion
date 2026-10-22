@@ -42,7 +42,7 @@ function BuildExecutor.Run(config: ConfigModule.Config, target: ConfigModule.Bui
 				table.insert(dockerArguments, argument)
 			end
 
-			return Process.exec("docker", dockerArguments)
+			return Process.exec("docker", dockerArguments, { stdio = "inherit" })
 		end
 		-- Windows resolves a relative program path before applying cwd.
 		-- Resolve checkout-local programs explicitly; leave PATH commands alone.
@@ -57,7 +57,13 @@ function BuildExecutor.Run(config: ConfigModule.Config, target: ConfigModule.Bui
 			executable = sourceDirectory .. "/" .. executable
 		end
 
-		return Process.exec(Shell.Resolve(executable), arguments, { env = environment, cwd = Process.env.CI_SOURCE_DIR })
+		-- Keep compiler progress visible in the extension's real run log while
+		-- retaining output for the build-log artifact and failure diagnostics.
+		return Process.exec(Shell.Resolve(executable), arguments, {
+			env = environment,
+			cwd = Process.env.CI_SOURCE_DIR,
+			stdio = "inherit",
+		})
 	end
 
 	local function prepare()
@@ -171,7 +177,7 @@ function BuildExecutor.Run(config: ConfigModule.Config, target: ConfigModule.Bui
 				-- Include a short diagnostic in the job log. The complete stdout/stderr
 				-- remains available in the uploaded build-log artifact.
 				local diagnostic = if result.stderr ~= "" then result.stderr else result.stdout
-				local preview = diagnostic:sub(1, 4000)
+				local preview = diagnostic:sub(-4000)
 				error(
 					"project command failed for " .. target.name .. " (exit "
 						.. tostring(result.code) .. "; log " .. logPath .. "): " .. preview,

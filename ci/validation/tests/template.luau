@@ -67,6 +67,11 @@ local definition: Test.Definition<Input, boolean> = {
 			Input = { Replace = { ["application/main.go"] = "package main" } },
 			Expected = false,
 		},
+		{
+			Name = "Native host implementations have their own owner",
+			Input = { Replace = { ["hosts/example/native.rs"] = "pub struct Native;" } },
+			Expected = true,
+		},
 
 		{ Name = "Missing infrastructure is drift", Input = { Remove = "ci/security/receipts" }, Expected = false },
 		{

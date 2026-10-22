@@ -17,6 +17,9 @@
     "source/cargo/Cargo.toml"
   ],
   "rust-analyzer.check.command": "clippy",
-  "cmake.sourceDirectory": "${workspaceFolder}/source/platform/linux/plasma",
+  "cmake.sourceDirectory": "${workspaceFolder:Desktop Companion}/hosts/linux/plasma",
+  "cmake.buildDirectory": "${workspaceFolder:Desktop Companion}/build/temp/cmake/plasma",
+  "cmake.configureOnOpen": false,
+  "cmake.configureOnEdit": false,
   "rust-analyzer.cargo.configPath": "source/cargo/config.toml"
 }

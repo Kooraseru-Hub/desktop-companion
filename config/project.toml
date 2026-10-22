@@ -11,7 +11,7 @@
 [repository]
 enabled = true
 publish = false
-include = ["source", "plugins", "assets"]
+include = ["source", "hosts", "plugins", "assets"]
 
 
 # Documentation

@@ -16,9 +16,14 @@ local Stdio = require("@lune/stdio")
 
 function LocalActions.Request(operation: string, workflow: string?): string
 
-	assert(operation == "status" or operation == "start", "expected status or start")
+	assert(operation == "status" or operation == "start" or operation == "diagnostics", "expected status, start or diagnostics")
 	local root = "build/temp/runtime/local-actions/"
-	assert(Fs.isFile(root .. "session.json"), "Local Actions bridge is not active in this VS Code workspace")
+	assert(
+		Fs.isFile(root .. "session.json"),
+		"Local Actions Command Bridge is not active. The GitHub Local Actions sidebar is a separate extension. "
+			.. "Run: python ci/integration/editor-bridge/install.py ; then use Developer: Reload Window in VS Code "
+			.. "with this repository open as a trusted workspace."
+	)
 	local session = Serde.decode("json", Fs.readFile(root .. "session.json")) :: { token: string }
 	local id = Serde.hash("sha256", Datetime.now():toIsoDate() .. tostring(math.random())):sub(1, 32)
 	local path = root .. id

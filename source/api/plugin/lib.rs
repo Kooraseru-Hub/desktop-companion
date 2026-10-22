@@ -5,10 +5,16 @@ use serde::Serialize;
 
 pub mod motion;
 
+/// Bounded content decoder; implementing it does not grant filesystem or process access.
 pub trait AnimationDecoder: Send + Sync {
+    /// Decodes supplied bytes without obtaining ambient host execution authority.
+    ///
+    /// # Errors
+    /// Rejects unsupported content, malformed input or work exceeding the supplied budgets.
     fn decode(&self, bytes: &[u8], limits: DecodeLimits) -> Result<MotionBuffer>;
 }
 
+/// Host-supplied allocation and traversal budgets applied before accepting decoded content.
 #[derive(Clone, Copy)]
 pub struct DecodeLimits {
     pub bytes: usize,
@@ -30,6 +36,7 @@ impl Default for DecodeLimits {
     }
 }
 
+/// Additional evaluator capability required to turn decoded channels into a skeletal pose.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum EvaluationRequirement {
@@ -39,6 +46,7 @@ pub enum EvaluationRequirement {
     TransformBinding,
 }
 
+/// Decoded animation channels and source timing; it contains no executable engine objects.
 #[derive(Debug, Serialize)]
 pub struct MotionBuffer {
     pub name: String,
@@ -52,6 +60,7 @@ pub struct MotionBuffer {
     pub channels: Vec<Channel>,
 }
 
+/// Source binding and ordered scalar keys, retaining interpolation and wrapping metadata.
 #[derive(Debug, Serialize)]
 pub struct Channel {
     pub path: String,
@@ -62,6 +71,7 @@ pub struct Channel {
     pub keys: Vec<Keyframe>,
 }
 
+/// Finite scalar slope or an authored discontinuous step between keys.
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tangent {
@@ -69,6 +79,7 @@ pub enum Tangent {
     Step,
 }
 
+/// Time/value sample with incoming and outgoing interpolation controls.
 #[derive(Debug, Serialize)]
 pub struct Keyframe {
     pub time: f32,
@@ -80,6 +91,10 @@ pub struct Keyframe {
 }
 
 impl MotionBuffer {
+    /// Checks timing, binding uniqueness and aggregate channel/key budgets.
+    ///
+    /// # Errors
+    /// Rejects unusable timing, oversized bindings, duplicate channels or invalid keys.
     pub fn validate(&self, limits: DecodeLimits) -> Result<()> {
         ensure!(
             self.name.len() <= 4096
@@ -115,6 +130,7 @@ impl MotionBuffer {
         Ok(())
     }
 
+    /// Returns the declared source interval in seconds; validate the buffer before playback.
     pub fn duration(&self) -> f32 {
         self.stop - self.start
     }
@@ -139,6 +155,10 @@ impl MotionBuffer {
 }
 
 impl Channel {
+    /// Checks ordered, finite keys and supported interpolation weights.
+    ///
+    /// # Errors
+    /// Rejects empty curves, unordered times, non-finite values or invalid weights.
     pub fn validate(&self) -> Result<()> {
         ensure!(!self.keys.is_empty(), "curve has no keys");
         ensure!(

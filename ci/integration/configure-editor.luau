@@ -7,6 +7,7 @@ local ConfigureEditor = {}
 
 local Fs = require("@lune/fs")
 local Serde = require("@lune/serde")
+local Process = require("@lune/process")
 local Rules = require("../libraries/registry/rules")
 
 --# Functions
@@ -34,14 +35,21 @@ function ConfigureEditor.Merge(existing: unknown, defaults: unknown): { [string 
 end
 
 function ConfigureEditor.Run()
-	local path = ".vscode/settings.json"
-	local defaults = Serde.decode("json", Fs.readFile("config/luau/luau-lsp/settings.json"))
-	local existing = if Fs.isFile(path) then Serde.decode("json", Fs.readFile(path)) else {}
-	Fs.writeDir(".vscode")
-	Fs.writeFile(path, Serde.encode("json", ConfigureEditor.Merge(existing, defaults), true) .. "\n")
+	-- Workspace settings are tracked under config/; do not regenerate a root .vscode/.
+	local workspace = Rules.Entries(Serde.decode("json", Fs.readFile("config/vscode/desktop-companion.code-workspace")))
+	assert(type(workspace.folders) == "table" and type(workspace.settings) == "table", "invalid editor workspace")
+	local executor = "build/temp/tools/act/act.exe"
+	if Fs.isFile(executor) then
+		local root = Process.exec("git", { "rev-parse", "--show-toplevel" })
+		assert(root.ok, "cannot locate workspace for local act configuration")
+		local settings = Rules.Entries(workspace.settings)
+		settings["githubLocalActions.actCommand"] = '"' .. root.stdout:gsub("%s+$", "") .. "/" .. executor .. '"'
+		Fs.writeFile("config/vscode/desktop-companion.code-workspace", Serde.encode("json", workspace, true) .. "\n")
+	end
 	-- act reads .actrc from the workspace root, not an arbitrary config/ directory.
 	-- Generate a disposable local adapter from the tracked source of truth.
-	Fs.writeFile(".actrc", Fs.readFile("config/docker/actrc"))
+	local root = Process.cwd:gsub("\\", "/"):gsub("/$", "")
+	Fs.writeFile(".actrc", Fs.readFile("config/docker/actrc") .. "\n--env CI_LOCAL_SOURCE_DIR=" .. root .. "\n")
 end
 
 return ConfigureEditor

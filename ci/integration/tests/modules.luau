@@ -12,11 +12,15 @@ local Policy = require("../../validation/policy")
 local Rules = require("../../libraries/registry/rules")
 local VerifyRepository = require("../../publication/repo/verify")
 
+--# Constants
+
+local REPOSITORY_TEST_ROOT = "build/temp/tests/repository-publication"
+
 --# Helpers
 
 local function probe(source: string, env: { [string]: string }?)
-	local path = "build/results/evidence/validation/probe-" .. tostring(math.random(1, 1000000000)) .. ".luau"
-	Fs.writeDir("build/results/evidence/validation")
+	local path = "build/temp/tests/modules/probe-" .. tostring(math.random(1, 1000000000)) .. ".luau"
+	Fs.writeDir("build/temp/tests/modules")
 	Fs.writeFile(path, "-- Generated module test.\n" .. source)
 	local options: Process.ExecutionOptions = { env = env }
 	local success, result = pcall(Process.exec, "lune", { "run", path }, options)
@@ -69,21 +73,23 @@ function ModuleTests.Run()
 local Config = require("../../../../ci/libraries/registry/config")
 local config = Config.Read()
 config.repository.enabled = false
-assert(not pcall(Repository.Generate, config, {source = "test", repository = "test"}))
+assert(not pcall(Repository.Generate, config, {source = "test", repository = "test"}, "build/temp/tests/repository-publication"))
 ]],
 			{ RUNNER_TEMP = "", GITHUB_PATH = "", GITHUB_EVENT_NAME = "", CI_INPUT_REF = "" }
 		)
 
-		Fs.writeDir("build/results/repo/main")
-		Fs.writeFile("build/results/repo/main/stale-output", "stale")
-		probe([[require("../../../../ci/publication/repo/build").Run()]], {
+		Fs.writeDir(REPOSITORY_TEST_ROOT)
+		Fs.writeFile(REPOSITORY_TEST_ROOT .. "/stale-output", "stale")
+		probe([[local Repository = require("../../../../ci/publication/repo/build")
+local Config = require("../../../../ci/libraries/registry/config")
+Repository.Generate(Config.Read(), Repository.Identity(), "build/temp/tests/repository-publication")]], {
 			GITHUB_SHA = string.rep("a", 40),
 			GITHUB_REPOSITORY = "fixture/project",
 			GITHUB_EVENT_NAME = "",
 			CI_INPUT_REF = "",
 		})
-		assert(not Fs.isFile("build/results/repo/main/stale-output"), "repository generation retained stale output")
-		local publication = Rules.Entries(Serde.decode("json", Fs.readFile("build/results/repo/main/publication.json")))
+		assert(not Fs.isFile(REPOSITORY_TEST_ROOT .. "/stale-output"), "repository generation retained stale output")
+		local publication = Rules.Entries(Serde.decode("json", Fs.readFile(REPOSITORY_TEST_ROOT .. "/publication.json")))
 		assert(
 			publication.source == string.rep("a", 40) and publication.repository == "fixture/project",
 			"repository identity differs"
@@ -91,7 +97,7 @@ assert(not pcall(Repository.Generate, config, {source = "test", repository = "te
 
 		for _, file in Fs.readDir("ci/publication/repo/templates") do
 			assert(
-				Fs.readFile("build/results/repo/main/" .. file) == Fs.readFile("ci/publication/repo/templates/" .. file),
+				Fs.readFile(REPOSITORY_TEST_ROOT .. "/" .. file) == Fs.readFile("ci/publication/repo/templates/" .. file),
 				"repository template differs"
 			)
 		end
@@ -112,6 +118,10 @@ assert(not pcall(Repository.Generate, config, {source = "test", repository = "te
 			assert(accepted == case.valid, "publication identity case: " .. tostring(case.name))
 		end
 	end)
+
+	if Fs.isDir(REPOSITORY_TEST_ROOT) then
+		Fs.removeDir(REPOSITORY_TEST_ROOT)
+	end
 
 	for _, path in sentinels do
 		if Fs.isFile(path) then

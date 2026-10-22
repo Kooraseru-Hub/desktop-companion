@@ -16,6 +16,31 @@ async function activate(context) {
   const active = new Map();
   const states = [];
   let disposed = false;
+  function diagnostics(folder) {
+    const root = folder.uri.fsPath;
+    return vscode.languages.getDiagnostics().flatMap(([uri, items]) => {
+      if (uri.scheme !== "file") return [];
+      const relative = path.relative(root, uri.fsPath);
+      if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) return [];
+      return items.map(item => ({
+        file: relative.split(path.sep).join("/"),
+        severity: ["error", "warning", "information", "hint"][item.severity],
+        message: item.message,
+        source: item.source || null,
+        code: typeof item.code === "object" ? item.code.value : item.code ?? null,
+        line: item.range.start.line + 1,
+        column: item.range.start.character + 1,
+        endLine: item.range.end.line + 1,
+        endColumn: item.range.end.character + 1,
+        related: (item.relatedInformation || []).map(info => ({
+          file: info.location.uri.fsPath,
+          line: info.location.range.start.line + 1,
+          column: info.location.range.start.character + 1,
+          message: info.message,
+        })),
+      }));
+    });
+  }
   function owned(task) { return task.definition.type === "GitHub Local Actions"; }
   function record(execution, running) {
     if (!owned(execution.task)) return;
@@ -49,7 +74,7 @@ async function activate(context) {
     states.push(state);
     await fs.writeFile(path.join(root, "session.json"), JSON.stringify({
       token: state.token, workspace: folder.uri.fsPath, pid: process.pid,
-      operations: ["status", "start"],
+      operations: ["status", "start", "diagnostics"],
     }), { mode: 0o600 });
   }
 
@@ -57,7 +82,18 @@ async function activate(context) {
     if (state.busy || disposed) return;
     state.busy = true;
     try {
-      const session = JSON.parse(await fs.readFile(path.join(state.root, "session.json"), "utf8"));
+      let session;
+      try {
+        session = JSON.parse(await fs.readFile(path.join(state.root, "session.json"), "utf8"));
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+        // Disposable build output can be cleaned while this extension stays active.
+        // Recreate our own session instead of leaving command access permanently dead.
+        await fs.mkdir(state.root, { recursive: true });
+        session = { token: state.token, workspace: state.folder.uri.fsPath, pid: process.pid,
+          operations: ["status", "start", "diagnostics"] };
+        await fs.writeFile(path.join(state.root, "session.json"), JSON.stringify(session), { mode: 0o600 });
+      }
       if (session.token !== state.token) return;
       for (const name of await fs.readdir(state.root)) {
         if (!/^[a-f0-9]{32}\.request\.json$/.test(name) || state.seen.has(name)) continue;
@@ -70,7 +106,7 @@ async function activate(context) {
           const request = JSON.parse(bytes);
           if (request.token !== state.token) throw new Error("Stale or unauthorized bridge session");
           if (Object.keys(request).some(k => !["token", "operation", "workflow", "source", "definition"].includes(k))) throw new Error("Unknown request field");
-          if (!["status", "start"].includes(request.operation)) throw new Error("Unsupported operation");
+          if (!["status", "start", "diagnostics"].includes(request.operation)) throw new Error("Unsupported operation");
           const before = [...active.values()].filter(t => t.workspace === state.folder.uri.fsPath);
           if (request.operation === "start") {
             if (before.length || Date.now() < state.startingUntil) throw new Error("A GitHub Local Actions run is already active in this workspace");
@@ -93,6 +129,7 @@ async function activate(context) {
           }
           result = { ok: true, logsDirectory: path.join(path.dirname(context.globalStorageUri.fsPath), "sanjulaganepola.github-local-actions"), starting: Date.now() < state.startingUntil, tasks: [...active.values(), ...completed.values()]
             .filter(t => t.workspace === state.folder.uri.fsPath) };
+          if (request.operation === "diagnostics") result.diagnostics = diagnostics(state.folder);
         } catch (error) { result = { ok: false, error: String(error.message || error) }; }
         await fs.writeFile(response + ".tmp", JSON.stringify(result));
         await fs.rename(response + ".tmp", response);

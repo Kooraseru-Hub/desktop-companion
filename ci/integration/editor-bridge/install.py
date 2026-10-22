@@ -29,3 +29,8 @@ code = shutil.which("code")
 if not code:
     raise SystemExit("VS Code CLI 'code' must be on PATH")
 subprocess.run([code, "--install-extension", str(output), "--force"], check=True)
+# The previous publisher's bridge writes retired .kero runtime paths. Keeping
+# both IDs installed activates both adapters when the workspace opens.
+installed = subprocess.check_output([code, "--list-extensions"], text=True).splitlines()
+if "kero-tools.local-actions-bridge" in installed:
+    subprocess.run([code, "--uninstall-extension", "kero-tools.local-actions-bridge"], check=True)
