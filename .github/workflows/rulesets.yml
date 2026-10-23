@@ -1,0 +1,73 @@
+name: GitHub Rulesets
+
+on:
+  pull_request:
+    paths:
+      - '.github/rulesets/**'
+      - '.github/workflows/rulesets.yml'
+      - 'ci/integration/github/**'
+  push:
+    branches: [source]
+    paths:
+      - '.github/rulesets/**'
+      - '.github/workflows/rulesets.yml'
+      - 'ci/integration/github/**'
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        description: Inspect or reconcile rulesets
+        required: true
+        default: plan
+        options: [validate, plan, apply]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-rulesets-maintenance
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-lune
+      - run: lune run ci/main.luau github rulesets validate
+
+  reconcile:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/source') ||
+      (github.event_name == 'push' && vars.GH_CONFIGURATION_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: github-governance
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: source
+          persist-credentials: false
+      - uses: ./.github/actions/setup-lune
+      - uses: ./.github/actions/setup-github
+      - name: Inspect or reconcile rulesets
+        env:
+          GH_TOKEN: ${{ secrets.GH_RULESETS_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          OPERATION: ${{ inputs.operation }}
+          EVENT_NAME: ${{ github.event_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${GH_TOKEN:-}" ]]; then
+            echo "::error::GH_RULESETS_TOKEN is required for ruleset API access"
+            exit 1
+          fi
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            lune run ci/main.luau github rulesets "$OPERATION"
+          else
+            lune run ci/main.luau github rulesets apply
+          fi

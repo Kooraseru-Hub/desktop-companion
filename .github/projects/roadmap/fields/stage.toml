@@ -1,0 +1,3 @@
+name = "Stage"
+type = "single_select"
+options = ["Proposed", "Planned", "In Progress", "Delivered"]

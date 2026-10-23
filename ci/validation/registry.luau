@@ -43,6 +43,7 @@ local NativeCheckoutTests = require("../fabricator/tests/checkout")
 local DocumentTests = require("./tests/documents")
 local ProjectTests = require("../fabricator/tests/project")
 local PreflightTests = require("./tests/preflight")
+local GitHubConfigurationTests = require("../integration/github/tests/definitions")
 
 --# Types
 
@@ -93,6 +94,12 @@ function Registry.Groups(onReport: ((Test.Report) -> ())?, localOnly: boolean?):
 					kind = "test",
 					path = "ci/validation/tests/template.luau",
 					Run = suiteCheck(TemplateTests),
+				},
+				{
+					id = "validation.github-configuration.tests",
+					kind = "test",
+					path = "ci/integration/github/tests/definitions.luau",
+					Run = suiteCheck(GitHubConfigurationTests),
 				},
 				{
 					id = "validation.project.tests",

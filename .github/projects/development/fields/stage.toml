@@ -1,0 +1,3 @@
+name = "Stage"
+type = "single_select"
+options = ["Triage", "Ready", "In Progress", "Blocked", "Review", "Done"]

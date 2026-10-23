@@ -1,0 +1,72 @@
+name: GitHub Labels
+
+on:
+  pull_request:
+    paths:
+      - '.github/labels/**'
+      - '.github/workflows/labels.yml'
+      - 'ci/integration/github/**'
+  push:
+    branches: [source]
+    paths:
+      - '.github/labels/**'
+      - '.github/workflows/labels.yml'
+      - 'ci/integration/github/**'
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        description: Inspect or reconcile issue labels
+        required: true
+        default: plan
+        options: [validate, plan, apply]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-labels-maintenance
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-lune
+      - run: lune run ci/main.luau github labels validate
+
+  reconcile:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/source') ||
+      (github.event_name == 'push' && vars.GH_CONFIGURATION_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: github-governance
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: source
+          persist-credentials: false
+      - uses: ./.github/actions/setup-lune
+      - uses: ./.github/actions/setup-github
+      - name: Inspect or reconcile labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OPERATION: ${{ inputs.operation }}
+          EVENT_NAME: ${{ github.event_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            lune run ci/main.luau github labels "$OPERATION"
+          else
+            lune run ci/main.luau github labels apply
+          fi
