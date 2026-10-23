@@ -16,6 +16,9 @@ if op == "rules" then
     else
         error("rules expects sync or check")
     end
+elseif op == "contribution-check" then
+    assert(args[2] == nil, "unexpected contribution-check arguments")
+    require("./validation/contributions").Run()
 elseif op == "native-compat" then
     assert(args[2] == nil, "unexpected native-compat arguments")
     local result = Process.exec("node", { "--test", "ci/libraries/bootstrap/native.test.mjs" })

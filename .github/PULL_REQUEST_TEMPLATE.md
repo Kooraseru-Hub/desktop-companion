@@ -1,6 +1,7 @@
 ## Issue
 
-Closes #<!-- issue number; use "Refs #" for partial work that must remain open -->
+<!-- Use Closes #N only if this PR fully resolves the issue; otherwise Refs #N. -->
+Refs #<!-- issue number -->
 
 ## Change
 

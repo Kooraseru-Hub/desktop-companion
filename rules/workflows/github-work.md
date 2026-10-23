@@ -45,6 +45,11 @@ substitutes for structural contracts.
 
 Issue form titles use `[bug]`, `[work]`, and `[audit]` for quick discovery;
 paths and domains remain free-form so new modules need no registry edit.
+The forms require their essential fields in GitHub's browser UI. The read-only
+`Contribution format` workflow additionally checks issue and PR Markdown
+submitted through APIs or edited later. It accepts semantically equivalent
+headings instead of locking forms to numeric schema versions. Issue checks flag
+nonconformance but cannot prevent GitHub from creating an issue.
 
 ## Project workflow
 
@@ -98,8 +103,13 @@ Project editing is unavailable, say so in the handoff; never claim the status
 changed. A comment is communication, not a replacement for the issue body or
 the Project field.
 
-When opening a PR, link its issue, enumerate affected boundaries, and report
-targeted and integration checks with their actual results. Never claim a local
+When opening a PR, use `.github/PULL_REQUEST_TEMPLATE.md`, link its issue,
+enumerate affected boundaries, and report targeted and integration checks with
+their actual results. Draft PRs may be incomplete; a review-ready PR must have
+non-placeholder change, verification, and risk/handoff sections, plus an issue
+reference. Treat the format check as a required branch-protection status check
+only after it exists on the protected base branch; it does not itself enforce
+branch protection. Never claim a local
 preflight report is accepted CI evidence. On review, reconcile the issue's
 acceptance criteria against the diff and results before closing. An agent must
 not self-approve a privileged change, fabricate run history, or bypass required
