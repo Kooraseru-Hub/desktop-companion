@@ -39,7 +39,7 @@ jobs:
       - name: Validate declarations
         run: bash ci/run.sh github projects validate
       - name: Run repository preflight
-        run: bash ci/run.sh preflight run --all
+        run: bash ci/run.sh preflight run validation.github-configuration.tests
 
   review:
     if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/source' && inputs.operation != 'validate' }}

@@ -1,0 +1,35 @@
+name: Repository maintenance
+
+on:
+  schedule:
+    - cron: '17 8 * * 1'
+  workflow_dispatch:
+
+# Maintenance observes drift but never updates workflow files or grants
+# publication authority. The ephemeral GitHub token is sufficient.
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  audit:
+    name: Maintenance / Declarative governance audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: source
+          persist-credentials: false
+      - uses: ./.github/actions/setup-lune
+      - uses: ./.github/actions/setup-github
+      - name: Validate capability shapes
+        run: |
+          bash ci/run.sh github projects validate
+          bash ci/run.sh github rulesets validate
+          bash ci/run.sh github labels validate
+      - name: Inspect repository labels without mutation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash ci/run.sh github labels plan
