@@ -2,7 +2,8 @@
 
 `registry.luau` owns shared check registration. `run.luau` owns full validation
 execution and evidence reporting; `preflight.luau` selects local checks without
-those evidence effects. `.github/workflows/ci.yml` owns job orchestration.
+those evidence effects. GitHub workflow entrypoints select event-specific paths,
+while `pipeline.yml` owns trusted build and publication orchestration.
 Contributor commands are documented in the root README. Application check providers
 are declared in `source/build.toml` and return the shared check shape. Infrastructure
 does not name their hosts or languages. Report compatibility is structural, without
@@ -56,6 +57,10 @@ Directory moves recognize historical receipt-contract/configuration paths withou
 changing historical releases, tags, or authenticated receipt bytes.
 
 ## Optional upstream template assessment
+
+Template drift is advisory and is not included in the required preflight or
+acceptance suite. The independent template workflow preserves its report even
+when the upstream source cannot be assessed.
 
 `template.luau` reads another checkout using the current upstream workflow rules,
 configuration validators and Luau policy. It reports architecture drift without

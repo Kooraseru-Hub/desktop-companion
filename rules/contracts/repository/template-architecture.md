@@ -17,14 +17,20 @@ failure histories, and machine-specific installation paths do not belong here.
 source after authorization. Do not introduce another repository or require
 organization-specific infrastructure.
 
-`.github/workflows/ci.yml` is the single build and publication orchestrator. It owns events, job dependencies,
-matrices, runners, permissions, artifact transfers, and stage selection. Reusable
-actions and implementation modules perform individual operations, not independent
-pipeline orchestration. Separate permission boundaries use separate jobs.
-Independent maintenance workflows may exist without participating in CI gates.
-Template conformance is owned by [the conformance contract](template-conformance.md).
+Workflow entrypoints are separated by event and authority. `.github/workflows/ci.yml`
+owns read-only PR preflight plus trusted receipt verification and preserves the
+required `gate` check name. `source.yml` owns source-push entry, `build.yml` owns
+administrator/manual selection, and `pipeline.yml` is the shared trusted source
+build/evidence/publication job graph, invoked with `workflow_call`. `refactor.yml`
+and `maintenance.yml` are independent. GitHub Actions owns job relationships,
+matrices, runners, permissions and transfers; Luau operations own shape discovery
+and execution. Independent checks must execute despite unrelated failures when
+their prerequisites exist; required missing/blocked evidence is never counted as
+success. No PR code executes with write credentials. Only trusted source-controller
+jobs can verify or publish accepted receipts. Template conformance is advisory
+and owned by [the conformance contract](template-conformance.md).
 
-The optional local Development workflow exercises the current native host through
+The optional, manual-triggered local Development workflow exercises the current native host through
 the same source build modules. It cannot publish or mint accepted evidence and is
 not another hosted promotion pipeline. Native execution requires a trusted local
 checkout; hosted PRs must not activate that runner.
@@ -32,8 +38,8 @@ checkout; hosted PRs must not activate that runner.
 
 ## Directory and build ownership
 
-- `.github/workflows/ci.yml`: GitHub job orchestration; `.github/actions/` contains environment setup
-- `ci/run.sh` → `ci/main.luau`: sole public CI command interface and explicit operation dispatcher
+- `.github/workflows/`: event-specific entrypoints plus reusable pipeline; `.github/actions/` contains environment setup
+- `ci/run.sh` → `ci/main.luau` → `ci/operations/`: sole public CI command interface and filesystem-discovered operation boundary
 - `ci/integration/`: GitHub-specific controls and editor adapters
 - `ci/libraries/`: shared utilities, registry, testing, and Node built-in native-compatible primitives
 - `ci/validation/`: conformance, contracts, and policy checks

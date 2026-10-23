@@ -52,9 +52,10 @@ Upstream tools are executed; downstream executable content is not.
 
 Results are `conforms`, `drift_detected` or `unable_to_assess`. Findings include the
 path and failed expectation. The workflow stores JSON, emits annotations and writes
-a summary. Drift fails only the independent check. Failed retrieval, inaccessible
-files or checker execution cannot silently report success; initialization preserves
-an unavailable assessment if execution never completes.
+a summary. Template differences and retrieval failures remain reported as drift or
+unavailable, but the dedicated workflow is advisory and continues past errors.
+A failed upstream assessment is never claimed as a passing conformance result;
+its job conclusion must not become a branch-protection or publication requirement.
 
 The workflow file itself is copied integration. Consumers must permit its checkout
 and artifact actions and access to the public upstream repository. Upstream checker
