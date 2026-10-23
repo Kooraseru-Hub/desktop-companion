@@ -50,7 +50,7 @@ jobs:
       max-parallel: 6
       matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
     steps:
@@ -59,6 +59,18 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup-lune
+      - name: Prepare native Linux desktop dependencies
+        env:
+          CHECK_ID: ${{ matrix.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$CHECK_ID" == rust.* ]]; then
+            sudo apt-get update -qq
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+              pkg-config libwayland-dev libxkbcommon-dev libasound2-dev \
+              libudev-dev libvulkan-dev
+          fi
       - name: Run independent preflight check
         env:
           CHECK_ID: ${{ matrix.id }}
