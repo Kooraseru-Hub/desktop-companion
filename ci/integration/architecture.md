@@ -1,32 +1,51 @@
-# CI responsibility and execution architecture
+# CI ownership and execution architecture
 
-`.github/workflows/ci.yml` owns the hosted job graph, GitHub permissions, artifacts, concurrency, and publication gates. Its shell steps enter via `bash ci/run.sh <operation>`; `ci/main.luau` dispatches to an explicit Luau module, rather than executing arbitrary module paths.
+GitHub Actions owns events, independent jobs, their permissions, relationships
+and artifact transfers. `bash ci/run.sh` passes commands to `ci/main.luau`,
+which discovers executable modules strictly under `ci/operations/`. Implementation
+modules retain their existing validation, security, integration and publication
+ownership. The filesystem is the command registry; no numerical schemas or
+centralized operation tables are required.
 
 ```mermaid
-flowchart LR
-  W[GitHub Actions jobs or local Bash] --> B[ci/run.sh]
-  B --> L[ci/main.luau]
-  L --> V[ci/validation]
-  L --> F[ci/fabricator]
-  L --> S[ci/security]
-  L --> P[ci/publication]
-  L --> I[ci/integration]
+flowchart TD
+  PR[ci.yml / PR acceptance] --> PV[verification.yml / Independent preflight and compatibility]
+  PR --> PA[Trusted PR plan]
+  PV --> PG[PR gate and accepted receipts]
+  PA --> PG
+  SOURCE[source.yml / source push] --> PIPE[pipeline.yml / trusted stages]
+  MANUAL[build.yml / manual] --> PIPE
+  PIPE --> PLAN[Resolve and validate]
+  PLAN --> BUILD[Independent generation and target builds]
+  BUILD --> EVIDENCE[Receipts and acceptance gate]
+  PLAN --> EVIDENCE
+  EVIDENCE --> PUBLISH[Source-only publication]
+  OTHER[Governance and maintenance] --> LOCAL[Scoped Luau operations]
 ```
 
-A single command interface does **not** combine different GitHub jobs into one privileged process. Validation, build, evidence, and publication retain independent permission and trust boundaries. The `gate` required check remains the source-branch protection boundary.
+Jobs may be disabled only when their capabilities are unconfigured or an
+explicit selected operation does not request them. Independent checks must not
+be skipped solely because an unrelated check failed; an unavailable required
+target is not accepted evidence. Accepted receipt identity still binds the exact
+tested commit, platform and source inputs.
 
-## Allowed tooling
+Local `development.yml` is explicitly selected through act in VS Code and never
+runs the hosted publication pipeline. Optional `template.yml` produces warnings
+and reports; it cannot block PR acceptance or source promotion.
 
-- `.github/actions/setup-lune/`, `setup-github/`, `setup-rust/`, `setup-cmake/` install optional execution environments as needed.
-- `ci/fabricator/distribution/images/install.sh` is a Docker-internal installation helper, not a CI entry point.
-- `ci/publication/repo/publish-internal.sh` is an internal Git transport invoked only after the dispatcher checks publication eligibility.
-- `ci/integration/editor-bridge/` is a VS Code integration for the existing GitHub Local Actions extension, not a second CI runner.
-- `ci/libraries/bootstrap/native.mjs` provides Node built-in crypto/number operations for Luau; no Rust build or npm packages are required for the CI helper.
+## Ownership
 
-Removed execution wrappers (`run-luau`, `setup-native`, `publication/pages/action.yml`, old publish scripts) are **not** supported entry points. The public CI command is `ci/run.sh`.
+- `.github/workflows/` — event routing, job boundaries, permissions, evidence
+- `.github/actions/` — platform setup, no hidden publication authority
+- `ci/operations/` — discovered executable Luau command adapters
+- `ci/integration/` — GitHub APIs and invocation context
+- `ci/libraries/` — reusable and host-facing utilities
+- `ci/validation/` — tests, preflight inventory and workflow boundary verification
+- `ci/fabricator/` — application builds, images and packages
+- `ci/security/` — authorization, receipt acceptance and integrity
+- `ci/publication/` — repository, Pages and release output
+- `build/` — ignored disposable output
 
-## Code ownership
-
-`ci/integration/` owns GitHub APIs and controls; `ci/libraries/` owns reusable pure and host-facing modules; `ci/validation/` owns tests and repository shape; `ci/fabricator/` owns explicitly selected application builds; `ci/security/` owns authorization and receipts; `ci/publication/` owns publishing. Application `source/` declarations must never grant publication authority.
-
-See the tracked [repository architecture contract](../../rules/contracts/repository/template-architecture.md) for the normative boundary.
+CI cannot turn an approval click into administrator API credentials. Trusted
+source administrators can authorize validation and acceptance, but may not
+manufacture passing results or bypass missing build evidence.

@@ -6,30 +6,29 @@ on:
       - '.github/rulesets/**'
       - '.github/workflows/rulesets.yml'
       - 'ci/integration/github/**'
+      - 'ci/operations/**'
   push:
     branches: [source]
     paths:
       - '.github/rulesets/**'
       - '.github/workflows/rulesets.yml'
       - 'ci/integration/github/**'
+      - 'ci/operations/**'
   workflow_dispatch:
     inputs:
       operation:
+        description: Validate, inspect, or apply the declared configuration
         type: choice
-        description: Inspect or reconcile rulesets
         required: true
-        default: plan
+        default: validate
         options: [validate, plan, apply]
 
 permissions:
   contents: read
 
-concurrency:
-  group: github-rulesets-maintenance
-  cancel-in-progress: false
-
 jobs:
-  validate:
+  preflight:
+    name: Preflight / GitHub rulesets
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -37,12 +36,14 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-lune
-      - run: lune run ci/main.luau github rulesets validate
+      - name: Validate declarations
+        run: bash ci/run.sh github rulesets validate
+      - name: Run repository preflight
+        run: bash ci/run.sh preflight run validation.github-configuration.tests
 
-  reconcile:
-    if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/source') ||
-      (github.event_name == 'push' && vars.GH_CONFIGURATION_ENABLED == 'true')
+  review:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/source' && inputs.operation != 'validate' }}
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: github-governance
@@ -53,21 +54,15 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-lune
       - uses: ./.github/actions/setup-github
-      - name: Inspect or reconcile rulesets
+      - name: Record administrator-approved governance plan
         env:
-          GH_TOKEN: ${{ secrets.GH_RULESETS_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           OPERATION: ${{ inputs.operation }}
-          EVENT_NAME: ${{ github.event_name }}
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -z "${GH_TOKEN:-}" ]]; then
-            echo "::error::GH_RULESETS_TOKEN is required for ruleset API access"
-            exit 1
-          fi
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            lune run ci/main.luau github rulesets "$OPERATION"
-          else
-            lune run ci/main.luau github rulesets apply
-          fi
+          echo "::notice::Environment approval does not elevate GITHUB_TOKEN to rulesets administration."
+          echo "No custom secrets or personal tokens are required or consumed."
+          echo "Use the authenticated local gh CLI for privileged rulesets operations."
+          echo "Requested operation: $OPERATION"

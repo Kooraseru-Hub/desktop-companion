@@ -2,7 +2,7 @@
 
 ## Execution
 
-Use GitHub Local Actions in VS Code to run `.github/workflows/ci.yml` through act.
+Use GitHub Local Actions in VS Code to run the local `.github/workflows/development.yml` workflow through act. The hosted `ci.yml` validates PR acceptance and `source.yml` handles post-push publication; neither substitutes for local native builds.
 Follow [editor automation](../../standards/editor-automation.md) for non-GUI access.
 
 For extension-managed local workflow History, trigger GitHub Local Actions itself so the run and logs remain visible in VS Code. `bash ci/run.sh validate` runs the direct repository checks but does not claim to create extension-owned History. Never manufacture or
@@ -64,7 +64,7 @@ From the workspace root, any agent can query or start the real extension task:
 
 ```sh
 bash ci/run.sh local-actions status
-bash ci/run.sh local-actions start ci.yml
+bash ci/run.sh local-actions start development.yml
 ```
 
 On Windows, use Git Bash for the command wrapper. `status` reports extension task
@@ -79,8 +79,7 @@ Discovery uses `build/temp/runtime/local-actions/session.json` in the open works
 The client handles the session credential internally. Do not commit or print that
 file, create it by hand, or copy it between machines. A missing or unresponsive
 session means editor access is unavailable. After a timeout, query status and logs
-before retrying; an already accepted command may still complete. The adapter supports file workspaces with multiple workflows. `start` selects
-`ci.yml` by default; pass another workflow filename explicitly to run it alone.
+before retrying; an already accepted command may still complete. The adapter supports file workspaces with multiple workflows. `start` may select `ci.yml` by default; always pass `development.yml` explicitly for local native execution.
 The Luau client parses the selected YAML and supplies the workflow object to the
 installed extension's `githubLocalActions.runWorkflow` command. The bridge verifies
 that the source still matches the workspace file before calling that command.

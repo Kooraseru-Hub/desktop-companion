@@ -635,7 +635,7 @@ function Receipts.Run(provided: { string }?)
 		local label = if selected
 			then Request.PullRequestLabel({ number = D.Number(selected, "number"), title = D.Text(selected, "title") })
 			else "Source"
-		api().Request("/actions/workflows/ci.yml/dispatches", {
+		api().Request("/actions/workflows/build.yml/dispatches", {
 			Method = "POST",
 			Body = assert(C.Encode(C.Object({
 				ref = if bootstrap then Git.Text({ "branch", "--show-current" }) else "source",

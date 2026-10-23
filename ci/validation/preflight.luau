@@ -28,10 +28,6 @@ local RESULT = ROOT .. "/results.json"
 
 --# Helpers
 
-local function failure(message: string, path: string?): Report.Finding
-	return { severity = "error", message = message, file = path }
-end
-
 local function validation(check: Registry.Check, reports: { Test.Report }): Check
 	return {
 		id = check.id,
@@ -50,13 +46,15 @@ local function validation(check: Registry.Check, reports: { Test.Report }): Chec
 					if not case.Success then
 						table.insert(
 							findings,
-							{ severity = "error", message = case.Error or "test failed", case_name = case.Name }
+							{ severity = "error", message = case.Error or "test failed", case_name = case.Name, file = check.path, line = 1 }
 						)
 					end
 				end
 			end
 			if not ok and #findings == 0 then
-				table.insert(findings, failure(tostring(message), nil))
+				for _, finding in Report.FailureFindings(tostring(message), check.path) do
+					table.insert(findings, finding)
+				end
 			end
 			return {
 				check_id = check.id,
@@ -119,9 +117,21 @@ function Preflight.Run(arguments: { string }?)
 		Stdio.write(Serde.encode("json", descriptions, true) .. "\n")
 		return
 	end
-	assert(args[1] == "run" and args[2], "expected preflight list | run <ID|--all> [--case <name>] | results")
+	assert(args[1] == "run" and args[2], "expected preflight list | run <ID|--all|--static> [--case <name>] | results")
 	assert(#args == 2 or (#args == 4 and args[3] == "--case"), "unexpected preflight arguments")
-	local selected = PreflightChecks.Select(checks, args[2], args[4])
+	local selected: { Check }
+	if args[2] == "--static" then
+		assert(#args == 2, "--static does not accept a test case")
+		selected = {}
+		for _, check in checks do
+			if check.kind == "static" then
+				table.insert(selected, check)
+			end
+		end
+		assert(#selected > 0, "no static preflight checks were discovered")
+	else
+		selected = PreflightChecks.Select(checks, args[2], args[4])
+	end
 	Fs.writeDir(ROOT)
 	local candidate = ROOT .. "/lock-" .. Serde.hash("sha256", Datetime.now():toIsoDate() .. tostring(math.random()))
 	Fs.writeFile(candidate, "preflight run in progress; remove run.lock only after its process has stopped")
@@ -158,6 +168,10 @@ function Preflight.Run(arguments: { string }?)
 						Stdio.write(
 							location .. ": " .. severity .. ": " .. finding.message:gsub("[\r\n]+", " ") .. "\n"
 						)
+						if Process.env.GITHUB_ACTIONS == "true" and finding.severity == "error" then
+							local escaped = finding.message:gsub("%%", "%%25"):gsub("\r", "%%0D"):gsub("\n", "%%0A")
+							Stdio.write("::error file=" .. finding.file .. ",line=" .. tostring(finding.line) .. "::" .. escaped .. "\n")
+						end
 					end
 				end
 			end

@@ -6,36 +6,29 @@ on:
       - '.github/projects/**'
       - '.github/workflows/projects.yml'
       - 'ci/integration/github/**'
-      - 'ci/main.luau'
-  pull_request_target:
-    types: [opened]
-  issues:
-    types: [opened, labeled]
+      - 'ci/operations/**'
   push:
     branches: [source]
     paths:
       - '.github/projects/**'
       - '.github/workflows/projects.yml'
       - 'ci/integration/github/**'
+      - 'ci/operations/**'
   workflow_dispatch:
     inputs:
       operation:
-        description: Inspect or reconcile declared Projects
+        description: Validate, inspect, or apply the declared configuration
         type: choice
         required: true
-        default: plan
+        default: validate
         options: [validate, plan, apply]
 
 permissions:
   contents: read
 
-concurrency:
-  group: github-projects-maintenance
-  cancel-in-progress: false
-
 jobs:
-  validate:
-    if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+  preflight:
+    name: Preflight / GitHub projects
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -43,15 +36,14 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-lune
-      - run: lune run ci/main.luau github projects validate
+      - name: Validate declarations
+        run: bash ci/run.sh github projects validate
+      - name: Run repository preflight
+        run: bash ci/run.sh preflight run validation.github-configuration.tests
 
-  reconcile:
-    # Never execute a fork's code with the project-scoped credential.
-    if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/source') ||
-      (vars.GH_CONFIGURATION_ENABLED == 'true' &&
-       (github.event_name == 'push' || github.event_name == 'issues' ||
-        github.event_name == 'pull_request_target'))
+  review:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/source' && inputs.operation != 'validate' }}
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: github-governance
@@ -62,23 +54,15 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-lune
       - uses: ./.github/actions/setup-github
-      - name: Reconcile or add project item
+      - name: Record administrator-approved governance plan
         env:
-          GH_TOKEN: ${{ secrets.GH_PROJECTS_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          REQUESTED_OPERATION: ${{ inputs.operation }}
-          EVENT_NAME: ${{ github.event_name }}
+          OPERATION: ${{ inputs.operation }}
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -z "${GH_TOKEN:-}" ]]; then
-            echo "::error::GH_PROJECTS_TOKEN is required for project API access"
-            exit 1
-          fi
-          if [[ "$EVENT_NAME" == "issues" || "$EVENT_NAME" == "pull_request_target" ]]; then
-            lune run ci/main.luau github projects event
-          elif [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            lune run ci/main.luau github projects "${REQUESTED_OPERATION}"
-          else
-            lune run ci/main.luau github projects apply
-          fi
+          echo "::notice::Environment approval does not elevate GITHUB_TOKEN to projects administration."
+          echo "No custom secrets or personal tokens are required or consumed."
+          echo "Use the authenticated local gh CLI for privileged projects operations."
+          echo "Requested operation: $OPERATION"

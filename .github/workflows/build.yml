@@ -1,0 +1,186 @@
+name: Manual CI
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "Run / Operation"
+        type: choice
+        default: "Validate"
+        options:
+          - "Validate"
+          - "Build"
+          - "Publish"
+          - "Full Run"
+      pull_request:
+        description: "Run / Pull request"
+        type: choice
+        default: "Source"
+        # BEGIN GENERATED PR CHOICES
+        options:
+          - "Source"
+        # END GENERATED PR CHOICES
+      validation_scope:
+        description: "Validate / Scope"
+        type: choice
+        default: "All"
+        options:
+          - "All"
+          - "Configuration"
+          - "Workflow rules"
+          - "Access policy"
+          - "Receipts"
+          - "Release tooling"
+      build_targets:
+        description: "Build / Targets"
+        type: choice
+        default: "Configured"
+        options:
+          - "Configured"
+          - "All supported"
+          - "Linux"
+          - "Windows"
+          - "macOS"
+          - "alpine-gcc-x64"
+          - "alpine-gcc-arm64"
+          - "alpine-clang-x64"
+          - "alpine-clang-arm64"
+          - "alpine-rust-x64"
+          - "alpine-rust-arm64"
+          - "debian-gcc-x64"
+          - "debian-gcc-arm64"
+          - "debian-clang-x64"
+          - "debian-clang-arm64"
+          - "debian-rust-x64"
+          - "debian-rust-arm64"
+          - "debian-mingw-x64"
+          - "debian-mingw-arm64"
+          - "ubuntu-gcc-x64"
+          - "ubuntu-gcc-arm64"
+          - "ubuntu-clang-x64"
+          - "ubuntu-clang-arm64"
+          - "fedora-gcc-x64"
+          - "fedora-gcc-arm64"
+          - "fedora-clang-x64"
+          - "fedora-clang-arm64"
+          - "arch-gcc-x64"
+          - "arch-clang-x64"
+          - "windows-msvc-x64"
+          - "windows-rust-x64"
+          - "windows-msvc-arm64"
+          - "windows-rust-arm64"
+          - "macos-clang-x64"
+          - "macos-rust-x64"
+          - "macos-clang-arm64"
+          - "macos-rust-arm64"
+      compiler:
+        description: "Build / Compiler filter"
+        type: choice
+        default: "Any"
+        options:
+          - "Any"
+          - "GCC"
+          - "Clang"
+          - "MSVC"
+          - "MinGW"
+          - "Rust"
+      architecture:
+        description: "Build / Architecture filter"
+        type: choice
+        default: "Any"
+        options:
+          - "Any"
+          - "x64"
+          - "ARM64"
+      images:
+        description: "Build / Container images"
+        type: choice
+        default: "Configured"
+        options:
+          - "Configured"
+          - "Skip"
+          - "Required by selected builds"
+          - "All catalogue images"
+      repository_output:
+        description: "Outputs / Repository"
+        type: choice
+        default: "Configured"
+        options:
+          - "Configured"
+          - "Skip"
+          - "Generate only"
+          - "Generate and publish"
+      documentation_output:
+        description: "Outputs / Documentation"
+        type: choice
+        default: "Configured"
+        options:
+          - "Configured"
+          - "Skip"
+          - "Generate only"
+          - "Generate and publish"
+      release_output:
+        description: "Outputs / Releases"
+        type: choice
+        default: "Configured"
+        options:
+          - "Configured"
+          - "Skip"
+          - "Assemble only"
+          - "Publish Release"
+          - "Publish Pre-Release"
+      cache_policy:
+        description: "Policy / Cache"
+        type: choice
+        default: "Reuse matching results"
+        options:
+          - "Reuse matching results"
+          - "Rebuild outputs"
+          - "Rebuild images and outputs"
+          - "Require stored results"
+      gate_policy:
+        description: "Policy / Gates"
+        type: choice
+        default: "Enforce all"
+        options:
+          - "Enforce all"
+          - "Ignore validation failures"
+          - "Ignore incomplete coverage"
+          - "Ignore both"
+      release_version:
+        description: "Release / Version (optional override, paired with source commit)"
+        type: string
+        default: ""
+      release_commit:
+        description: "Release / Source commit (full SHA, paired with version)"
+        type: string
+        default: ""
+
+
+permissions:
+  contents: write
+  actions: read
+  pull-requests: read
+  checks: write
+  discussions: write
+  pages: write
+  id-token: write
+
+jobs:
+  pipeline:
+    uses: ./.github/workflows/pipeline.yml
+    with:
+      operation: ${{ inputs.operation }}
+      pull_request: ${{ inputs.pull_request }}
+      validation_scope: ${{ inputs.validation_scope }}
+      build_targets: ${{ inputs.build_targets }}
+      compiler: ${{ inputs.compiler }}
+      architecture: ${{ inputs.architecture }}
+      images: ${{ inputs.images }}
+      repository_output: ${{ inputs.repository_output }}
+      documentation_output: ${{ inputs.documentation_output }}
+      release_output: ${{ inputs.release_output }}
+      cache_policy: ${{ inputs.cache_policy }}
+      gate_policy: ${{ inputs.gate_policy }}
+      release_version: ${{ inputs.release_version }}
+      release_commit: ${{ inputs.release_commit }}

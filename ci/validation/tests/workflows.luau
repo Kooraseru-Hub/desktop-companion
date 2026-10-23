@@ -14,7 +14,7 @@ local Rules = require("../../libraries/registry/rules")
 --# Helpers
 
 local function validate(input: Cases.Patch): boolean
-	local workflow = Serde.decode("yaml", Fs.readFile(".github/workflows/ci.yml"))
+	local workflow = Serde.decode("yaml", Fs.readFile(".github/workflows/pipeline.yml"))
 	local candidate = Cases.Apply(workflow, input)
 	local definitions = Rules.Read("ci/validation/ruleset.json", "workflows.rules")
 	local actionRules = assert(definitions.actions, "missing action validation rules")
