@@ -26,6 +26,9 @@ jobs:
           persist-credentials: false
       - name: Set up validation runtime
         uses: ./.github/actions/setup-lune
+      - name: Check contribution contract cases
+        shell: bash
+        run: lune run ci/main.luau preflight run validation.contributions.tests
       - name: Validate contribution body
         shell: bash
         run: lune run ci/main.luau contribution-check
