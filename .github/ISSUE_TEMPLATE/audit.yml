@@ -1,0 +1,56 @@
+name: Audit finding
+description: Record a rules violation, coverage gap, or explicitly deferred design
+title: "[audit] "
+body:
+  - type: dropdown
+    id: classification
+    attributes:
+      label: Finding classification
+      options:
+        - Verified contract violation
+        - Verification or platform coverage gap
+        - Deferred design or implementation
+    validations:
+      required: true
+  - type: input
+    id: owner
+    attributes:
+      label: Owning paths
+      placeholder: hosts/linux/runtime/ and rules/projects/desktop-companion.md
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence and revision
+      description: Link paths, rule text, logs, tests, or the documented deferred decision. Separate fact from inference.
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact and boundary
+      description: What breaks, remains unverified, or cannot yet be supported? Do not infer a test failure from missing coverage.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      placeholder: |
+        - [ ] ...
+        - [ ] ...
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Required verification
+      description: Name the checks and environments that would establish resolution.
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies or decisions
+      placeholder: None, or linked blockers.

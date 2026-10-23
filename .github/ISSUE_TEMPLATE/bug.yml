@@ -1,0 +1,59 @@
+name: Bug
+description: Report a reproducible defect or broken contract
+title: "[bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe observed behavior and cite relevant paths or evidence.
+        A bug report does not establish publication authority or test success.
+  - type: input
+    id: owner
+    attributes:
+      label: Owning path or subsystem
+      placeholder: source/app/content/ or hosts/linux/
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed behavior
+      description: Include the failing state, command, log, or exact error.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: Cite the governing rule or user-visible contract if applicable.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction and evidence
+      description: Include revision, OS/architecture, and steps. Say untested if you cannot reproduce.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Observable changes that would resolve this issue.
+      placeholder: |
+        - [ ] ...
+        - [ ] ...
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification and coverage
+      description: Required preflight/integration/platform checks; state what cannot be tested.
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies or blockers
+      placeholder: None, or link related issues and decisions.

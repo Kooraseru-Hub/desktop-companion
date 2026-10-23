@@ -1,0 +1,46 @@
+name: Work item
+description: Propose implementation, refactoring, or maintenance with clear acceptance
+title: "[work] "
+body:
+  - type: input
+    id: owner
+    attributes:
+      label: Owning path or subsystem
+      placeholder: source/app/ or ci/validation/
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Outcome and rationale
+      description: What should change, and why is it necessary?
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and boundaries
+      description: Required work, affected interfaces, non-goals, and security boundaries.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      placeholder: |
+        - [ ] Observable behavior or structural contract
+        - [ ] Negative/boundary behavior
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification and evidence
+      description: Exact checks or platform acceptance needed. Do not call unavailable coverage passed.
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies and open decisions
+      placeholder: None, or the issue/decision that blocks implementation.

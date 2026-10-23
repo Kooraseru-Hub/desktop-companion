@@ -1,6 +1,6 @@
 # Planning
 
-Implementation plans and unresolved design decisions belong here. These documents are not contributor rules and do not override `rules/` or its contracts.
+Historical architectural decisions and implementation context belong here. Active work, unresolved decisions requiring action, ownership, and acceptance criteria belong in GitHub issues and the shared Project, following `rules/workflows/github-work.md`. These documents are not contributor rules and do not override `rules/` or its contracts.
 
 - [Repository, build outputs, Workshop, and state plan](repository-architecture.md): decisions, proposed ownership, migration sequence, and acceptance checks.
 - [Contributor commands](../../README.md): Local Actions and application execution.
