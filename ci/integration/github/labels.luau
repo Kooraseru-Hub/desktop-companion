@@ -17,7 +17,7 @@ function Labels.Run(operation: string)
         return
     end
 
-    local actual: { [string]: Client.Object } = {}
+    local actual: { [string]: Client.Record } = {}
     for page = 1, 20 do
         local batch = Client.Array(Client.Rest("labels?per_page=100&page=" .. page))
         for _, entry in batch do

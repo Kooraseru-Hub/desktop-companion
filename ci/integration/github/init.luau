@@ -14,7 +14,7 @@ local Rulesets = require("./rulesets")
 function GitHubConfiguration.Run(args: { string })
     local capability, operation = args[1], args[2]
     assert(args[3] == nil, "unexpected github capability arguments")
-    assert(operation == "validate" or operation == "plan" or operation == "apply",
+    assert(operation == "validate" or operation == "plan" or operation == "apply" or (capability == "projects" and operation == "event"),
         "expected validate, plan, or apply")
     if capability == "labels" then
         Labels.Run(operation)

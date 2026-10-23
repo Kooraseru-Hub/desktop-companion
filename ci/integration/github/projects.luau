@@ -13,13 +13,13 @@ local Definitions = require("./definitions")
 
 --# Helpers
 
-local function mutate(name: string, inputType: string, input: { [string]: unknown }): Client.Object
+local function mutate(name: string, inputType: string, input: { [string]: unknown }): Client.Record
     local query = "mutation($input:" .. inputType .. "!){ " .. name ..
         "(input:$input){ projectV2{id} } }"
     return Client.Object(Client.Graphql(query, { input = input })[name])
 end
 
-local function graphql(query: string, values: { [string]: unknown }): Client.Object
+local function graphql(query: string, values: { [string]: unknown }): Client.Record
     return Client.Graphql(query, values)
 end
 
@@ -42,11 +42,11 @@ local function repository(): (string, Client.Object, Client.Object)
     return owner, repo, Client.Object(repo.owner)
 end
 
-local function projectsUnder(owner: Client.Object): { [string]: Client.Object }
+local function projectsUnder(owner: Client.Record): { [string]: Client.Record }
     local connection = Client.Object(owner.projectsV2)
     local page = Client.Object(connection.pageInfo)
     assert(page.hasNextPage == false, "project list pagination unsupported; refusing incomplete reconciliation")
-    local projects: { [string]: Client.Object } = {}
+    local projects: { [string]: Client.Record } = {}
     for _, value in Client.Array(connection.nodes) do
         local entry = Client.Object(value)
         local title = assert(entry.title, "project missing title")
@@ -57,7 +57,7 @@ local function projectsUnder(owner: Client.Object): { [string]: Client.Object }
     return projects
 end
 
-local function projectDetails(id: string): Client.Object
+local function projectDetails(id: string): Client.Record
     local query = [[query($id:ID!){node(id:$id){... on ProjectV2{
       fields(first:100){pageInfo{hasNextPage} nodes{
         __typename ... on ProjectV2Field{name dataType}
@@ -69,7 +69,7 @@ local function projectDetails(id: string): Client.Object
     return Client.Object(graphql(query, { id = id }).node)
 end
 
-local function createProject(owner: Client.Object, repo: Client.Object, wanted: Definitions.Project): string
+local function createProject(owner: Client.Record, repo: Client.Record, wanted: Definitions.Project): string
     -- Create private, then set visibility explicitly before adding content.
     local mutation = [[mutation($input:CreateProjectV2Input!){
       createProjectV2(input:$input){projectV2{id}}
@@ -114,8 +114,8 @@ local function createView(projectId: string, view: Definitions.View)
     })
 end
 
-local function reconcile(wanted: Definitions.Project, existing: Client.Object?,
-    owner: Client.Object, repo: Client.Object, apply: boolean): number
+local function reconcile(wanted: Definitions.Project, existing: Client.Record?,
+    owner: Client.Record, repo: Client.Record, apply: boolean): number
     local changes = 0
     local id: string
     local fresh = existing == nil
@@ -139,8 +139,8 @@ local function reconcile(wanted: Definitions.Project, existing: Client.Object?,
     end
 
     local details = if fresh then nil else projectDetails(id)
-    local fields: { [string]: Client.Object } = {}
-    local views: { [string]: Client.Object } = {}
+    local fields: { [string]: Client.Record } = {}
+    local views: { [string]: Client.Record } = {}
     if details then
         local fc = Client.Object(details.fields)
         local vc = Client.Object(details.views)

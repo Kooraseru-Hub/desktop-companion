@@ -27,7 +27,7 @@ local function payload(declaration: Definitions.Ruleset): { [string]: unknown }
     }
 end
 
-local function sameRules(actual: Client.Object, wanted: Definitions.Ruleset): boolean
+local function sameRules(actual: Client.Record, wanted: Definitions.Ruleset): boolean
     if actual.target ~= wanted.target or actual.enforcement ~= wanted.enforcement then
         return false
     end
@@ -73,7 +73,7 @@ function Rulesets.Run(operation: string)
 
     local existing = Client.Array(Client.Rest("rulesets?per_page=100"))
     assert(#existing < 100, "ruleset list may be truncated; refusing reconciliation")
-    local byName: { [string]: Client.Object } = {}
+    local byName: { [string]: Client.Record } = {}
     for _, raw in existing do
         local current = Client.Object(raw)
         local name = assert(current.name, "ruleset missing name")

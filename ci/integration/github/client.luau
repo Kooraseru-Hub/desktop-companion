@@ -8,6 +8,8 @@ local Client = {}
 local GitHub = require("../../libraries/bootstrap/github")
 local Shape = require("../../libraries/registry/shape")
 
+export type Record = Shape.Object
+
 --# Functions
 
 function Client.Object(value: unknown): Shape.Object

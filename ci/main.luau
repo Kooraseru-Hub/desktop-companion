@@ -48,6 +48,8 @@ else
         require("./validation/template").Run(forwarded)
     elseif op == "integration-refresh-prs" then
         require("./integration/refresh-prs").Run(forwarded)
+    elseif op == "github" then
+        require("./integration/github").Run(forwarded)
     elseif op == "local-actions" then
         require("./integration/local-actions").Run(forwarded)
     elseif op == "configure-editor" then
