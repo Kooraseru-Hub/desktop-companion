@@ -1034,26 +1034,6 @@
           "equals": "read"
         },
         {
-          "path": "on.pull_request_target",
-          "exists": true
-        },
-        {
-          "path": "on.push",
-          "exists": true
-        },
-        {
-          "path": "on.workflow_dispatch",
-          "exists": true
-        },
-        {
-          "path": "on.pull_request",
-          "absent": true
-        },
-        {
-          "path": "on.workflow_run",
-          "absent": true
-        },
-        {
           "path": "jobs.validation-receipt.if",
           "required_substrings": [
             "github.event_name == 'workflow_dispatch'",
@@ -1073,39 +1053,25 @@
           ]
         },
         {
-          "path": "on.workflow_dispatch.inputs.claim",
-          "absent": true
-        },
-        {
-          "path": "on.workflow_dispatch.inputs.pr",
-          "absent": true
-        },
-        {
-          "path": "on.workflow_dispatch.inputs.target",
-          "absent": true
-        },
-        {
-          "path": "jobs.refresh-prs.name",
-          "equals": "Maintenance / Pull request choices"
-        },
-        {
-          "path": "on.workflow_dispatch.inputs",
-          "key_count": 14,
-          "message": "CI panel requires fourteen inputs"
-        },
-        {
-          "path": "on.workflow_dispatch.inputs",
-          "count_where": {
-            "field": "type",
-            "equals": "choice",
-            "count": 12
-          },
-          "message": "CI panel requires twelve dropdowns"
-        },
-        {
           "path": "jobs.gate.name",
           "absent": true,
           "message": "Keep the required gate check name stable"
+        },
+        {
+          "path": "on.workflow_call",
+          "exists": true
+        },
+        {
+          "path": "on.pull_request_target",
+          "absent": true
+        },
+        {
+          "path": "on.push",
+          "absent": true
+        },
+        {
+          "path": "on.workflow_dispatch",
+          "absent": true
         }
       ],
       "collections": [
@@ -1124,8 +1090,7 @@
           "exclude_keys": [
             "gate",
             "validation-receipt",
-            "validate",
-            "refresh-prs"
+            "validate"
           ]
         },
         {

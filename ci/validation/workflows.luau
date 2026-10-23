@@ -151,9 +151,56 @@ function Workflows.CheckActions(workflow: unknown, actionRules: Rules.Document, 
 	inspect(workflow)
 end
 
+
+-- A PR never receives build/publication permissions from its proposed changes.
+-- The stable gate observes every required independent check and verifies receipts.
+function Workflows.CheckPRBoundaries(workflow: unknown)
+	local jobs = Rules.Entries(Rules.Property(workflow, "jobs"))
+	local gate = Rules.Entries(jobs.gate)
+	local needs = Rules.Array(gate.needs)
+	assert(gate.name == nil and tostring(gate["if"]):find("always()", 1, true),
+		"PR required gate must preserve its identity and run after failures")
+	for _, name in { "preflight", "native-compat", "validate" } do
+		assert(jobs[name] ~= nil and table.find(needs, name), "PR gate must observe " .. name)
+	end
+	local uses = Rules.Array(gate.steps)
+	local receipt = false
+	for _, raw in uses do
+		local step = Rules.Entries(raw)
+		if type(step.run) == "string" and step.run:find("receipts verify-pr", 1, true) then
+			receipt = true
+		end
+	end
+	assert(receipt, "PR gate must verify independently accepted build evidence")
+	for _, name in { "preflight", "native-compat" } do
+		local job = Rules.Entries(jobs[name])
+		local permissions = Rules.Entries(job.permissions)
+		for _, level in permissions do
+			assert(level ~= "write", "untrusted PR checks cannot receive write permissions")
+		end
+	end
+end
+
+-- Entrypoints select *why* CI runs; the reusable pipeline owns its trusted stages.
+function Workflows.CheckEntrypoints(source: unknown, manual: unknown)
+	for _, pair in {
+		{ source, "on.push", "source" },
+		{ manual, "on.workflow_dispatch", "manual" },
+	} do
+		local workflow, trigger, kind = pair[1], pair[2], pair[3]
+		assert(Rules.Property(workflow, trigger) ~= nil, "missing " .. kind .. " entrypoint trigger")
+		local jobs = Rules.Entries(Rules.Property(workflow, "jobs"))
+		local call = Rules.Entries(jobs.pipeline)
+		assert(call.uses == "./.github/workflows/pipeline.yml", "entrypoint must call trusted pipeline")
+	end
+end
+
 function Workflows.Run()
 	local definitions = Rules.Read("ci/validation/ruleset.json", "workflows.rules")
-	local workflow = readYaml(".github/workflows/ci.yml")
+	local workflow = readYaml(".github/workflows/pipeline.yml")
+	local manual = readYaml(".github/workflows/build.yml")
+	local pullRequest = readYaml(".github/workflows/ci.yml")
+	local source = readYaml(".github/workflows/source.yml")
 	local controlCheck = definitions.controls
 	local actionRules = definitions.actions
 
@@ -163,7 +210,10 @@ function Workflows.Run()
 	Rules.Validate(workflow, definitions)
 	Workflows.CheckBoundaries(workflow)
 	Workflows.CheckActions(workflow, actionRules)
-	validateControls(workflow, controlCheck)
+	validateControls(manual, controlCheck)
+	Workflows.CheckPRBoundaries(pullRequest)
+	Workflows.CheckEntrypoints(source, manual)
+	Workflows.CheckActions(pullRequest, actionRules)
 
 	for _, name in ipairs(Fs.readDir(".github/actions")) do
 		local path = ".github/actions/" .. name .. "/action.yml"
