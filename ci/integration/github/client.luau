@@ -21,7 +21,7 @@ function Client.Array(value: unknown): { unknown }
     return Shape.Sequence(value)
 end
 
-function Client.Rest(path: string, method: string?, body: unknown): unknown
+function Client.Rest(path: string, method: string?, body: unknown?): unknown
     return GitHub.Api("repos/" .. GitHub.Repository() .. "/" .. path, method, body)
 end
 

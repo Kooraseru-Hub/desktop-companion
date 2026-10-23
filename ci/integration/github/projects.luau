@@ -23,7 +23,7 @@ local function graphql(query: string, values: { [string]: unknown }): Client.Rec
     return Client.Graphql(query, values)
 end
 
-local function repository(): (string, Client.Object, Client.Object)
+local function repository(): (string, Client.Record, Client.Record)
     local owner, name = Client.Repository()
     local data = graphql([[query($owner:String!,$name:String!){
       repository(owner:$owner,name:$name){
