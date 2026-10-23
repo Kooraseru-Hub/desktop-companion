@@ -1,0 +1,30 @@
+-- ci/integration/github/init.luau
+--!strict
+
+local GitHubConfiguration = {}
+
+--# Modules
+
+local Labels = require("./labels")
+local Projects = require("./projects")
+local Rulesets = require("./rulesets")
+
+--# Functions
+
+function GitHubConfiguration.Run(args: { string })
+    local capability, operation = args[1], args[2]
+    assert(args[3] == nil, "unexpected github capability arguments")
+    assert(operation == "validate" or operation == "plan" or operation == "apply",
+        "expected validate, plan, or apply")
+    if capability == "labels" then
+        Labels.Run(operation)
+    elseif capability == "rulesets" then
+        Rulesets.Run(operation)
+    elseif capability == "projects" then
+        Projects.Run(operation)
+    else
+        error("unknown GitHub capability: " .. tostring(capability))
+    end
+end
+
+return GitHubConfiguration
