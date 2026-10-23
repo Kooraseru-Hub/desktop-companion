@@ -31,5 +31,7 @@ These rules apply to work on Desktop Companion. They supplement the tracked Rust
 - Run targeted formatting, compiler checks, workspace tests, Clippy and named validation cases through `lune run ci/main.luau preflight`. Run integration builds and native smoke checks through extension-owned Local Actions workflows. Local preflight does not establish full target coverage, accepted receipts or publication eligibility. Do not bypass these entry points with direct Cargo, act, development scripts or application launches; report unavailable tooling or runners explicitly.
 - Headless checks cannot establish compositor layering, native UI focus, actual GPU output or model fidelity. Report untested runtime coverage accurately.
 
-Contributor commands belong in the root README; architecture progress belongs in
-`.github/planning/repository-architecture.md`. Do not add source-directory guides.
+Contributor commands belong in the root README. Track architecture progress,
+unresolved decisions, and implementation acceptance in GitHub issues and the
+[shared Project](https://github.com/users/Kooraseru/projects/2) under
+`rules/workflows/github-work.md`. Do not add planning or source-directory guides.

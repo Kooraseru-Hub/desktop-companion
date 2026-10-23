@@ -20,8 +20,9 @@ preflight results establish what was actually checked. These roles are separate.
 - PRs link the issue with a closing reference when they fully resolve it.
   Partial PRs use an ordinary issue reference and leave the issue open.
 - `rules/` remains authoritative for implementation and security contracts.
-  Architecture notes in `.github/planning/` are historical design context, not
-  a second task backlog. Local agent plans and generated `AGENTS.md` are disposable.
+  Do not maintain a tracked planning directory or a second task backlog.
+  Durable architecture contracts belong in `rules/`; implementation history
+  belongs in issues and PRs. Local agent plans and generated `AGENTS.md` are disposable.
 
 ## Issue shape
 

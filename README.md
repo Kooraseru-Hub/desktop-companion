@@ -89,12 +89,13 @@ above is for contributor interaction.
 ## Repository owners
 
 - `source/`: shared application, contracts, Cargo metadata and factory-resource staging.
-- `hosts/`: discovered OS/architecture implementations; runtime code and native dependencies live under each host’s `runtime/`.
+- `hosts/`: discovered OS/architecture implementations; runtime code and native dependencies live under each hostâ€™s `runtime/`.
 - `plugins/`: independently owned format/capability providers; [plugin author guide](plugins/README.md).
 - `assets/`: repository media and bundled Workshop defaults.
 - `ci/`: universal orchestration, validation, evidence and publication.
 - `build/`: disposable compiler caches, diagnostics and completed outputs.
 
-See [project rules](rules/projects/desktop-companion.md) and the
-[architecture plan](.github/planning/repository-architecture.md) for contracts and
-implemented-versus-planned boundaries. No source-directory setup guides are required.
+See [project rules](rules/projects/desktop-companion.md) for implementation
+contracts and the [shared GitHub Project](https://github.com/users/Kooraseru/projects/2)
+for active work, deferred features, and acceptance gaps. No tracked planning
+directory or source-directory setup guides are required.
