@@ -9,7 +9,7 @@ centralized operation tables are required.
 
 ```mermaid
 flowchart TD
-  PR[ci.yml / PR acceptance] --> PV[Preflight and compatibility]
+  PR[ci.yml / PR acceptance] --> PV[verification.yml / Independent preflight and compatibility]
   PR --> PA[Trusted PR plan]
   PV --> PG[PR gate and accepted receipts]
   PA --> PG

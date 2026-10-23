@@ -18,7 +18,8 @@ source after authorization. Do not introduce another repository or require
 organization-specific infrastructure.
 
 Workflow entrypoints are separated by event and authority. `.github/workflows/ci.yml`
-owns read-only PR preflight plus trusted receipt verification and preserves the
+calls independent read-only checks in `verification.yml`, performs trusted
+receipt verification and preserves the
 required `gate` check name. `source.yml` owns source-push entry, `build.yml` owns
 administrator/manual selection, and `pipeline.yml` is the shared trusted source
 build/evidence/publication job graph, invoked with `workflow_call`. `refactor.yml`

@@ -174,6 +174,10 @@ function Workflows.CheckPRBoundaries(workflow: unknown)
 	assert(receipt, "PR gate must verify independently accepted build evidence")
 	for _, name in { "preflight", "native-compat" } do
 		local job = Rules.Entries(jobs[name])
+		if name == "preflight" then
+			assert(job.uses == "./.github/workflows/verification.yml",
+				"PR preflight must use independent check workflow")
+		end
 		local permissions = Rules.Entries(job.permissions)
 		for _, level in permissions do
 			assert(level ~= "write", "untrusted PR checks cannot receive write permissions")

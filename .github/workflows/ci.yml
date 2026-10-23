@@ -15,26 +15,9 @@ permissions:
 
 jobs:
   preflight:
-    name: Preflight / Submitted revision
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    uses: ./.github/workflows/verification.yml
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - uses: ./.github/actions/setup-lune
-      - name: Execute full check inventory
-        run: bash ci/run.sh preflight run --all
-      - name: Preserve preflight evidence
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: pr-preflight
-          path: build/debug/preflight/results.json
-          if-no-files-found: warn
 
   native-compat:
     name: Compatibility / ${{ matrix.os }}

@@ -10,6 +10,7 @@ strictly bounded `.luau` modules under `ci/operations/`.
 | File | Owner | Event | Result |
 | --- | --- | --- | --- |
 | `ci.yml` | PR safety and acceptance | `pull_request_target` | Required `gate` |
+| `verification.yml` | Discovered independent preflight checks | PR and reusable call | Per-check results and required summary |
 | `source.yml` | Authorized post-push promotion | source `push` | Reusable full pipeline |
 | `build.yml` | Administrator manual controls | `workflow_dispatch` | Reusable selected pipeline |
 | `pipeline.yml` | Validation, build, receipts, publication | `workflow_call` | Stage evidence and gate |
@@ -21,7 +22,8 @@ strictly bounded `.luau` modules under `ci/operations/`.
 
 ## Required evidence
 
-PR preflight runs the proposed commit in a read-only job; compatibility probes
+PR preflight discovers mandatory checks from the proposed commit and runs them
+as independent read-only matrix jobs via `verification.yml`; compatibility probes
 run separately on Linux and Windows. The trusted source-controller job resolves
 the PR and release plan. The required `gate` observes all outcomes and verifies
 existing independent administrator-accepted receipts before accepting the PR.

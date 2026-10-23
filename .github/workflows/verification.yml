@@ -1,0 +1,95 @@
+name: Independent PR verification
+
+on:
+  pull_request:
+    branches: [source]
+  workflow_call:
+
+permissions:
+  contents: read
+
+# Each check is a real job; a failing check cannot silently prevent unrelated
+# checks from running. The summary fails whenever coverage is incomplete.
+concurrency:
+  group: verification-${{ github.event.pull_request.number || github.ref }}-${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  discover:
+    name: Preflight / Discover checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.inventory.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-lune
+      - name: Discover mandatory checks by shape
+        id: inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash ci/run.sh preflight list > "$RUNNER_TEMP/preflight-list.json"
+          matrix="$(jq -c '{include: [.[] | {id: .id}]}' "$RUNNER_TEMP/preflight-list.json")"
+          count="$(jq '.include | length' <<< "$matrix")"
+          [[ "$count" -ge 1 && "$count" -le 200 ]] || {
+            echo "::error::Invalid or empty preflight inventory"
+            exit 1
+          }
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "Discovered $count checks" >> "$GITHUB_STEP_SUMMARY"
+
+  check:
+    name: Check / ${{ matrix.id }}
+    needs: discover
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-lune
+      - name: Run independent preflight check
+        env:
+          CHECK_ID: ${{ matrix.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash ci/run.sh preflight run "$CHECK_ID"
+      - name: Preserve individual diagnostic report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: preflight-${{ matrix.id }}
+          path: build/debug/preflight/results.json
+          if-no-files-found: warn
+
+  summary:
+    name: Required preflight coverage
+    if: ${{ always() }}
+    needs: [discover, check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require discovery and every check to succeed
+        env:
+          DISCOVERY: ${{ needs.discover.result }}
+          CHECKS: ${{ needs.check.result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'Discovery: %s\nChecks: %s\n' "$DISCOVERY" "$CHECKS"
+          [[ "$DISCOVERY" == success && "$CHECKS" == success ]] || {
+            echo "::error::Preflight failed, was blocked, or was not executed"
+            exit 1
+          }
