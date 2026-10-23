@@ -53,6 +53,38 @@
     "version": "2.0.0",
     "tasks": [
       {
+        "label": "Preflight: Static checks",
+        "type": "process",
+        "command": "lune",
+        "args": [
+          "run",
+          "ci/main.luau",
+          "preflight",
+          "run",
+          "--static",
+          "--problems"
+        ],
+        "options": {
+          "cwd": "${workspaceFolder:Desktop Companion}"
+        },
+        "problemMatcher": {
+          "owner": "preflight",
+          "source": "preflight",
+          "fileLocation": [
+            "autodetect",
+            "${workspaceFolder:Desktop Companion}"
+          ],
+          "pattern": {
+            "regexp": "^(.+?):(\\d+)(?::(\\d+))?: (error|warning|info): (.*)$",
+            "file": 1,
+            "line": 2,
+            "column": 3,
+            "severity": 4,
+            "message": 5
+          }
+        }
+      },
+      {
         "label": "Preflight: Rust format",
         "type": "process",
         "command": "lune",
