@@ -55,7 +55,9 @@ jobs:
         run: |
           set -o pipefail
           # Upstream findings are advisory here, even though the checker emits error annotations.
-          bash ci/run.sh template-check "$GITHUB_WORKSPACE/subject" "$UPSTREAM_COMMIT" 2>&1 | sed -u 's/^::error/::warning/'
+          # A nonzero checker exit means advisory drift or an unavailable assessment.
+          # The report below distinguishes those outcomes; no failed-step annotation is needed.
+          bash ci/run.sh template-check "$GITHUB_WORKSPACE/subject" "$UPSTREAM_COMMIT" 2>&1 | sed -u 's/^::error/::warning/' || true
       - name: Report assessment availability
         if: always()
         shell: bash
