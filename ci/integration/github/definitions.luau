@@ -90,8 +90,8 @@ end
 
 --# Functions
 
-function Definitions.ReadProjects(): { Project }
-    local root = ".github/projects"
+function Definitions.ReadProjects(source: string?): { Project }
+    local root = source or ".github/projects"
     local result: { Project } = {}
 
     for _, name in folders(root) do
@@ -147,11 +147,11 @@ function Definitions.ReadProjects(): { Project }
     return result
 end
 
-function Definitions.ReadRulesets(): { Ruleset }
+function Definitions.ReadRulesets(source: string?): { Ruleset }
     local result: { Ruleset } = {}
     local names: { [string]: boolean } = {}
     for _, kind in { "branches", "tags" } do
-        local path = ".github/rulesets/" .. kind
+        local path = (source or ".github/rulesets") .. "/" .. kind
         for _, file in tomls(path) do
             local settings = document(path .. "/" .. file, {
                 "name", "enforcement", "include", "exclude", "rules",
@@ -187,11 +187,12 @@ function Definitions.ReadRulesets(): { Ruleset }
     return result
 end
 
-function Definitions.ReadLabels(): { Label }
+function Definitions.ReadLabels(source: string?): { Label }
     local result: { Label } = {}
     local names: { [string]: boolean } = {}
-    for _, file in tomls(".github/labels") do
-        local settings = document(".github/labels/" .. file, { "name", "color", "description" })
+    local root = source or ".github/labels"
+    for _, file in tomls(root) do
+        local settings = document(root .. "/" .. file, { "name", "color", "description" })
         local name = stringValue(settings.name, "label name")
         unique(name, names, "label")
         assert(name == file:sub(1, -6), "label filename must match its name")
