@@ -11,12 +11,16 @@ local Serde = require("@lune/serde")
 local Task = require("@lune/task")
 local Datetime = require("@lune/datetime")
 local Stdio = require("@lune/stdio")
+local Rules = require("../libraries/registry/rules")
 
 --# Functions
 
 function LocalActions.Request(operation: string, workflow: string?): string
 
-	assert(operation == "status" or operation == "start" or operation == "diagnostics", "expected status, start or diagnostics")
+	assert(
+		operation == "status" or operation == "start" or operation == "diagnostics",
+		"expected status, start or diagnostics"
+	)
 	local root = "build/temp/runtime/local-actions/"
 	assert(
 		Fs.isFile(root .. "session.json"),
@@ -29,6 +33,20 @@ function LocalActions.Request(operation: string, workflow: string?): string
 	local path = root .. id
 	local request: { [string]: unknown } = { token = session.token, operation = operation }
 	if operation == "start" then
+		local workspace =
+			Rules.Entries(Serde.decode("json", Fs.readFile("config/vscode/desktop-companion.code-workspace")))
+		local command = Rules.Entries(workspace.settings)["githubLocalActions.actCommand"]
+		if type(command) == "string" then
+			local executable = command:match('^"(.*)"$') or command
+			if executable:find("/", 1, true) or executable:find("\\", 1, true) then
+				assert(
+					Fs.isFile(executable),
+					"Configured Local Actions executor is missing: "
+						.. executable
+						.. ". Build it using ci/fabricator/distribution/images/act/README.md, then retry."
+				)
+			end
+		end
 		local file = workflow or "ci.yml"
 		assert(file:match("^[%w%-]+%.ya?ml$"), "expected a workflow filename")
 		local source = Fs.readFile(".github/workflows/" .. file)

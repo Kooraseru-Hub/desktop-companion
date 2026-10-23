@@ -71,7 +71,8 @@ end
 --# Functions
 
 function Verification.Policy(): Policy
-	local raw = Rules.Entries(Rules.Entries(Serde.decode("json", Fs.readFile("ci/security/receipts/ruleset.json"))).rules)
+	local raw =
+		Rules.Entries(Rules.Entries(Serde.decode("json", Fs.readFile("ci/security/receipts/ruleset.json"))).rules)
 	assert(type(raw.retention_days) == "number", "invalid receipt retention policy")
 	local runners = {}
 
@@ -117,7 +118,7 @@ function Verification.Validate(value: Canonical.Value, now: number?): Canonical.
 		required(target, policy.required_target_fields)
 		local name = Json.String(target.name)
 		local source = hex(target.source_sha, 40)
-		assert(name:match("^[a-z0-9][a-z0-9%-]*$") and not seen[name .. ":" .. source], "invalid or duplicate target")
+		assert(name:match("^[a-z0-9][a-z0-9_%-]*$") and not seen[name .. ":" .. source], "invalid or duplicate target")
 		seen[name .. ":" .. source] = true
 		hex(target.tree, 40)
 		hex(target.source_manifest_sha256, 64)

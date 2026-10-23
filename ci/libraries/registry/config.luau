@@ -19,11 +19,14 @@ export type Capability = { enabled: boolean, publish: boolean }
 export type Probe = { argv: { string }, code: number, stdout_contains: string? }
 
 export type BuildEntry = {
+	host: string?,
+	architecture: string?,
 	name: string,
 	runner: string,
 	image: string?,
 	platform: string?,
 	profile: string?,
+	compiler: string?,
 	target: string?,
 	environment: { [string]: string }?,
 	probes: { Probe }?,

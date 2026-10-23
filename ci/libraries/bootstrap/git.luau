@@ -6,7 +6,7 @@ local Git = {}
 --# Modules
 
 local Process = require("@lune/process")
-local Task = require("@lune/task")
+local Commands = require("./commands")
 
 --# Functions
 
@@ -36,14 +36,7 @@ function Git.Blobs(objects: { string }, cwd: string?): { string }
 		Git.FullSHA(oid)
 	end
 
-	local child = Process.create("git", { "cat-file", "--batch" }, { cwd = cwd })
-	Task.spawn(function()
-		child.stdin:write(table.concat(objects, "\n") .. "\n")
-		child.stdin:close()
-	end)
-	local bytes = child.stdout:readToEnd()
-	local errors = child.stderr:readToEnd()
-	assert(child:status().ok, "cannot read tracked blobs: " .. errors)
+	local bytes = Commands.Run("git", { "cat-file", "--batch" }, table.concat(objects, "\n") .. "\n", cwd)
 	local cursor = 1
 	local result = {}
 

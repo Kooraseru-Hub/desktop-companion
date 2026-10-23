@@ -1,4 +1,4 @@
-//! Regenerate the original idle.vrma from idle.source.json; no third-party motion data.
+//! Regenerate the Workshop idle.vrma from the adjacent idle.source.json; no third-party motion data.
 use anyhow::{Context, Result, ensure};
 use bevy::math::{EulerRot, Quat};
 use serde::Deserialize;
@@ -28,9 +28,9 @@ struct Key {
     value: [f32; 3],
 }
 fn main() -> Result<()> {
-    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/animations");
-    let source: Source =
-        serde_json::from_slice(&std::fs::read(directory.join("idle.source.json"))?)?;
+    let directory =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/workshop/animations");
+    let source: Source = serde_json::from_slice(include_bytes!("idle.source.json"))?;
     let mapping: HashMap<&str, usize> = source
         .bones
         .iter()
@@ -128,6 +128,8 @@ fn main() -> Result<()> {
     }
     file.extend(binary);
     std::fs::write(directory.join("idle.vrma"), file)?;
-    println!("Generated assets/animations/idle.vrma from assets/animations/idle.source.json");
+    println!(
+        "Generated assets/workshop/animations/idle.vrma from plugins/built-in/vrm/development/idle.source.json"
+    );
     Ok(())
 }

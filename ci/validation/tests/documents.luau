@@ -24,6 +24,13 @@ local function execute(kind: string): boolean
 		assert(D.Equal(D.Get(value, "array"), C.Array({})) and D.Equal(D.Get(value, "null"), C.Null))
 	elseif kind == "stdin" then
 		assert(Commands.Run("node", { Native.Ensure(), "numbers" }, '["1.5000000000000000"]') == '["1.5"]')
+	elseif kind == "large-stdin" then
+		local input = string.rep("payload\0\255\n", 16384)
+		local output = Commands.Run("node", {
+			"-e",
+			'process.stdout.write(require("node:fs").readFileSync(0))',
+		}, input)
+		assert(output == input, "subprocess stdin was truncated or changed")
 	elseif kind == "key-boundary" then
 		assert(not pcall(Native.Call, "keyfile", { path = Process.cwd .. "/README.md", workspace = Process.cwd }))
 		assert(
@@ -79,7 +86,7 @@ end
 
 local function cases(): { Test.Case<string, boolean> }
 	local result: { Test.Case<string, boolean> } = {}
-	for _, kind in { "lossless", "stdin", "key-boundary", "client" } do
+	for _, kind in { "lossless", "stdin", "large-stdin", "key-boundary", "client" } do
 		table.insert(result, { Name = kind, Input = kind, Expected = true })
 	end
 	return result

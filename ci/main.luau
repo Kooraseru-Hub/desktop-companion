@@ -42,6 +42,8 @@ else
         require("./validation").Run(function(name: string, opening: boolean)
             Stdio.write(if opening then "::group::Validate / " .. name .. "\n" else "::endgroup::\n")
         end)
+    elseif op == "preflight" then
+        require("./validation/preflight").Run(forwarded)
     elseif op == "template-check" then
         require("./validation/template").Run(forwarded)
     elseif op == "integration-refresh-prs" then

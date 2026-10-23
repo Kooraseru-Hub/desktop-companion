@@ -41,6 +41,29 @@ function AuthenticationTests.Run()
 	end
 
 	Verification.Validate(fixture(), now)
+	local namedTarget = Json.Array(Json.Fields(fixture()).targets)[1]
+	Verification.Validate(
+		Json.Replace(
+			fixture(),
+			"targets",
+			Canonical.Array({
+				Json.Replace(namedTarget, "name", "example-x86_64"),
+			})
+		),
+		now
+	)
+	assert(not pcall(
+		Verification.Validate,
+		Json.Replace(
+			fixture(),
+			"targets",
+			Canonical.Array({
+				Json.Replace(namedTarget, "name", "../example-x86_64"),
+			})
+		),
+		now
+	), "folder-derived target names must still reject path traversal")
+
 	assert(
 		not pcall(Verification.Validate, Json.Replace(fixture(), "schema", 999), now),
 		"numeric markers must not grant compatibility"

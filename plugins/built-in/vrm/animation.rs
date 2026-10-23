@@ -47,7 +47,9 @@ struct NodeBinding {
 
 impl Clip {
     pub fn bundled_idle() -> Result<Self> {
-        let mut clip = Self::from_bytes(include_bytes!("../../../assets/animations/idle.vrma"))?;
+        let mut clip = Self::from_bytes(include_bytes!(
+            "../../../assets/workshop/animations/idle.vrma"
+        ))?;
         clip.demo = true;
         Ok(clip)
     }

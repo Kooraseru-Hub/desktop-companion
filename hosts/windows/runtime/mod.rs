@@ -1,9 +1,9 @@
 //! Windows controller: native tray, bounded render readbacks and transactional models.
 
 /// Compiled Windows backend; owns the native session without owning content decoding.
-pub(crate) struct Windows;
+pub(crate) struct Native;
 
-impl crate::host_api::DesktopHost for Windows {
+impl crate::host_api::DesktopHost for Native {
     fn run(options: Options) -> Result<()> {
         run(options)
     }

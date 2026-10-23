@@ -217,7 +217,7 @@ jobs:
         shell: bash
         run: bash ci/run.sh project-build --toolchain
         env:
-          CI_BUILD_TARGET: windows-x64
+          CI_BUILD_TARGET: native
       - name: Full repository validation and host shell compatibility
         shell: bash
         run: bash ci/run.sh validate

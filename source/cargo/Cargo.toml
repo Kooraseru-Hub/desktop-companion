@@ -4,9 +4,10 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 default-run = "desktop-companion"
+build = "../../hosts/build.rs"
 
 [workspace]
-members = ["../../hosts/windows/native", "../../hosts/linux/wayland", "../api/plugin", "../../plugins/built-in/unity", "../../plugins/built-in/vrm"]
+members = ["../../hosts/windows/runtime/native", "../../hosts/linux/runtime/wayland", "../api/plugin", "../../plugins/built-in/unity", "../../plugins/built-in/vrm"]
 default-members = ["."]
 exclude = ["../../plugins/built-in/vrm/vendor/bevy_vrm"]
 resolver = "3"
@@ -41,14 +42,14 @@ serde_vrm = { version = "0.5", features = ["bevy"] }
 wgpu = { version = "30", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-companion-wayland-gpu = { path = "../../hosts/linux/wayland" }
+companion-wayland-gpu = { path = "../../hosts/linux/runtime/wayland" }
 smithay-client-toolkit = { version = "0.20", default-features = false, features = ["calloop"] }
 wayland-client = "0.31"
 calloop = { version = "0.14", features = ["signals"] }
 calloop-wayland-source = "0.4"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-companion-windows-host = { path = "../../hosts/windows/native" }
+companion-windows-host = { path = "../../hosts/windows/runtime/native" }
 
 [profile.dev]
 debug = 0
@@ -62,3 +63,6 @@ unsafe_code = "forbid"
 
 [patch.crates-io]
 bevy_vrm = { path = "../../plugins/built-in/vrm/vendor/bevy_vrm" }
+
+[build-dependencies]
+serde_json = "1"

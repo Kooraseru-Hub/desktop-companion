@@ -1,8 +1,12 @@
 # Validation
 
-`run.luau` owns validation stage execution and evidence reporting. The single
-`.github/workflows/ci.yml` workflow owns job orchestration. Run checks locally with
-`bash ci/integration/run.sh ci/validation/run.luau`.
+`registry.luau` owns shared check registration. `run.luau` owns full validation
+execution and evidence reporting; `preflight.luau` selects local checks without
+those evidence effects. `.github/workflows/ci.yml` owns job orchestration.
+Contributor commands are documented in the root README. Application check providers
+are declared in `source/build.toml` and return the shared check shape. Infrastructure
+does not name their hosts or languages. Report compatibility is structural, without
+numeric schema versions.
 
 Repository/configuration checks, workflow controls, access policies, canonical
 fingerprint bytes, receipt authentication, and release tooling are validated

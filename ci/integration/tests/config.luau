@@ -6,6 +6,7 @@ local ControlTests = {}
 --# Modules
 
 local Project = require("../../fabricator/project")
+local Inputs = require("../../libraries/bootstrap/inputs")
 local Serde = require("@lune/serde")
 local Controls = require("../config")
 local Config = require("../../libraries/registry/config")
@@ -19,7 +20,8 @@ function ControlTests.Run()
 	local previousValue = Controls.Read
 	local success, failure = pcall(function()
 		local definitions = Cases.Read("ci/validation/ruleset.json", "config.cases")
-		local baseline = Project.Read()
+		local discovered = Project.Read()
+		local baseline = Project.Combine(Serde.decode("toml", Inputs.Read("config/project.toml")), {})
 		local originalBaseline = Serde.encode("json", baseline)
 
 		for _, case in definitions.controls do
@@ -45,6 +47,45 @@ function ControlTests.Run()
 				assert(Serde.encode("json", baseline) == originalBaseline, "overrides mutated the baseline")
 			end
 		end
+		-- Application selection must retain discovered implementations, not substitute template probes.
+		local application = Rules.Entries(discovered.build)
+		if application.matrix and #Rules.Array(application.matrix) > 0 then
+			Controls.Read = function(): { [string]: string }
+				return { build_targets = "All supported" }
+			end
+			local selected = Config.Validate(Controls.Apply(discovered))
+			local expected = Rules.Array(application.matrix)
+			assert(#selected.build.matrix == #expected, "application targets replaced by template catalogue")
+			for index, target in selected.build.matrix do
+				assert(target.name == Rules.Entries(expected[index]).name, "discovered target identity changed")
+			end
+			local fixture = table.clone(baseline)
+			fixture.build = {
+				matrix = {
+					{
+						name = "example-aarch64",
+						host = "example",
+						architecture = "aarch64",
+						runner = "ubuntu-24.04",
+						profile = "rust",
+						compiler = "msvc",
+						target = "aarch64-example-msvc",
+					},
+				},
+			}
+			Controls.Read = function(): { [string]: string }
+				return { build_targets = "Example", compiler = "MSVC", architecture = "ARM64" }
+			end
+			local arm = Config.Validate(Controls.Apply(fixture))
+			assert(
+				#arm.build.matrix == 1
+					and arm.build.matrix[1].host == "example"
+					and arm.build.matrix[1].architecture == "aarch64",
+				"selection lost folder identity"
+			)
+
+		end
+
 	end)
 
 	Controls.Read = previousValue

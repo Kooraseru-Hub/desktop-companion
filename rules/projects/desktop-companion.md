@@ -6,11 +6,11 @@ These rules apply to work on Desktop Companion. They supplement the tracked Rust
 
 - `source/cargo/` owns the Rust workspace manifest, lockfile and explicit Cargo configuration. Never add another root Cargo manifest or an implicit configuration copy.
 - `source/app/` owns shared rendering, animation, navigation, content selection and persistent preferences.
-- `hosts/windows/` owns Windows application integration, native tray/overlay APIs and the Windows build operation. `hosts/linux/` owns Linux integration and its build operation; `wayland/` isolates GPU/Wayland unsafe code.
-- `source/main.rs` composes the selected host with the shared application through `source/api/host.rs`. Application modules must not import concrete host implementations.
+- `hosts/windows/` owns Windows application integration, native tray/overlay APIs and the Windows build operation. `hosts/linux/` owns Linux integration and its build operation; `runtime/wayland/` isolates GPU/Wayland unsafe code.
+- `source/main.rs` composes the selected host with the shared application through `source/api/host.rs`. Host and architecture folders register implementations through `hosts/<os>/build.luau`, `runtime/mod.rs` and `targets/<architecture>/build.toml`. Folder names determine identity; target policy files hold runner and compiler requirements, never an inventory. Dispatch through the shared callable shape. Application modules must not import concrete host implementations.
 - `source/api/plugin/` owns common plugin capabilities. `plugins/built-in/` owns compiled-in providers; external worker processes are not automatically trusted.
-- `hosts/linux/plasma/` owns the KDE/Qt integration; the companion's character renderer must not become a conventional application window.
-- `assets/animations/` contains tracked legal-to-redistribute reference animation assets only. Never commit private models, Mate exports, unlicensed media, or captured desktop content.
+- `hosts/linux/runtime/plasma/` owns the KDE/Qt integration; the companion's character renderer must not become a conventional application window.
+- `assets/repo/` holds repository-only media. `assets/workshop/` holds bundled defaults under `characters/`, `animations/`, and `emotes/`. Animation authoring sources live with their development tools. Never commit private models, Mate exports, unlicensed media, or captured desktop content.
 - `source/packaging/` owns shared factory-resource staging. `source/build.luau` delegates application builds to the selected host; these are importable modules, not independent CLIs.
 
 ## Runtime guarantees
@@ -28,7 +28,7 @@ These rules apply to work on Desktop Companion. They supplement the tracked Rust
 - Organize dense functions by clear phases with meaningful guard clauses; avoid nested positive paths that bury the core operation.
 - Keep unsafe and FFI contracts small, justified and documented. Application code continues to forbid unsafe Rust where the crate enforces that lint.
 - Keep Rust commands explicit: `cargo --config source/cargo/config.toml <command> --manifest-path source/cargo/Cargo.toml`.
-- Run formatting, compiler checks, workspace tests and Clippy through extension-owned Local Actions workflows when updating application code. Native smoke checks run through the same workflow. Never substitute direct Cargo, act, development scripts or application launches for agent validation; report an unavailable bridge or native runner instead.
+- Run targeted formatting, compiler checks, workspace tests, Clippy and named validation cases through `lune run ci/main.luau preflight`. Run integration builds and native smoke checks through extension-owned Local Actions workflows. Local preflight does not establish full target coverage, accepted receipts or publication eligibility. Do not bypass these entry points with direct Cargo, act, development scripts or application launches; report unavailable tooling or runners explicitly.
 - Headless checks cannot establish compositor layering, native UI focus, actual GPU output or model fidelity. Report untested runtime coverage accurately.
 
 Contributor commands belong in the root README; architecture progress belongs in

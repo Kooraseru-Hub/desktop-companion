@@ -380,7 +380,7 @@ mod tests {
                 bevy::prelude::GlobalTransform::IDENTITY,
             ));
             let clip = crate::app::clip::Clip::from_bytes(include_bytes!(
-                "../../../assets/animations/idle.vrma"
+                "../../../assets/workshop/animations/idle.vrma"
             ))?;
             let mut playback = crate::app::animation::Playback::new(Some(clip), true);
             playback.reference = Some(profile);

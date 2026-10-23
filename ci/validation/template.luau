@@ -13,6 +13,7 @@ local Rules = require("../libraries/registry/rules")
 local Policy = require("./policy")
 local Workflows = require("./workflows")
 local Project = require("../fabricator/project")
+local Hosts = require("../libraries/registry/hosts")
 local Config = require("../libraries/registry/config")
 local Canonical = require("../libraries/bootstrap/canonical")
 
@@ -99,7 +100,8 @@ function Template.Check(read: Reader, files: { string }): { Finding }
 	check("config/project.toml", function()
 		local repository = Serde.decode("toml", read("config/project.toml"))
 		local source = if inventory["source/build.toml"] then Serde.decode("toml", read("source/build.toml")) else {}
-		Config.Validate(Project.Combine(repository, source))
+		local _, matrix = Hosts.Discover(files, read)
+		Config.Validate(Project.Combine(repository, source, matrix))
 	end)
 
 	check("ci/run.sh", function()
@@ -117,7 +119,10 @@ function Template.Check(read: Reader, files: { string }): { Finding }
 
 	for path in inventory do
 		if (path:sub(1, 3) == "ci/" or path:sub(1, 8) == ".github/") and path:sub(-4) == ".ps1" then
-			table.insert(findings, { Path = path, Message = "Use the Bash CI entry point rather than PowerShell wrappers." })
+			table.insert(
+				findings,
+				{ Path = path, Message = "Use the Bash CI entry point rather than PowerShell wrappers." }
+			)
 		end
 	end
 

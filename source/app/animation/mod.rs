@@ -72,8 +72,10 @@ impl Playback {
             reference: None,
             live: None,
             error: None,
-            walk_clip: Clip::from_bytes(include_bytes!("../../../assets/animations/walk.vrma"))
-                .expect("embedded CC0 walking clip"),
+            walk_clip: Clip::from_bytes(include_bytes!(
+                "../../../assets/workshop/animations/walk.vrma"
+            ))
+            .expect("embedded CC0 walking clip"),
             rig: None,
             foot_ik,
             debug_ik: false,
@@ -556,8 +558,10 @@ mod tests {
     fn feet_stay_planted_across_the_idle_loop_and_fk_still_moves_hips() {
         let fixture: Fixture =
             serde_json::from_str(include_str!("tests/animation.json")).expect("animation fixtures");
-        let clip = Clip::from_bytes(include_bytes!("../../../assets/animations/idle.vrma"))
-            .expect("original VRMA clip");
+        let clip = Clip::from_bytes(include_bytes!(
+            "../../../assets/workshop/animations/idle.vrma"
+        ))
+        .expect("original VRMA clip");
         assert_eq!(clip.duration, fixture.duration);
         assert_eq!(clip.tracks.len(), fixture.track_count);
         let mut world = World::new();

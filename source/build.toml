@@ -1,13 +1,7 @@
-# Application build dependencies, compiler and outputs are source-owned.
-# Linux uses a source container. Windows builds the native Rust host on MSVC.
+# Shared application commands, outputs and factory resources.
+# Host and architecture folders supply build targets.
 [build]
 runner = "ubuntu-24.04"
-matrix = [
-    { name = "linux-x64", runner = "ubuntu-24.04" },
-    { name = "linux-arm64", runner = "ubuntu-24.04-arm" },
-    { name = "windows-x64", runner = "windows-2025", profile = "rust", rust_version = "1.98.0", msvc_arch = "x64" },
-    { name = "windows-arm64", runner = "windows-11-arm", profile = "rust", rust_version = "1.98.0", msvc_arch = "arm64" },
-]
 commands = [["lune", "run", "ci/main.luau", "project-build"]]
 package_paths = ["build/results/builds/local"]
 
@@ -17,10 +11,9 @@ names = []
 
 # Factory resources are build inputs, independent of user preferences and Workshop.
 [resources]
-files = ["assets/animations/idle.vrma", "assets/animations/walk.vrma", "assets/animations/walk.LICENSE.md"]
+files = ["assets/workshop/characters/demo.vrm", "assets/workshop/animations/idle.vrma", "assets/workshop/animations/walk.vrma", "assets/workshop/animations/walk.LICENSE.md"]
 
 [resources.defaults]
-idle = "assets/animations/idle.vrma"
-walk = "assets/animations/walk.vrma"
-# Add a redistributable model to files and declare model here when one is available.
-# The personal development model is deliberately not a distribution resource.
+idle = "assets/workshop/animations/idle.vrma"
+walk = "assets/workshop/animations/walk.vrma"
+model = "assets/workshop/characters/demo.vrm"

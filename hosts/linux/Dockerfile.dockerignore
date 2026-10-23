@@ -6,11 +6,12 @@
 !plugins/
 !plugins/**
 !assets/
-!assets/**
+!assets/workshop/
+!assets/workshop/**
 **/*.vrm
 **/*.vrma
-!assets/animations/*.vrma
-!assets/models/**/*.vrm
+!assets/workshop/animations/*.vrma
+!assets/workshop/characters/**/*.vrm
 plugins/built-in/unity/development/
 plugins/built-in/unity/worker/
 **/target/

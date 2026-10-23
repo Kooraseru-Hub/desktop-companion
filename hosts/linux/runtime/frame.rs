@@ -1,4 +1,5 @@
 //! Linux output selection and validated runtime frame messages.
+use crate::app::navigation::Behavior;
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 use serde::Serialize;

@@ -1,0 +1,6 @@
+{
+  "release": {
+    "msvc": ["/SUBSYSTEM:WINDOWS", "/ENTRY:mainCRTStartup"],
+    "gnu": ["-mwindows"]
+  }
+}

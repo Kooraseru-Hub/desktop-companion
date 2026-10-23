@@ -15,6 +15,8 @@ and after fixing reported diagnostics. This returns the active language provider
 messages, file paths, severities and one-based positions; it does not clear or
 filter errors. Compiler and analyzer execution remains necessary verification.
 
-Application builds and tests use extension-owned workflows. Disable automatic
-editor build/configure jobs that would bypass that route; retain language-server
-diagnostics and compiler checks. Explicit formatters are editing tools.
+Targeted checks and named test cases may run through `lune run ci/main.luau preflight`.
+These results are local verification of saved files, not accepted CI evidence.
+Application integration builds and smoke tests use extension-owned workflows.
+Disable automatic editor build/configure jobs that bypass these entry points;
+retain language-server diagnostics and compiler checks. Explicit formatters are editing tools.

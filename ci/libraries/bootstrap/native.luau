@@ -9,6 +9,7 @@ local Process = require("@lune/process")
 local Serde = require("@lune/serde")
 local Rules = require("../registry/rules")
 local Bytes = require("./bytes")
+local Commands = require("./commands")
 
 --# Functions
 local checked = false
@@ -27,13 +28,7 @@ function Native.Call(operation: string, input: unknown): unknown
 		table.find({ "numbers", "sign", "verify", "uuid", "keyfile", "keygen" }, operation),
 		"invalid native operation"
 	)
-	local child = Process.create("node", { Native.Ensure(), operation })
-	child.stdin:write(Serde.encode("json", input))
-	child.stdin:close()
-	local stdout = child.stdout:readToEnd()
-	local stderr = child.stderr:readToEnd()
-	assert(child:status().ok, "native " .. operation .. " failed: " .. stderr)
-
+	local stdout = Commands.Run("node", { Native.Ensure(), operation }, Serde.encode("json", input))
 	return Serde.decode("json", stdout)
 end
 

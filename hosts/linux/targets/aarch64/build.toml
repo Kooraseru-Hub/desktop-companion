@@ -1,0 +1,2 @@
+runner = "ubuntu-24.04-arm"
+platform = "linux/arm64"

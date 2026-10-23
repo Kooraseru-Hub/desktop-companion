@@ -16,9 +16,9 @@ use crate::host_api::DesktopHost;
 use anyhow::Result;
 
 /// Compiled Linux desktop backend; renderer and content providers remain shared.
-pub(crate) struct Linux;
+pub(crate) struct Native;
 
-impl DesktopHost for Linux {
+impl DesktopHost for Native {
     fn run(options: Options) -> Result<()> {
         let store = Store::user()?;
         let factory = resources::Factory::locate()?;

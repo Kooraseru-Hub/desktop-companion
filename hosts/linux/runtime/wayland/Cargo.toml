@@ -1,5 +1,5 @@
 [package]
-workspace = "../../../source/cargo"
+workspace = "../../../../source/cargo"
 name = "companion-wayland-gpu"
 version = "0.1.0"
 edition = "2024"

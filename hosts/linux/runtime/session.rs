@@ -1,7 +1,7 @@
 use super::frame::Frame;
+use super::present::Presenter;
 use crate::app::navigation::Walk;
 use crate::app::rendering::Renderer;
-use crate::hosts::linux::present::Presenter;
 use anyhow::{Context, Result, anyhow, ensure};
 use calloop::{
     EventLoop,
@@ -82,7 +82,7 @@ impl Host {
         let mut state = State {
             selection,
             presenter: None,
-            cursor: match crate::hosts::linux::cursor::Cursor::start() {
+            cursor: match super::cursor::Cursor::start() {
                 Ok(c) => Some(c),
                 Err(e) => {
                     eprintln!("Cursor tracking unavailable: {e:#}");
@@ -183,7 +183,7 @@ impl Host {
 struct State {
     selection: crate::app::content::selection::Selection,
     presenter: Option<Presenter>,
-    cursor: Option<crate::hosts::linux::cursor::Cursor>,
+    cursor: Option<super::cursor::Cursor>,
     output_origin: (i32, i32),
     renderer: Renderer,
     layer: Option<LayerSurface>,

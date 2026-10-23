@@ -9,10 +9,11 @@ local Fs = require("@lune/fs")
 local Serde = require("@lune/serde")
 local Inputs = require("../libraries/bootstrap/inputs")
 local Shape = require("../libraries/registry/shape")
+local Hosts = require("../libraries/registry/hosts")
 
 --# Functions
 
-function Project.Combine(repository: unknown, source: unknown): Shape.Object
+function Project.Combine(repository: unknown, source: unknown, discovered: { Shape.Object }?): Shape.Object
 
 	local result = Shape.Object(repository, { "repository", "pages", "release" })
 	local application = Shape.Object(source, { "build", "images", "targets", "resources" })
@@ -20,6 +21,14 @@ function Project.Combine(repository: unknown, source: unknown): Shape.Object
 	result.build = if application.build == nil then {} else application.build
 	result.images = if application.images == nil then { enabled = false, names = {} } else application.images
 	result.targets = if application.targets == nil then {} else application.targets
+
+	if discovered and #discovered > 0 then
+		assert(type(result.build) == "table", "expected source build settings")
+		local build = table.clone(result.build :: Shape.Object)
+		assert(build.matrix == nil, "host folders replace the source build matrix")
+		build.matrix = discovered
+		result.build = build
+	end
 
 	return result
 end
@@ -37,7 +46,12 @@ function Project.Read(): Shape.Object
 		source = Inputs.Read("source/build.toml")
 	end
 
-	return Project.Combine(repository, if source then Serde.decode("toml", source) else {})
+	local _, discovered = Hosts.Read()
+	return Project.Combine(
+		repository,
+		if source then Serde.decode("toml", source) else {},
+		if source then discovered else nil
+	)
 end
 
 return Project

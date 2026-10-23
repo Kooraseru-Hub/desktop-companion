@@ -81,11 +81,12 @@ remain usable without a Unity Player; Player comparison requires the explicit
 
 ## Execution and build ownership
 
-Agents trigger tests and smoke runs through GitHub Local Actions using the command
-bridge. The bridge exposes run status, real saved log paths and read-only editor
+Agents run targeted checks through the approved preflight dispatcher. Integration
+builds and smoke runs use GitHub Local Actions through the command bridge. The bridge exposes run status, real saved log paths and read-only editor
 diagnostics. It does not fabricate History or clear language-server diagnostics.
-If the bridge is unavailable, report the missing execution route rather than
-silently running Cargo or act directly.
+If the bridge is unavailable, report unavailable integration coverage. Targeted
+preflight remains usable without the editor; direct Cargo or act is not a substitute
+for the approved execution entry points.
 
 `ci.yml` retains the full matrix, evidence and publication boundaries.
 `development.yml` is local native verification using the same source-owned build
@@ -111,9 +112,10 @@ logical resource identities, relative paths, defaults and integrity hashes witho
 a schema-version number. The current distribution stages `bin/` and
 `share/desktop-companion/resources/` on both supported platforms.
 
-The baseline contains distributable idle/walk animations and the retained walk
-license. No redistributable factory model is selected. Personal Mambo, extracted
-Mate data and captured desktop content must not enter distribution inputs.
+The baseline contains the declared demo character, idle/walk animations and the
+retained walk license under `assets/workshop/`. Repository media belongs under
+`assets/repo/`; animation authoring inputs remain with their development tools.
+Extracted Mate data and captured desktop content must not enter distribution inputs.
 
 SQLite stores preferences independently of deletable Workshop content. Discovery
 does not prove file validity or provider availability. Saved primary, desired,
@@ -151,3 +153,68 @@ ownership change before it can assess this layout without reporting drift.
 Retain compiler caches under `build/temp/`, diagnostics under `build/debug/`, and
 completed distributions/publication outputs under `build/results/`. Source inputs
 and authored assets must survive deletion of the entire build directory.
+
+
+## Local validation
+
+`ci/validation/registry.luau` owns stable check IDs and the existing full-validation
+ordering. `preflight` selects those checks or exact named cases through the public
+Lune dispatcher. Full validation retains its CI evidence and release-plan effects;
+preflight writes only local reports under `build/debug/preflight/`. Reports are
+validated by their supported fields and shapes without numeric schema versions.
+
+Targeted Rust formatting, checking, tests and Clippy use source-owned command
+definitions and native host toolchain setup shared with the Windows build.
+Linux preflight requires installed native dependencies; Docker distribution and
+native smoke coverage remain integration operations. VS Code tasks call the same
+preflight entry point and publish located findings through a problem matcher.
+Compiler JSON diagnostics retain original spans and captured output.
+
+Preflight operates on saved files and preserves compiler caches. Its last-run
+reports are historical observations, not reusable passes or accepted receipts.
+Custom result caching, dependency graphs and Test Explorer adapters are deferred.
+Targeted agent verification is permitted through preflight; full platform,
+integration and publication authority remain with the existing workflows.
+
+Host entries implement `Run(target, development)`, `Checks(target)`, optional
+`Toolchain(target)` and optional native `Architecture()` discovery. Discovery
+recognizes `hosts/<os>/build.luau`, `runtime/mod.rs` and
+`targets/<architecture>/build.toml`. Host and architecture identities come from
+those folders; generated target names are `<os>-<architecture>`. There is no
+central host registry, authored application matrix or preflight provider list.
+The conventional `source/build.luau` may expose application checks.
+
+Target policy files own external runner labels, compiler triples and platform
+settings. They cannot override the identity inferred from their paths. Planning
+reads folder inventories and policies from the selected Git revision without
+executing its build modules; local iteration inventories saved files, including
+untracked additions and deletions. Rust selects `runtime/mod.rs` by the same
+OS/architecture convention and requires its `Native` export to implement
+`DesktopHost`. Optional runtime linker policy lives beside that implementation.
+
+The generic target shape carries `name`, `host`, `architecture` and generated
+`configuration`. Hosts validate their own execution settings; generic dispatchers
+do not name concrete implementations. Cargo diagnostics remain source-owned.
+Native architecture discovery may be delegated to the host to handle emulated
+editor processes correctly. Runtime crates and compositor integration now live
+under their host's `runtime/` directory.
+
+On October 23, 2026, the revised native Development workflow passed repository
+validation, 40 Rust tests, Clippy with warnings denied, executable compilation,
+the Windows host probe and resource staging. Strict Luau analysis passed across
+`ci/`, `source/` and `hosts/`. CLI contract checks verified exact selection,
+unknown-selection rejection, locking and preservation of CI evidence/release plans.
+A subsequent warm native compiler preflight completed in 1.89 seconds. These
+results do not establish Linux distribution or compositor acceptance.
+
+
+The folder discovery refactor passed all 43 preflight checks and Development #3
+(repository validation, 40 Rust tests, Clippy, native build/probe and resource
+staging). Local CI planning, validation and documentation/repository artifacts
+also passed. Its Linux ARM64 test compilation found a missing `Behavior` import
+in the frame contract. That import is fixed; runtime formatting now explicitly
+covers the discovered module roots, and Linux Docker builds retain per-architecture
+Cargo caches through BuildKit mounts. Formatting, provider/discovery/selection tests,
+strict Luau analysis and diff checks pass after those fixes. The repaired Linux
+build and cache mounts have not yet been rerun; Linux distribution acceptance
+remains pending.

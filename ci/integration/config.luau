@@ -13,7 +13,17 @@ local Rules = require("../libraries/registry/rules")
 
 --# Types
 
-type Target = { name: string, runner: string, platform: string?, target: string?, profile: string?, image: string? }
+type Target = {
+	name: string,
+	runner: string,
+	host: string?,
+	architecture: string?,
+	platform: string?,
+	target: string?,
+	profile: string?,
+	compiler: string?,
+	image: string?,
+}
 
 type BuildOverrides = { matrix: { Target }, targets: { string } }
 
@@ -67,7 +77,9 @@ function Control.Apply(raw: unknown): unknown
 	local compiler = selected.compiler or "Any"
 	local architecture = selected.architecture or "Any"
 	local targetDocument = Rules.Entries(Serde.decode("json", Inputs.Read("ci/fabricator/targets.json")))
-	local targets = Rules.Array(targetDocument.targets) :: { Target }
+	local targets = if #(build.matrix or {}) > 0
+		then build.matrix
+		else Rules.Array(targetDocument.targets) :: { Target }
 	local imageDocument =
 		Rules.Entries(Serde.decode("json", Inputs.Read("ci/fabricator/distribution/images/catalogue.json")))
 	local images = Rules.Array(imageDocument.images) :: { { name: string } }
@@ -92,12 +104,17 @@ function Control.Apply(raw: unknown): unknown
 		else
 
 			for _, target in targets do
-				local os = if target.runner:match("^windows")
-					then "Windows"
+				local os = if target.host
+					then target.host
+					elseif target.runner:match("^windows") then "Windows"
 					elseif target.runner:match("^macos") then "macOS"
 					else "Linux"
 
-				if targetChoice == "All supported" or targetChoice == os or targetChoice == target.name then
+				if
+					targetChoice == "All supported"
+					or targetChoice:lower() == os:lower()
+					or targetChoice == target.name
+				then
 					table.insert(entries, target)
 				end
 			end
@@ -108,11 +125,14 @@ function Control.Apply(raw: unknown): unknown
 
 		for _, target in entries do
 			local identity = target.name .. " " .. (target.platform or "") .. " " .. (target.target or "")
-			local arch = if identity:find("arm64") or identity:find("aarch64") then "ARM64" else "x64"
-			if
-				(compiler == "Any" or string.lower(compiler) == target.profile)
-				and (architecture == "Any" or architecture == arch)
-			then
+			local arch = target.architecture
+				or (if identity:find("arm64") or identity:find("aarch64") then "aarch64" else "x86_64")
+			local requestedArch = if architecture == "ARM64"
+				then "aarch64"
+				elseif architecture == "x64" then "x86_64"
+				else architecture
+			local compilerMatches = compiler == "Any" or compiler:lower() == (target.compiler or target.profile)
+			if compilerMatches and (architecture == "Any" or requestedArch == arch) then
 				-- Catalogue entries retain their original probe and provenance contracts.
 				table.insert(build.matrix, target)
 				table.insert(names, target.name)

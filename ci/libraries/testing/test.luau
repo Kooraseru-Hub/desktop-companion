@@ -86,11 +86,21 @@ function Test.new<Input, Output>(definition: Definition<Input, Output>): Suite<I
 	return setmetatable(fields, Test)
 end
 
-function Test.Report<Input, Output>(self: Suite<Input, Output>): Report
+function Test.Report<Input, Output>(self: Suite<Input, Output>, selected: string?): Report
+	if selected ~= nil then
+		local known = false
+		for _, case in self.Cases do
+			known = known or case.Name == selected
+		end
+		assert(known, "unknown test case: " .. selected)
+	end
 	local results: { Result } = {}
 	local success = true
 
 	for _, case in self.Cases do
+		if selected ~= nil and case.Name ~= selected then
+			continue
+		end
 		local passed, failure = pcall(function()
 			local actual = self.Execute(case.Input)
 			local compare = case.Compare or Test.Equal
@@ -108,8 +118,8 @@ function Test.Report<Input, Output>(self: Suite<Input, Output>): Report
 	return { Name = self.Name, Success = success, Results = results }
 end
 
-function Test.Run<Input, Output>(self: Suite<Input, Output>, onReport: ((Report) -> ())?): Report
-	local report = self:Report()
+function Test.Run<Input, Output>(self: Suite<Input, Output>, onReport: ((Report) -> ())?, selected: string?): Report
+	local report = self:Report(selected)
 	local failures = {}
 
 	if onReport then

@@ -108,7 +108,7 @@
         {
           "path": "targets.*.name",
           "kind": "string",
-          "pattern": "^[a-z0-9][a-z0-9%-]*$",
+          "pattern": "^[a-z0-9][a-z0-9_%-]*$",
           "min_length": 1
         },
         {
@@ -633,7 +633,7 @@
         {
           "path": "build.matrix.*.name",
           "kind": "string",
-          "pattern": "^[a-z][a-z0-9%-]*$"
+          "pattern": "^[a-z][a-z0-9_%-]*$"
         },
         {
           "path": "build.matrix.*.runner",
@@ -668,6 +668,11 @@
         },
         {
           "path": "build.matrix.*.platform",
+          "kind": "string",
+          "optional": true
+        },
+        {
+          "path": "build.matrix.*.compiler",
           "kind": "string",
           "optional": true
         },
@@ -1314,6 +1319,7 @@
         "ci/fabricator/targets.luau",
         "ci/fabricator/project.luau",
         "ci/fabricator/coverage.luau",
+        "ci/validation/registry.luau",
         "ci/validation/plugins.luau",
         "ci/validation/workshop.luau",
         "ci/publication/releases/client.luau",
