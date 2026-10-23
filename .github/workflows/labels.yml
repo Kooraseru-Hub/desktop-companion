@@ -6,30 +6,29 @@ on:
       - '.github/labels/**'
       - '.github/workflows/labels.yml'
       - 'ci/integration/github/**'
+      - 'ci/operations/**'
   push:
     branches: [source]
     paths:
       - '.github/labels/**'
       - '.github/workflows/labels.yml'
       - 'ci/integration/github/**'
+      - 'ci/operations/**'
   workflow_dispatch:
     inputs:
       operation:
+        description: Validate, inspect, or apply the declared configuration
         type: choice
-        description: Inspect or reconcile issue labels
         required: true
-        default: plan
+        default: validate
         options: [validate, plan, apply]
 
 permissions:
   contents: read
 
-concurrency:
-  group: github-labels-maintenance
-  cancel-in-progress: false
-
 jobs:
-  validate:
+  preflight:
+    name: Preflight / GitHub labels
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -37,12 +36,14 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-lune
-      - run: lune run ci/main.luau github labels validate
+      - name: Validate declarations
+        run: bash ci/run.sh github labels validate
+      - name: Run repository preflight
+        run: bash ci/run.sh preflight run --all
 
   reconcile:
-    if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/source') ||
-      (github.event_name == 'push' && vars.GH_CONFIGURATION_ENABLED == 'true')
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/source' && inputs.operation != 'validate' }}
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: github-governance
@@ -56,17 +57,12 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-lune
       - uses: ./.github/actions/setup-github
-      - name: Inspect or reconcile labels
+      - name: Run authorized label reconciliation
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           OPERATION: ${{ inputs.operation }}
-          EVENT_NAME: ${{ github.event_name }}
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            lune run ci/main.luau github labels "$OPERATION"
-          else
-            lune run ci/main.luau github labels apply
-          fi
+          bash ci/run.sh github labels "$OPERATION"

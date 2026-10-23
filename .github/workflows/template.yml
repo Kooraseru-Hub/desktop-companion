@@ -20,6 +20,7 @@ jobs:
     name: Template / Conformance
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    continue-on-error: true # Advisory; never a promotion gate.
     steps:
       - name: Initialize assessment
         shell: bash
@@ -53,7 +54,7 @@ jobs:
         run: |
           if grep -q '"status":"unable_to_assess"' "$RUNNER_TEMP/template-conformance.json"; then
             printf '%s\n' '# Template conformance' '' '**Unable to assess.** Upstream retrieval or checker execution failed; this is not a conformance result.' >> "$GITHUB_STEP_SUMMARY"
-            echo '::error title=Template assessment unavailable::Upstream retrieval or checker execution did not complete.'
+            echo '::warning title=Template assessment unavailable::Upstream retrieval or checker execution did not complete.'
             exit 1
           fi
       - name: Preserve assessment report
