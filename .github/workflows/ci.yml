@@ -1,255 +1,63 @@
 name: CI
-run-name: "CI / ${{ inputs.operation || github.event_name }} / ${{ inputs.pull_request || github.ref_name }}"
-env:
-  CI_CONTROL_INPUTS: ${{ toJSON(inputs) }}
-  CI_SOURCE_PROTECTION: ${{ vars.CI_SOURCE_PROTECTION }}
+run-name: "CI / PR #${{ github.event.pull_request.number }} / ${{ github.event.action }}"
+
+# Only trusted source-controller code receives check-writing rights. The
+# submitted PR code runs in separate jobs with read-only credentials.
 on:
   pull_request_target:
     branches: [source]
-    types: [opened, synchronize, reopened, edited, closed, ready_for_review]
-  schedule:
-    - cron: "17 * * * *"
-  push:
-    branches: [source, "refactor/**"]
-  workflow_dispatch:
-    inputs:
-      operation:
-        description: "Run / Operation"
-        type: choice
-        default: "Validate"
-        options:
-          - "Validate"
-          - "Build"
-          - "Publish"
-          - "Full Run"
-      pull_request:
-        description: "Run / Pull request"
-        type: choice
-        default: "Source"
-        # BEGIN GENERATED PR CHOICES
-        options:
-          - "Source"
-        # END GENERATED PR CHOICES
-      validation_scope:
-        description: "Validate / Scope"
-        type: choice
-        default: "All"
-        options:
-          - "All"
-          - "Configuration"
-          - "Workflow rules"
-          - "Access policy"
-          - "Receipts"
-          - "Release tooling"
-      build_targets:
-        description: "Build / Targets"
-        type: choice
-        default: "Configured"
-        options:
-          - "Configured"
-          - "All supported"
-          - "Linux"
-          - "Windows"
-          - "macOS"
-          - "alpine-gcc-x64"
-          - "alpine-gcc-arm64"
-          - "alpine-clang-x64"
-          - "alpine-clang-arm64"
-          - "alpine-rust-x64"
-          - "alpine-rust-arm64"
-          - "debian-gcc-x64"
-          - "debian-gcc-arm64"
-          - "debian-clang-x64"
-          - "debian-clang-arm64"
-          - "debian-rust-x64"
-          - "debian-rust-arm64"
-          - "debian-mingw-x64"
-          - "debian-mingw-arm64"
-          - "ubuntu-gcc-x64"
-          - "ubuntu-gcc-arm64"
-          - "ubuntu-clang-x64"
-          - "ubuntu-clang-arm64"
-          - "fedora-gcc-x64"
-          - "fedora-gcc-arm64"
-          - "fedora-clang-x64"
-          - "fedora-clang-arm64"
-          - "arch-gcc-x64"
-          - "arch-clang-x64"
-          - "windows-msvc-x64"
-          - "windows-rust-x64"
-          - "windows-msvc-arm64"
-          - "windows-rust-arm64"
-          - "macos-clang-x64"
-          - "macos-rust-x64"
-          - "macos-clang-arm64"
-          - "macos-rust-arm64"
-      compiler:
-        description: "Build / Compiler filter"
-        type: choice
-        default: "Any"
-        options:
-          - "Any"
-          - "GCC"
-          - "Clang"
-          - "MSVC"
-          - "MinGW"
-          - "Rust"
-      architecture:
-        description: "Build / Architecture filter"
-        type: choice
-        default: "Any"
-        options:
-          - "Any"
-          - "x64"
-          - "ARM64"
-      images:
-        description: "Build / Container images"
-        type: choice
-        default: "Configured"
-        options:
-          - "Configured"
-          - "Skip"
-          - "Required by selected builds"
-          - "All catalogue images"
-      repository_output:
-        description: "Outputs / Repository"
-        type: choice
-        default: "Configured"
-        options:
-          - "Configured"
-          - "Skip"
-          - "Generate only"
-          - "Generate and publish"
-      documentation_output:
-        description: "Outputs / Documentation"
-        type: choice
-        default: "Configured"
-        options:
-          - "Configured"
-          - "Skip"
-          - "Generate only"
-          - "Generate and publish"
-      release_output:
-        description: "Outputs / Releases"
-        type: choice
-        default: "Configured"
-        options:
-          - "Configured"
-          - "Skip"
-          - "Assemble only"
-          - "Publish Release"
-          - "Publish Pre-Release"
-      cache_policy:
-        description: "Policy / Cache"
-        type: choice
-        default: "Reuse matching results"
-        options:
-          - "Reuse matching results"
-          - "Rebuild outputs"
-          - "Rebuild images and outputs"
-          - "Require stored results"
-      gate_policy:
-        description: "Policy / Gates"
-        type: choice
-        default: "Enforce all"
-        options:
-          - "Enforce all"
-          - "Ignore validation failures"
-          - "Ignore incomplete coverage"
-          - "Ignore both"
-      release_version:
-        description: "Release / Version (optional override, paired with source commit)"
-        type: string
-        default: ""
-      release_commit:
-        description: "Release / Source commit (full SHA, paired with version)"
-        type: string
-        default: ""
+    types: [opened, synchronize, reopened, ready_for_review, edited]
 
 permissions:
   contents: read
   actions: read
+  pull-requests: read
+
 jobs:
-  refactor-check:
-    name: Refactor / Rules and entry point (${{ matrix.os }})
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/refactor/')
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+  preflight:
+    name: Preflight / Submitted revision
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup-lune
-      - name: Verify tracked rule inputs
-        shell: bash
-        run: bash ci/run.sh rules check
-      - name: Verify deterministic ignored agent output
-        shell: bash
-        run: |
-          bash ci/run.sh rules sync
-          test -f AGENTS.md
-          git check-ignore -q AGENTS.md
-          sha256sum AGENTS.md > "${RUNNER_TEMP}/agent.sha256"
-          bash ci/run.sh rules sync
-          sha256sum --check "${RUNNER_TEMP}/agent.sha256"
-          git diff --exit-code
+      - name: Execute full check inventory
+        run: bash ci/run.sh preflight run --all
+      - name: Preserve preflight evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pr-preflight
+          path: build/debug/preflight/results.json
+          if-no-files-found: warn
+
+  native-compat:
+    name: Compatibility / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-lune
       - name: Native primitive compatibility
         shell: bash
         run: bash ci/run.sh native-compat
-      - name: Verify companion Cargo workspace and formatting
-        shell: bash
-        run: |
-          cargo --config source/cargo/config.toml metadata --locked --no-deps --format-version 1 --manifest-path source/cargo/Cargo.toml > /dev/null
-          cargo --config source/cargo/config.toml fmt --manifest-path source/cargo/Cargo.toml --all --check
-      - name: Initialize native MSVC linker environment
-        if: matrix.os == 'windows-latest'
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-      - name: Check explicit MSVC linker selection
-        if: matrix.os == 'windows-latest'
-        shell: bash
-        run: bash ci/run.sh project-build --toolchain
-        env:
-          CI_BUILD_TARGET: native
-      - name: Full repository validation and host shell compatibility
-        shell: bash
-        run: bash ci/run.sh validate
-  refresh-prs:
-    name: Maintenance / Pull request choices
-    if: github.ref == 'refs/heads/source' && github.event_name != 'workflow_dispatch' && vars.CI_WORKFLOW_SYNC_ENABLED == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: read
-    concurrency:
-      group: ci-pr-dropdown
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v7
-        if: env.ACT != 'true'
-        with:
-          ref: source
-          persist-credentials: false
-      - uses: ./.github/actions/setup-lune
-        if: env.ACT != 'true'
-      - uses: ./.github/actions/setup-github
-        if: env.ACT != 'true'
-      - name: Refresh open pull request choices
-        if: env.ACT != 'true'
-        env:
-          GH_TOKEN: ${{ secrets.CI_WORKFLOW_TOKEN }}
-        run: bash ci/run.sh integration-refresh-prs --remote
 
   validate:
-    name: Validate / Plan and checks
-    if: ${{ !startsWith(github.ref, 'refs/heads/refactor/') && github.event_name != 'schedule' && github.event.action != 'closed' && github.event.action != 'edited' }}
+    name: Trusted / PR plan and checks
     permissions:
       contents: write # Draft staging releases require write access to read.
       actions: read
@@ -334,416 +142,44 @@ jobs:
           path: build/results/evidence/accepted-logs
           if-no-files-found: error
 
-  images:
-    name: Build / Images (${{ matrix.name }})
-    needs: validate
-    if: needs.validate.outputs.images == 'true' && needs.validate.outputs.operation != 'Validate'
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix: ${{ fromJSON(needs.validate.outputs.image_matrix) }}
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: ./.github/actions/setup-lune
-      - uses: ./.github/actions/setup-github
-      - name: Cache / Restore image archive
-        id: image-cache
-        if: inputs.cache_policy != 'Rebuild images and outputs'
-        uses: actions/cache/restore@v4
-        with:
-          path: build/results/builds/images/${{ matrix.name }}
-          key: ci-image-${{ matrix.artifact }}
-      - name: Build and export image
-        if: steps.image-cache.outputs.cache-hit != 'true'
-        env:
-          IMAGE_NAME: ${{ matrix.name }}
-          CI_IMAGE_ID: ${{ matrix.artifact }}
-          CI_INPUT_REF: ${{ matrix.input_ref }}
-          CI_TESTED_SHA: ${{ needs.validate.outputs.tested_sha }}
-        run: bash ci/run.sh images-build "$IMAGE_NAME"
-      - name: Cache / Store image archive
-        if: steps.image-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: build/results/builds/images/${{ matrix.name }}
-          key: ci-image-${{ matrix.artifact }}
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ${{ matrix.artifact }}
-          path: build/results/builds/images/${{ matrix.name }}
-          retention-days: 1
-          if-no-files-found: error
 
-  build:
-    name: Build / Targets (${{ matrix.name }})
-    needs: [validate, images]
-    if: ${{ !cancelled() && needs.validate.result == 'success' && needs.validate.outputs.build_requested == 'true' && needs.validate.outputs.operation != 'Validate' && (needs.images.result == 'success' || needs.images.result == 'skipped') }}
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix: ${{ fromJSON(needs.validate.outputs.build_matrix) }}
-    runs-on: ${{ matrix.runner }}
-    env:
-      CI_TESTED_SHA: ${{ needs.validate.outputs.tested_sha }}
-      CI_BUILD_TARGET: ${{ matrix.name }}
-      CI_BUILD_SPEC: ${{ toJSON(matrix) }}
-      CI_INPUT_REF: ${{ matrix.input_ref }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: ./.github/actions/setup-lune
-      - uses: ./.github/actions/setup-github
-      - name: Download verified accepted distributions
-        if: matrix.accepted
-        uses: actions/download-artifact@v8
-        with:
-          name: accepted-distributions
-          path: build/temp/staging/accepted-distributions
-      - name: Download verified accepted logs
-        if: matrix.accepted
-        uses: actions/download-artifact@v8
-        with:
-          name: accepted-logs
-          path: build/results/evidence/accepted-logs
-      - id: prepared
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash ci/run.sh release-cli prepare
-      - name: Download selected build image
-        if: steps.prepared.outputs.reused != 'true' && matrix.image != ''
-        uses: actions/download-artifact@v8
-        with:
-          name: ${{ matrix.image_artifact }}
-          path: build/temp/staging/selected-image
-      - name: Set up native MSVC
-        if: steps.prepared.outputs.reused != 'true' && matrix.msvc_arch != ''
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: ${{ matrix.msvc_arch }}
-      - uses: ./.github/actions/setup-rust
-        if: steps.prepared.outputs.reused != 'true' && matrix.image == '' && (contains(matrix.build.toolchains, 'rust') || matrix.profile == 'rust')
-        with:
-          toolchain: ${{ matrix.rust_version || matrix.build.rust_version }}
-      - uses: ./.github/actions/setup-cmake
-        if: steps.prepared.outputs.reused != 'true' && matrix.image == '' && contains(matrix.build.toolchains, 'cmake')
-        with:
-          version: ${{ matrix.build.cmake_version }}
-      - name: Build selected target
-        run: bash ci/run.sh targets-build
-        if: steps.prepared.outputs.reused != 'true'
-        env:
-          CI_SOURCE_DIR: ${{ steps.prepared.outputs.source_dir }}
-      - run: bash ci/run.sh receipts execution
-        if: steps.prepared.outputs.reused != 'true'
-      - name: Package selected distribution
-        run: bash ci/run.sh distribution-package
-        if: steps.prepared.outputs.reused != 'true'
-      - run: bash ci/run.sh release-cli verify build/results/builds/artifacts
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ${{ matrix.artifact }}
-          path: build/results/builds/artifacts
-          include-hidden-files: true
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: build-logs-${{ matrix.source_sha }}-${{ matrix.name }}
-          path: build/debug/logs
-
-  repository:
-    name: Build / Repository
-    needs: validate
-    if: needs.validate.outputs.repository == 'true' && needs.validate.outputs.operation != 'Validate'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: ./.github/actions/setup-lune
-      - uses: ./.github/actions/setup-github
-      - name: Generate repository content
-        run: bash ci/run.sh repo-build
-      - name: Archive publication tree preserving file modes
-        run: tar -cf build/results/repo/repository.tar -C build/results/repo/main .
-      - uses: actions/upload-artifact@v7
-        with:
-          name: repository
-          path: build/results/repo/repository.tar
-          include-hidden-files: true
-          if-no-files-found: error
-
-  pages:
-    name: Build / Documentation
-    needs: validate
-    if: needs.validate.outputs.pages == 'true' && needs.validate.outputs.operation != 'Validate'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: ./.github/actions/setup-lune
-      - uses: ./.github/actions/setup-github
-      - name: Generate documentation preview
-        run: |
-          sudo apt-get update && sudo apt-get install --yes pandoc
-          bash ci/run.sh pages-build
-      - uses: actions/upload-artifact@v7
-        with:
-          name: pages-preview
-          path: build/results/pages
-          if-no-files-found: error
-
-  release:
-    name: Assemble / Releases
-    needs: [validate, build, validation-receipt]
-    if: ${{ !cancelled() && needs.validate.result == 'success' && needs.build.result == 'success' && (needs.validation-receipt.result == 'success' || needs.validation-receipt.result == 'skipped') && needs.validate.outputs.release == 'true' && needs.validate.outputs.operation != 'Validate' }}
+  gate:
+    # Preserve this exact required check identity.
+    if: ${{ always() }}
+    needs: [preflight, native-compat, validate]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       actions: read
       pull-requests: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: ./.github/actions/setup-lune
-      - uses: ./.github/actions/setup-github
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: distribution-*
-          path: build/temp/staging/distributions
-      - uses: actions/download-artifact@v8
-        if: needs.validation-receipt.result != 'success'
-        with:
-          name: release-plan
-          path: build/temp/work/releases
-      - uses: actions/download-artifact@v8
-        if: needs.validation-receipt.result == 'success'
-        with:
-          name: accepted-release-plan
-          path: build/temp/work/accepted
-      - name: Evidence / Select accepted release plan
-        if: needs.validation-receipt.result == 'success'
-        run: |
-          mkdir -p build/temp/work/releases
-          cp build/temp/work/accepted/accepted-plan.json build/temp/work/releases/plan.json
-      - run: bash ci/run.sh release-build
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - uses: actions/upload-artifact@v7
-        with:
-          name: release
-          path: build/results/releases
-          include-hidden-files: true
-          if-no-files-found: error
-
-  validation-receipt:
-    name: Evidence / Build receipts
-    needs: [validate, build, images]
-    if: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && !cancelled() && needs.build.result == 'success' && (github.ref == 'refs/heads/source' || needs.validate.outputs.pr != '0') && needs.validate.outputs.local_execution == 'false' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      actions: read
-      pull-requests: read
       checks: write
-    concurrency:
-      group: validation-pr-${{ needs.validate.outputs.pr || github.sha }}
-      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: source
           persist-credentials: false
-          fetch-depth: 0
       - uses: ./.github/actions/setup-lune
       - uses: ./.github/actions/setup-github
-      - uses: actions/download-artifact@v8
-        with:
-          name: release-plan
-          path: build/temp/work/releases
-      - name: Fetch tested objects without executing proposed controller code
+      - name: Require all independent checks
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash ci/run.sh receipts authorize
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: distribution-*
-          path: build/temp/staging/distributions
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: build-logs-*
-          path: build/results/evidence/validation-logs
-      - run: bash ci/run.sh receipts collect
-      - run: bash ci/run.sh receipts report
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - uses: actions/upload-artifact@v7
-        with:
-          name: validation-receipt
-          path: build/results/evidence/receipts/receipt.json
-          retention-days: 30
-          if-no-files-found: error
-      - name: Evidence / Store accepted release plan
-        uses: actions/upload-artifact@v7
-        with:
-          name: accepted-release-plan
-          path: build/results/evidence/receipts/accepted-plan.json
-          if-no-files-found: error
-      - run: bash ci/run.sh receipts accepted-check
-        env:
-          GH_TOKEN: ${{ github.token }}
-
-  gate:
-    # Keep this status-check name stable for existing source protection.
-    if: ${{ always() && !startsWith(github.ref, 'refs/heads/refactor/') && github.event_name != 'schedule' && github.event.action != 'closed' && github.event.action != 'edited' }}
-    needs: [validate, build, repository, pages, release, images, validation-receipt]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: ./.github/actions/setup-lune
-      - uses: ./.github/actions/setup-github
+          CHECKS: '${{ needs.preflight.result }}'
+          COMPAT: '${{ needs.native-compat.result }}'
+          TRUSTED: '${{ needs.validate.result }}'
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'Preflight: %s\nCompatibility: %s\nTrusted plan: %s\n' "$CHECKS" "$COMPAT" "$TRUSTED"
+          [[ "$CHECKS" == success && "$COMPAT" == success && "$TRUSTED" == success ]] || {
+            echo "::error::Required independent validation failed or did not execute"
+            exit 1
+          }
       - uses: actions/download-artifact@v8
         if: needs.validate.result == 'success'
         with:
           name: release-plan
           path: build/temp/work/releases
-      - name: Gate / Selected stages and policies
-        env:
-          RESULTS: >-
-            {"validate":{"result":"${{ needs.validate.result }}"},
-            "build":{"result":"${{ needs.build.result }}"},
-            "repository":{"result":"${{ needs.repository.result }}"},
-            "pages":{"result":"${{ needs.pages.result }}"},
-            "release":{"result":"${{ needs.release.result }}"},
-            "images":{"result":"${{ needs.images.result }}"},
-            "validation-receipt":{"result":"${{ needs.validation-receipt.result }}"}}
-          ENABLED: >-
-            {"repository":"${{ needs.validate.outputs.repository }}",
-            "pages":"${{ needs.validate.outputs.pages }}",
-            "release":"${{ needs.validate.outputs.release }}",
-            "images":"${{ needs.validate.outputs.images }}"}
-        run: bash ci/run.sh integration-gate
-      - name: Verify accepted PR validation and report the exact PR head
-        if: github.event_name == 'pull_request_target' && needs.validate.outputs.local_execution == 'false'
+      - name: Verify administrator-accepted PR evidence
+        if: needs.validate.result == 'success' && needs.preflight.result == 'success' && needs.native-compat.result == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash ci/run.sh receipts verify-pr
-    permissions:
-      contents: write
-      actions: read
-      pull-requests: read
-      checks: write
-
-  publish-repository:
-    env:
-      CI_PUBLICATION_JOB: 'true'
-    name: Publish / Repository
-    concurrency:
-      group: publication-main
-      cancel-in-progress: false
-    needs: [validate, gate]
-    if: ${{ !cancelled() && needs.validate.result == 'success' && needs.gate.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/source' && needs.validate.outputs.local_execution == 'false' && needs.validate.outputs.publish_repository == 'true' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: ./.github/actions/setup-lune
-      - uses: ./.github/actions/setup-github
-      - uses: actions/download-artifact@v8
-        with:
-          name: repository
-          path: build
-      - name: Publish validated tree
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: bash ci/run.sh repo-publish
-
-  publish-pages:
-    env:
-      CI_PUBLICATION_JOB: 'true'
-    name: Publish / Documentation
-    needs: [validate, gate]
-    if: ${{ !cancelled() && needs.validate.result == 'success' && needs.gate.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/source' && needs.validate.outputs.local_execution == 'false' && needs.validate.outputs.publish_pages == 'true' }}
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    concurrency:
-      group: publication-pages
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-lune
-      - uses: ./.github/actions/setup-github
-      - name: Require hosted execution and source protection
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash ci/run.sh access-require-publication
-      - uses: actions/download-artifact@v8
-        with:
-          name: pages-preview
-          path: build/results/pages
-      - uses: actions/upload-pages-artifact@v5
-        with:
-          path: build/results/pages
-      - id: deployment
-        uses: actions/deploy-pages@v5
-
-  publish-release:
-    env:
-      CI_PUBLICATION_JOB: 'true'
-    name: Publish / ${{ matrix.type }} (${{ matrix.version }})
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.validate.outputs.release_matrix || '{"include":[]}') }}
-    needs: [validate, gate]
-    if: ${{ !cancelled() && needs.validate.result == 'success' && needs.gate.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/source' && needs.validate.outputs.local_execution == 'false' && needs.validate.outputs.publish_release == 'true' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      discussions: write
-      actions: read
-    concurrency:
-      group: publication-version-${{ matrix.version }}
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: ./.github/actions/setup-lune
-      - uses: ./.github/actions/setup-github
-      - uses: actions/download-artifact@v8
-        with:
-          name: release
-          path: build/results/releases
-      - name: Publish selected release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_VERSION: ${{ matrix.version }}
-        shell: bash
-        run: bash ci/run.sh release-publish

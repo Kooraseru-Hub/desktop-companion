@@ -1,0 +1,20 @@
+name: Source validation and publication
+
+on:
+  push:
+    branches: [source]
+
+# The invoked pipeline limits permissions on each job. The caller permits the
+# maximum needed by its individually gated publication stages.
+permissions:
+  contents: write
+  actions: read
+  pull-requests: read
+  checks: write
+  discussions: write
+  pages: write
+  id-token: write
+
+jobs:
+  pipeline:
+    uses: ./.github/workflows/pipeline.yml
