@@ -35,6 +35,12 @@ local function evaluate(input: Input): boolean
         return pcall(function()
             Workflows.CheckEntrypoints(source, candidate)
         end)
+    elseif input.kind == "receipt" or input.kind == "receipt-stale" then
+        local client = Fs.readFile("ci/security/receipts/cli.luau")
+        if input.kind == "receipt-stale" then
+            client = client:gsub("build%.yml/dispatches", "ci.yml/dispatches")
+        end
+        return pcall(Workflows.CheckReceiptDispatch, client, ".github/workflows/build.yml")
     end
     error("unknown workflow boundary case")
 end
@@ -47,6 +53,8 @@ local definition: Test.Definition<Input, boolean> = {
     Cases = {
         { Name = "PR required checks and receipt boundary", Input = { kind = "pr", changes = {} }, Expected = true },
         { Name = "Source and manual entrypoints", Input = { kind = "source", changes = {} }, Expected = true },
+        { Name = "Admin receipts dispatch the manual workflow", Input = { kind = "receipt", changes = {} }, Expected = true },
+        { Name = "Admin receipts cannot dispatch the PR gate", Input = { kind = "receipt-stale", changes = {} }, Expected = false },
         {
             Name = "PR gate cannot omit compatibility",
             Input = { kind = "pr", changes = { patch = { ["jobs.gate.needs"] = { "preflight", "validate" } } } },

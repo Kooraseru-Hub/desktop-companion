@@ -189,6 +189,15 @@ function Workflows.CheckPRBoundaries(workflow: unknown)
 	end
 end
 
+-- Administrator receipt requests must target the workflow owning manual
+-- dispatch, not the PR acceptance workflow. Derive the expected basename from
+-- the manual workflow path to avoid a second operation inventory.
+function Workflows.CheckReceiptDispatch(source: string, manualPath: string)
+	local filename = assert(manualPath:match("([^/]+)$"), "invalid manual workflow path")
+	local route = '"/actions/workflows/' .. filename .. '/dispatches"'
+	assert(source:find(route, 1, true), "administrator receipt request must dispatch " .. filename)
+end
+
 -- Entrypoints select *why* CI runs; the reusable pipeline owns its trusted stages.
 function Workflows.CheckEntrypoints(source: unknown, manual: unknown)
 	for _, pair in {
@@ -222,6 +231,7 @@ function Workflows.Run()
 	validateControls(manual, controlCheck)
 	Workflows.CheckPRBoundaries(pullRequest)
 	Workflows.CheckEntrypoints(source, manual)
+	Workflows.CheckReceiptDispatch(Fs.readFile("ci/security/receipts/cli.luau"), ".github/workflows/build.yml")
 	Workflows.CheckActions(pullRequest, actionRules)
 	Workflows.CheckActions(verification, actionRules)
 
