@@ -33,7 +33,7 @@ jobs:
         run: |
           set -euo pipefail
           bash ci/run.sh preflight list > "$RUNNER_TEMP/preflight-list.json"
-          matrix="$(jq -c '{include: [.[] | {id: .id}]}' "$RUNNER_TEMP/preflight-list.json")"
+          matrix="$(jq -c '{include: (sort_by(if .kind == "static" then 0 elif .kind == "test" then 1 else 2 end) | map({id: .id}))}' "$RUNNER_TEMP/preflight-list.json")"
           count="$(jq '.include | length' <<< "$matrix")"
           [[ "$count" -ge 1 && "$count" -le 200 ]] || {
             echo "::error::Invalid or empty preflight inventory"
@@ -77,7 +77,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash ci/run.sh preflight run "$CHECK_ID"
+          bash ci/run.sh preflight run "$CHECK_ID" --problems
       - name: Preserve individual diagnostic report
         if: always()
         uses: actions/upload-artifact@v7

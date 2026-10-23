@@ -158,6 +158,19 @@ return Host
 		end
 		assert(ok, tostring(message))
 
+	elseif kind == "diagnostics" then
+		local findings = Report.FailureFindings(
+			"/runner/ci/validation/policy:313: ci/integration/github/client.luau: missing public function: Run\n"
+				.. "ci/integration/github/labels.luau: logging belongs to the caller: print",
+			"ci/validation/policy.luau"
+		)
+		assert(#findings == 2, "all policy violations must be independently addressable")
+		assert(findings[1].file == "ci/integration/github/client.luau" and findings[1].line == 1)
+		assert(findings[2].file == "ci/integration/github/labels.luau")
+		local fallback = Report.FailureFindings("unstructured failure", "ci/validation/workflows.luau")
+		assert(#fallback == 1 and fallback[1].file == "ci/validation/workflows.luau")
+		assert(fallback[1].line == 1 and fallback[1].severity == "error")
+
 	elseif kind == "hosts" then
 		local files = {
 			"hosts/example/build.luau",
@@ -225,5 +238,6 @@ return Test.new({
 		},
 		{ Name = "Reject unknown checks and cases before execution", Input = "registry", Expected = true },
 		{ Name = "Validate report shapes without numeric versions", Input = "shape", Expected = true },
+		{ Name = "Resolve policy failures to individual source files", Input = "diagnostics", Expected = true },
 	},
 })

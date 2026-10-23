@@ -59,6 +59,22 @@ end
 
 --# Functions
 
+-- Report each source-policy violation as an individual file-level diagnostic.
+-- Wrapped Lune exceptions may contain multiple ci/*.luau paths per line.
+function PreflightReport.FailureFindings(message: string, fallback: string): { Finding }
+	local findings: { Finding } = {}
+	for line in message:gsub("\r\n", "\n"):gmatch("[^\n]+") do
+		local file, detail = line:match(".*(ci/[%w%._/%-]+%.luau):%s*(.+)$")
+		if file and detail then
+			table.insert(findings, { severity = "error", message = detail, file = file, line = 1 })
+		end
+	end
+	if #findings == 0 then
+		table.insert(findings, { severity = "error", message = message, file = fallback, line = 1 })
+	end
+	return findings
+end
+
 function PreflightReport.Result(value: unknown): Result
 	local result =
 		Shape.Object(value, { "check_id", "kind", "status", "case_name", "target", "findings", "stdout", "stderr" })
