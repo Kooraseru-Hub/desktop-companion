@@ -1,0 +1,84 @@
+name: GitHub Projects
+
+on:
+  pull_request:
+    paths:
+      - '.github/projects/**'
+      - '.github/workflows/projects.yml'
+      - 'ci/integration/github/**'
+      - 'ci/main.luau'
+  pull_request_target:
+    types: [opened]
+  issues:
+    types: [opened, labeled]
+  push:
+    branches: [source]
+    paths:
+      - '.github/projects/**'
+      - '.github/workflows/projects.yml'
+      - 'ci/integration/github/**'
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Inspect or reconcile declared Projects
+        type: choice
+        required: true
+        default: plan
+        options: [validate, plan, apply]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-projects-maintenance
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-lune
+      - run: lune run ci/main.luau github projects validate
+
+  reconcile:
+    # Never execute a fork's code with the project-scoped credential.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/source') ||
+      (vars.GH_CONFIGURATION_ENABLED == 'true' &&
+       (github.event_name == 'push' || github.event_name == 'issues' ||
+        github.event_name == 'pull_request_target'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: github-governance
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: source
+          persist-credentials: false
+      - uses: ./.github/actions/setup-lune
+      - uses: ./.github/actions/setup-github
+      - name: Reconcile or add project item
+        env:
+          GH_TOKEN: ${{ secrets.GH_PROJECTS_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          REQUESTED_OPERATION: ${{ inputs.operation }}
+          EVENT_NAME: ${{ github.event_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${GH_TOKEN:-}" ]]; then
+            echo "::error::GH_PROJECTS_TOKEN is required for project API access"
+            exit 1
+          fi
+          if [[ "$EVENT_NAME" == "issues" || "$EVENT_NAME" == "pull_request_target" ]]; then
+            lune run ci/main.luau github projects event
+          elif [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            lune run ci/main.luau github projects "${REQUESTED_OPERATION}"
+          else
+            lune run ci/main.luau github projects apply
+          fi
