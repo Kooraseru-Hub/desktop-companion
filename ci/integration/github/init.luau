@@ -5,9 +5,9 @@ local GitHubConfiguration = {}
 
 --# Modules
 
-local Labels = require("./labels")
-local Projects = require("./projects")
-local Rulesets = require("./rulesets")
+local Labels = require("@self/labels")
+local Projects = require("@self/projects")
+local Rulesets = require("@self/rulesets")
 
 --# Functions
 
