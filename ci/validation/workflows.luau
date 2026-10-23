@@ -116,6 +116,10 @@ function Workflows.CheckActions(workflow: unknown, actionRules: Rules.Document, 
 
 	local function inspect(document: unknown)
 		local function visitSteps(steps: unknown)
+			if steps == nil then
+				-- Reusable workflow jobs have 'uses' instead of a steps array.
+				return
+			end
 			for _, rawStep in Rules.Array(steps) do
 				local step = Rules.Entries(rawStep)
 				local reference = step.uses
@@ -204,6 +208,7 @@ function Workflows.Run()
 	local workflow = readYaml(".github/workflows/pipeline.yml")
 	local manual = readYaml(".github/workflows/build.yml")
 	local pullRequest = readYaml(".github/workflows/ci.yml")
+	local verification = readYaml(".github/workflows/verification.yml")
 	local source = readYaml(".github/workflows/source.yml")
 	local controlCheck = definitions.controls
 	local actionRules = definitions.actions
@@ -218,6 +223,7 @@ function Workflows.Run()
 	Workflows.CheckPRBoundaries(pullRequest)
 	Workflows.CheckEntrypoints(source, manual)
 	Workflows.CheckActions(pullRequest, actionRules)
+	Workflows.CheckActions(verification, actionRules)
 
 	for _, name in ipairs(Fs.readDir(".github/actions")) do
 		local path = ".github/actions/" .. name .. "/action.yml"

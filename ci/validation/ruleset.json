@@ -1294,7 +1294,9 @@
         "ci/publication/releases/render.luau",
         "ci/publication/releases/tests/fixture.luau",
         "ci/security/receipts/collection.luau",
-        "ci/security/receipts/hosted.luau"
+        "ci/security/receipts/hosted.luau",
+        "ci/integration/github/client.luau",
+        "ci/integration/github/definitions.luau"
       ]
     },
     "cases": [

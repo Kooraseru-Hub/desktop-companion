@@ -5,6 +5,8 @@ local Projects = {}
 
 --# Modules
 
+local Stdio = require("@lune/stdio")
+
 local Fs = require("@lune/fs")
 local Process = require("@lune/process")
 local Serde = require("@lune/serde")
@@ -12,6 +14,10 @@ local Client = require("./client")
 local Definitions = require("./definitions")
 
 --# Helpers
+
+local function emit(message: string)
+    Stdio.write(message .. "\n")
+end
 
 local function mutate(name: string, inputType: string, input: { [string]: unknown }): Client.Record
     local query = "mutation($input:" .. inputType .. "!){ " .. name ..
@@ -120,12 +126,12 @@ local function reconcile(wanted: Definitions.Project, existing: Client.Record?,
     local id: string
     local fresh = existing == nil
     if fresh then
-        print("CREATE project " .. wanted.title .. " (" .. wanted.visibility .. ")")
+        emit("CREATE project " .. wanted.title .. " (" .. wanted.visibility .. ")")
         changes += 1
         if not apply then
             -- Still describe fields and views when the project is missing.
-            for _, field in wanted.fields do print("  CREATE field " .. field.name) end
-            for _, view in wanted.views do print("  CREATE view " .. view.name) end
+            for _, field in wanted.fields do emit("  CREATE field " .. field.name) end
+            for _, view in wanted.views do emit("  CREATE view " .. view.name) end
             return changes + #wanted.fields + #wanted.views
         end
         id = createProject(owner, repo, wanted)
@@ -167,7 +173,7 @@ local function reconcile(wanted: Definitions.Project, existing: Client.Record?,
     for _, field in wanted.fields do
         local current = fields[field.name]
         if current == nil then
-            print("  CREATE field " .. field.name)
+            emit("  CREATE field " .. field.name)
             changes += 1
             if apply then createField(id, field) end
         else
@@ -191,7 +197,7 @@ local function reconcile(wanted: Definitions.Project, existing: Client.Record?,
     for _, view in wanted.views do
         local current = views[view.name]
         if current == nil then
-            print("  CREATE view " .. view.name)
+            emit("  CREATE view " .. view.name)
             changes += 1
             if apply then createView(id, view) end
         else
@@ -200,7 +206,7 @@ local function reconcile(wanted: Definitions.Project, existing: Client.Record?,
         end
     end
     if wanted.mode == "template" and owner.__typename == "Organization" and fresh then
-        print("  MARK native organization template " .. wanted.title)
+        emit("  MARK native organization template " .. wanted.title)
         if apply then
             local query = [[mutation($input:MarkProjectV2AsTemplateInput!){
               markProjectV2AsTemplate(input:$input){projectV2{id}}
@@ -219,7 +225,7 @@ local function reconcile(wanted: Definitions.Project, existing: Client.Record?,
             if Client.Object(raw).id == repo.id then linked = true end
         end
         if not linked then
-            print("  LINK project " .. wanted.title .. " to repository")
+            emit("  LINK project " .. wanted.title .. " to repository")
             changes += 1
             if apply then
                 local query = [[mutation($input:LinkProjectV2ToRepositoryInput!){
@@ -268,7 +274,7 @@ local function handleEvent(wanted: { Definitions.Project })
               addProjectV2ItemById(input:$input){item{id}}
             }]]
             graphql(query, { input = { projectId = current.id, contentId = nodeId } })
-            print("Added " .. eventName .. " to " .. project.title)
+            emit("Added " .. eventName .. " to " .. project.title)
             break
         end
     end
@@ -279,7 +285,7 @@ end
 function Projects.Run(operation: string)
     local definitions = Definitions.ReadProjects()
     if operation == "validate" then
-        print("Validated " .. #definitions .. " GitHub project definitions")
+        emit("Validated " .. #definitions .. " GitHub project definitions")
         return
     end
     if operation == "event" then
@@ -292,11 +298,11 @@ function Projects.Run(operation: string)
     for _, definition in definitions do
         if repo.isPrivate and definition.visibility == "public" then
             -- A public project may be created, but must never receive private items.
-            print("NOTICE: public " .. definition.title .. " will not receive private repository items")
+            emit("NOTICE: public " .. definition.title .. " will not receive private repository items")
         end
         changes += reconcile(definition, current[definition.title], owner, repo, operation == "apply")
     end
-    print("Projects: " .. changes .. " proposed change(s)")
+    emit("Projects: " .. changes .. " proposed change(s)")
 end
 
 return Projects

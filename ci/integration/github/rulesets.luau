@@ -5,10 +5,16 @@ local Rulesets = {}
 
 --# Modules
 
+local Stdio = require("@lune/stdio")
+
 local Client = require("./client")
 local Definitions = require("./definitions")
 
 --# Helpers
+
+local function emit(message: string)
+    Stdio.write(message .. "\n")
+end
 
 local function payload(declaration: Definitions.Ruleset): { [string]: unknown }
     local rules = {}
@@ -67,7 +73,7 @@ end
 function Rulesets.Run(operation: string)
     local declared = Definitions.ReadRulesets()
     if operation == "validate" then
-        print("Validated " .. #declared .. " repository rulesets")
+        emit("Validated " .. #declared .. " repository rulesets")
         return
     end
 
@@ -87,7 +93,7 @@ function Rulesets.Run(operation: string)
     for _, definition in declared do
         local current = byName[definition.name]
         if not current then
-            print("CREATE " .. definition.target .. " ruleset " .. definition.name .. " (" .. definition.enforcement .. ")")
+            emit("CREATE " .. definition.target .. " ruleset " .. definition.name .. " (" .. definition.enforcement .. ")")
             changes += 1
             if operation == "apply" then
                 Client.Rest("rulesets", "POST", payload(definition))
@@ -97,12 +103,12 @@ function Rulesets.Run(operation: string)
             local detail = Client.Object(Client.Rest("rulesets/" .. tostring(id)))
             if not sameRules(detail, definition) then
                 -- No automatic changes to existing protections or bypass actors.
-                print("DRIFT ruleset " .. definition.name .. ": manual review required")
+                emit("DRIFT ruleset " .. definition.name .. ": manual review required")
                 drift += 1
             end
         end
     end
-    print("Rulesets: " .. changes .. " missing, " .. drift .. " drifted")
+    emit("Rulesets: " .. changes .. " missing, " .. drift .. " drifted")
     assert(drift == 0, "rulesets differ from declared protection; refusing automatic changes")
 end
 
