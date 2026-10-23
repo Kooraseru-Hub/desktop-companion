@@ -5,15 +5,23 @@ local Labels = {}
 
 --# Modules
 
+local Stdio = require("@lune/stdio")
+
 local Definitions = require("./definitions")
 local Client = require("./client")
+
+--# Helpers
+
+local function emit(message: string)
+    Stdio.write(message .. "\n")
+end
 
 --# Functions
 
 function Labels.Run(operation: string)
     local declared = Definitions.ReadLabels()
     if operation == "validate" then
-        print("Validated " .. #declared .. " label definitions")
+        emit("Validated " .. #declared .. " label definitions")
         return
     end
 
@@ -36,7 +44,7 @@ function Labels.Run(operation: string)
     for _, wanted in declared do
         local current = actual[wanted.name]
         if current == nil then
-            print("CREATE label " .. wanted.name)
+            emit("CREATE label " .. wanted.name)
             changes += 1
             if operation == "apply" then
                 Client.Rest("labels", "POST", {
@@ -44,7 +52,7 @@ function Labels.Run(operation: string)
                 })
             end
         elseif current.color ~= wanted.color or current.description ~= wanted.description then
-            print("UPDATE label " .. wanted.name)
+            emit("UPDATE label " .. wanted.name)
             changes += 1
             if operation == "apply" then
                 Client.Rest("labels/" .. wanted.name, "PATCH", {
@@ -54,7 +62,7 @@ function Labels.Run(operation: string)
         end
     end
 
-    print("Labels: " .. changes .. " proposed change(s)")
+    emit("Labels: " .. changes .. " proposed change(s)")
 end
 
 return Labels
