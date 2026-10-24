@@ -2,12 +2,14 @@
 --!strict
 
 local Workflows = {}
+Workflows.Registration = { Id = "validation.workflows", Group = "Workflow rules", Kind = "static" }
 
 --# Modules
 
 local Fs = require("@lune/fs")
 local Serde = require("@lune/serde")
-local Rules = require("../libraries/registry/rules")
+local Rules = require("@registry/rules")
+local Catalogue = require("@registry/workflows")
 
 --# Types
 
@@ -155,15 +157,17 @@ function Workflows.CheckActions(workflow: unknown, actionRules: Rules.Document, 
 	inspect(workflow)
 end
 
-
 -- A PR never receives build/publication permissions from its proposed changes.
 -- The stable gate observes every required independent check and verifies receipts.
-function Workflows.CheckPRBoundaries(workflow: unknown)
+function Workflows.CheckPRBoundaries(workflow: unknown, inventory: Catalogue.Catalogue?)
+	local catalogue = inventory or Catalogue.Read()
 	local jobs = Rules.Entries(Rules.Property(workflow, "jobs"))
 	local gate = Rules.Entries(jobs.gate)
 	local needs = Rules.Array(gate.needs)
-	assert(gate.name == nil and tostring(gate["if"]):find("always()", 1, true),
-		"PR required gate must preserve its identity and run after failures")
+	assert(
+		gate.name == nil and tostring(gate["if"]):find("always()", 1, true),
+		"PR required gate must preserve its identity and run after failures"
+	)
 	for _, name in { "preflight", "native-compat", "validate" } do
 		assert(jobs[name] ~= nil and table.find(needs, name), "PR gate must observe " .. name)
 	end
@@ -179,8 +183,7 @@ function Workflows.CheckPRBoundaries(workflow: unknown)
 	for _, name in { "preflight", "native-compat" } do
 		local job = Rules.Entries(jobs[name])
 		if name == "preflight" then
-			assert(job.uses == "./.github/workflows/verification.yml",
-				"PR preflight must use independent check workflow")
+			assert(job.uses == `./{catalogue.verification.path}`, "PR preflight must use independent check workflow")
 		end
 		local permissions = Rules.Entries(job.permissions)
 		for _, level in permissions do
@@ -189,36 +192,35 @@ function Workflows.CheckPRBoundaries(workflow: unknown)
 	end
 end
 
--- Administrator receipt requests must target the workflow owning manual
--- dispatch, not the PR acceptance workflow. Derive the expected basename from
--- the manual workflow path to avoid a second operation inventory.
-function Workflows.CheckReceiptDispatch(source: string, manualPath: string)
-	local filename = assert(manualPath:match("([^/]+)$"), "invalid manual workflow path")
-	local route = '"/actions/workflows/' .. filename .. '/dispatches"'
-	assert(source:find(route, 1, true), "administrator receipt request must dispatch " .. filename)
-end
-
 -- Entrypoints select *why* CI runs; the reusable pipeline owns its trusted stages.
-function Workflows.CheckEntrypoints(source: unknown, manual: unknown)
-	for _, pair in {
-		{ source, "on.push", "source" },
-		{ manual, "on.workflow_dispatch", "manual" },
-	} do
-		local workflow, trigger, kind = pair[1], pair[2], pair[3]
-		assert(Rules.Property(workflow, trigger) ~= nil, "missing " .. kind .. " entrypoint trigger")
-		local jobs = Rules.Entries(Rules.Property(workflow, "jobs"))
-		local call = Rules.Entries(jobs.pipeline)
-		assert(call.uses == "./.github/workflows/pipeline.yml", "entrypoint must call trusted pipeline")
+function Workflows.CheckEntrypoints(source: unknown, manual: unknown, inventory: Catalogue.Catalogue?)
+	local catalogue = inventory or Catalogue.Read()
+	for _, entry in
+		{
+			{ workflow = source, trigger = "on.push", kind = "source" },
+			{ workflow = manual, trigger = "on.workflow_dispatch", kind = "manual" },
+		}
+	do
+		assert(Rules.Property(entry.workflow, entry.trigger) ~= nil, `missing {entry.kind} entrypoint trigger`)
+		local jobs = Rules.Entries(Rules.Property(entry.workflow, "jobs"))
+		local calls = 0
+		for _, raw in jobs do
+			local job = Rules.Entries(raw)
+			if job.uses == `./{catalogue.pipeline.path}` then
+				calls += 1
+			end
+		end
+		assert(calls == 1, "entrypoint must call exactly one trusted pipeline")
 	end
 end
 
 function Workflows.Run()
 	local definitions = Rules.Read("ci/validation/ruleset.json", "workflows.rules")
-	local workflow = readYaml(".github/workflows/pipeline.yml")
-	local manual = readYaml(".github/workflows/build.yml")
-	local pullRequest = readYaml(".github/workflows/ci.yml")
-	local verification = readYaml(".github/workflows/verification.yml")
-	local source = readYaml(".github/workflows/source.yml")
+	local catalogue = Catalogue.Read()
+	local workflow = catalogue.pipeline.value
+	local manual = catalogue.manual.value
+	local pullRequest = catalogue.pr.value
+	local source = catalogue.source.value
 	local controlCheck = definitions.controls
 	local actionRules = definitions.actions
 
@@ -229,11 +231,12 @@ function Workflows.Run()
 	Workflows.CheckBoundaries(workflow)
 	Workflows.CheckActions(workflow, actionRules)
 	validateControls(manual, controlCheck)
-	Workflows.CheckPRBoundaries(pullRequest)
-	Workflows.CheckEntrypoints(source, manual)
-	Workflows.CheckReceiptDispatch(Fs.readFile("ci/security/receipts/cli.luau"), ".github/workflows/build.yml")
-	Workflows.CheckActions(pullRequest, actionRules)
-	Workflows.CheckActions(verification, actionRules)
+	Workflows.CheckPRBoundaries(pullRequest, catalogue)
+	Workflows.CheckEntrypoints(source, manual, catalogue)
+	Catalogue.DispatchPath(catalogue.manual)
+	for _, document in { catalogue.pr, catalogue.verification, catalogue.source, catalogue.manual } do
+		Workflows.CheckActions(document.value, actionRules)
+	end
 
 	for _, name in ipairs(Fs.readDir(".github/actions")) do
 		local path = ".github/actions/" .. name .. "/action.yml"

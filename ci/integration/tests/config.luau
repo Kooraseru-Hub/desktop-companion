@@ -2,17 +2,18 @@
 --!strict
 
 local ControlTests = {}
+ControlTests.Registration = { Id = "validation.controls.tests", Group = "Access policy", Kind = "test" }
 
 --# Modules
 
 local Project = require("../../fabricator/project")
-local Inputs = require("../../libraries/bootstrap/inputs")
+local Inputs = require("../../../libraries/bootstrap/inputs")
 local Serde = require("@lune/serde")
 local Controls = require("../config")
-local Config = require("../../libraries/registry/config")
-local Catalogue = require("../../libraries/registry/catalogue")
-local Cases = require("../../libraries/testing/cases")
-local Rules = require("../../libraries/registry/rules")
+local Config = require("@registry/config")
+local Catalogue = require("@registry/catalogue")
+local Cases = require("../../../libraries/testing/cases")
+local Rules = require("@registry/rules")
 
 --# Functions
 

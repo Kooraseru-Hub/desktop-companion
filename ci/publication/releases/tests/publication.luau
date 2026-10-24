@@ -1,16 +1,16 @@
 -- ci/publication/releases/tests/publication.luau
 --!strict
 
-local Test = require("../../../libraries/testing/test")
+local Test = require("../../../../libraries/testing/test")
 
 --# Modules
 
-local Json = require("../../../libraries/bootstrap/json")
+local Json = require("../../../../libraries/bootstrap/json")
 local Fs = require("@lune/fs")
 local Serde = require("@lune/serde")
-local C = require("../../../libraries/bootstrap/canonical")
-local D = require("../../../libraries/bootstrap/documents")
-local Files = require("../../../libraries/bootstrap/files")
+local C = require("../../../../libraries/bootstrap/canonical")
+local D = require("../../../../libraries/bootstrap/documents")
+local Files = require("../../../../libraries/bootstrap/files")
 local Client = require("../client")
 local Publish = require("../publish")
 local Versions = require("../versions")
@@ -324,7 +324,16 @@ end
 
 --# Declaration
 
-local definition: Test.Definition<Input, boolean> =
-	{ Name = "Replaceable public release publication", Execute = execute, Cases = cases() }
+local definition: Test.Definition<Input, boolean> = {
+	Registration = {
+		Id = "validation.release-publication.tests",
+		Group = "Release tooling",
+		Kind = "test",
+		Parent = "validation.release-tooling.tests",
+	},
+	Name = "Replaceable public release publication",
+	Execute = execute,
+	Cases = cases(),
+}
 
 return Test.new(definition)

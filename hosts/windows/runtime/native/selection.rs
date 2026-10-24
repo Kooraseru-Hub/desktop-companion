@@ -204,6 +204,8 @@ struct Canvas {
     origin: Point,
 }
 
+/// Keeps one selection model and its optional captured canvas alive until dismissal.
+/// Probes may omit the canvas; interactive selection owns the captured pixels.
 pub(super) struct Session {
     model: Model,
     canvas: Option<Canvas>,
@@ -280,6 +282,10 @@ fn ensure_window(host: &Host) -> Result<()> {
     Ok(())
 }
 
+/// Starts explicit region selection using one in-memory desktop capture.
+///
+/// # Errors
+/// Returns an error if the selector, display lookup, capture, or positioning fails.
 pub(super) fn start(host: &Host) -> Result<()> {
     ensure_window(host)?;
     let ui = &host._state.ui;
@@ -349,6 +355,7 @@ pub(super) fn start(host: &Host) -> Result<()> {
     Ok(())
 }
 
+/// Reports whether a retained selection session has a visible selector window.
 pub(super) fn active(ui: &State) -> bool {
     ui.selection.borrow().is_some() && unsafe { IsWindowVisible(ui.selector.get()) } != 0
 }
@@ -382,6 +389,7 @@ fn accept(state: &super::super::State) {
     }
 }
 
+/// Consumes selection keyboard navigation, acceptance, or cancellation when active.
 pub(super) fn keyboard(host: &Host, message: &MSG) -> bool {
     let ui = &host._state.ui;
     if !active(ui) {
@@ -474,6 +482,8 @@ fn refresh(ui: &State) {
     }
 }
 
+/// Handles messages for the selector window and leaves unrelated windows untouched.
+/// Returns a native result only for consumed messages.
 pub(super) fn message(
     state: &super::super::State,
     window: HWND,
@@ -852,6 +862,10 @@ fn paint_session(session: &mut Session, ui: &State) {
     }
 }
 
+/// Exercises region selection state and native commands without desktop capture.
+///
+/// # Errors
+/// Returns an error if window preparation or selection invariants fail.
 pub(super) fn probe(host: &Host) -> Result<()> {
     ensure_window(host)?;
     let ui = &host._state.ui;

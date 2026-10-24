@@ -218,3 +218,56 @@ Cargo caches through BuildKit mounts. Formatting, provider/discovery/selection t
 strict Luau analysis and diff checks pass after those fixes. The repaired Linux
 build and cache mounts have not yet been rerun; Linux distribution acceptance
 remains pending.
+
+
+### Script discovery audit — October 24, 2026
+
+Workflow consumers now discover document roles from the workflow directory and
+validate the selected shapes. Receipt dispatch uses the trusted source revision;
+hosted receipt authentication reads the workflow at the verified controller SHA.
+The consumers no longer duplicate production workflow basenames. GitHub's declared
+`uses` relationships remain explicit and are tested after renaming every workflow.
+
+Validation modules own stable registration metadata. The registry discovers
+registered children in the trusted checkout, validates the exported contract, and
+preserves existing check IDs and full-validation evidence behavior. Source-owned
+Cargo and packaging test folders use the same registration mechanism. Dependencies
+and unregistered integration helpers are not automatically executed.
+
+The editor discovers its workspace and managed executor by shape. Bridge packaging
+follows the manifest entry and its literal local CommonJS dependencies. Windows
+staging consumes Cargo's returned compiler artifact instead of reconstructing its
+temporary filename. Stable API imports, native compiler dependency declarations,
+and signed data-record paths remain owner contracts rather than component lists.
+
+All 38 discovered script test suites passed, alongside three installer tests.
+Renamed/new child, ambiguous/malformed shape, trusted remote workflow, and real
+Cargo artifact/output-directory cases are covered. The final Luau analysis reports
+seven existing findings in GitHub integration and dynamic operation loading; these
+remain visible. This audit does not establish a new full platform-build result.
+
+
+### Host-owned fabrication inputs — October 24, 2026
+
+Host folders own distribution environments through
+`hosts/<host>/distributions/<name>/build.json`. Discovery derives host and
+distribution identity from folders and reads definitions at the selected source
+revision. The separate fabricator image and target catalogues are removed; their
+32 environment definitions now live under their hosts, including 24 optional
+Linux container environments. These compiler environments do not declare new
+application runtime support. Application host entries and architecture targets
+continue to own native application builds.
+
+Fabricator retains generic image execution and output packaging. A single
+host-owned Dockerfile replaces nine identical distro/profile recipes. Installation
+helpers, toolchain policy, and previously missing compiler smoke inputs live with
+the host. Image recipe inventories and release fingerprints follow those host
+inputs. The patched Actions executor is development integration tooling under
+`ci/integration/executor/`, outside application distributions.
+
+The active fabricator suites retain their registrations and stable IDs. Three
+unreferenced legacy test wrappers and their private fixture document were removed;
+no active case was dropped. Discovery tests now cover renamed/new host definitions
+and identity spoofing. All 38 registered script suites, static checks, and Luau
+analysis passed after the ownership migration. Full platform and Docker builds require separate integration verification;
+static and targeted results must not be represented as distribution acceptance.

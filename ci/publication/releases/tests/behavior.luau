@@ -1,16 +1,16 @@
 -- ci/publication/releases/tests/behavior.luau
 --!strict
 
-local Test = require("../../../libraries/testing/test")
+local Test = require("../../../../libraries/testing/test")
 
 --# Modules
 
 local Fs = require("@lune/fs")
 local Serde = require("@lune/serde")
-local C = require("../../../libraries/bootstrap/canonical")
-local D = require("../../../libraries/bootstrap/documents")
-local Json = require("../../../libraries/bootstrap/json")
-local Files = require("../../../libraries/bootstrap/files")
+local C = require("../../../../libraries/bootstrap/canonical")
+local D = require("../../../../libraries/bootstrap/documents")
+local Json = require("../../../../libraries/bootstrap/json")
+local Files = require("../../../../libraries/bootstrap/files")
 local Versions = require("../versions")
 local Fixture = require("./fixture")
 local History = require("../history")
@@ -19,7 +19,7 @@ local Render = require("../render")
 local Protection = require("../protection")
 local Distributions = require("../distributions")
 local Client = require("../client")
-local GitHub = require("../../../libraries/bootstrap/github")
+local GitHub = require("../../../../libraries/bootstrap/github")
 
 --# Types
 
@@ -366,6 +366,16 @@ end
 
 --# Declaration
 
-local definition: Test.Definition<Input, boolean> = { Name = "Release behavior", Execute = execute, Cases = cases() }
+local definition: Test.Definition<Input, boolean> = {
+	Registration = {
+		Id = "validation.release-behavior.tests",
+		Group = "Release tooling",
+		Kind = "test",
+		Parent = "validation.release-tooling.tests",
+	},
+	Name = "Release behavior",
+	Execute = execute,
+	Cases = cases(),
+}
 
 return Test.new(definition)

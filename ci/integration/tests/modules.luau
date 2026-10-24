@@ -2,6 +2,7 @@
 --!strict
 
 local ModuleTests = {}
+ModuleTests.Registration = { Id = "validation.modules.tests", Group = "Access policy", Kind = "test" }
 
 --# Modules
 
@@ -9,7 +10,7 @@ local Fs = require("@lune/fs")
 local Process = require("@lune/process")
 local Serde = require("@lune/serde")
 local Policy = require("../../validation/policy")
-local Rules = require("../../libraries/registry/rules")
+local Rules = require("@registry/rules")
 local VerifyRepository = require("../../publication/repo/verify")
 
 --# Constants
@@ -47,7 +48,9 @@ function ModuleTests.Run()
 	local success, failure = pcall(function()
 		for _, file in Policy.CheckRepository(definition) do
 			local modulePath = file:sub(1, -6)
-			if modulePath:sub(-5) == "/init" then modulePath = modulePath:sub(1, -6) end
+			if modulePath:sub(-5) == "/init" then
+				modulePath = modulePath:sub(1, -6)
+			end
 			table.insert(
 				lines,
 				"do\nlocal subject = require("
@@ -70,7 +73,7 @@ function ModuleTests.Run()
 
 		probe(
 			[[local Repository = require("../../../../ci/publication/repo/build")
-local Config = require("../../../../ci/libraries/registry/config")
+local Config = require("../../../../libraries/registry/config")
 local config = Config.Read()
 config.repository.enabled = false
 assert(not pcall(Repository.Generate, config, {source = "test", repository = "test"}, "build/temp/tests/repository-publication"))
@@ -80,16 +83,20 @@ assert(not pcall(Repository.Generate, config, {source = "test", repository = "te
 
 		Fs.writeDir(REPOSITORY_TEST_ROOT)
 		Fs.writeFile(REPOSITORY_TEST_ROOT .. "/stale-output", "stale")
-		probe([[local Repository = require("../../../../ci/publication/repo/build")
-local Config = require("../../../../ci/libraries/registry/config")
-Repository.Generate(Config.Read(), Repository.Identity(), "build/temp/tests/repository-publication")]], {
-			GITHUB_SHA = string.rep("a", 40),
-			GITHUB_REPOSITORY = "fixture/project",
-			GITHUB_EVENT_NAME = "",
-			CI_INPUT_REF = "",
-		})
+		probe(
+			[[local Repository = require("../../../../ci/publication/repo/build")
+local Config = require("../../../../libraries/registry/config")
+Repository.Generate(Config.Read(), Repository.Identity(), "build/temp/tests/repository-publication")]],
+			{
+				GITHUB_SHA = string.rep("a", 40),
+				GITHUB_REPOSITORY = "fixture/project",
+				GITHUB_EVENT_NAME = "",
+				CI_INPUT_REF = "",
+			}
+		)
 		assert(not Fs.isFile(REPOSITORY_TEST_ROOT .. "/stale-output"), "repository generation retained stale output")
-		local publication = Rules.Entries(Serde.decode("json", Fs.readFile(REPOSITORY_TEST_ROOT .. "/publication.json")))
+		local publication =
+			Rules.Entries(Serde.decode("json", Fs.readFile(REPOSITORY_TEST_ROOT .. "/publication.json")))
 		assert(
 			publication.source == string.rep("a", 40) and publication.repository == "fixture/project",
 			"repository identity differs"
@@ -97,7 +104,8 @@ Repository.Generate(Config.Read(), Repository.Identity(), "build/temp/tests/repo
 
 		for _, file in Fs.readDir("ci/publication/repo/templates") do
 			assert(
-				Fs.readFile(REPOSITORY_TEST_ROOT .. "/" .. file) == Fs.readFile("ci/publication/repo/templates/" .. file),
+				Fs.readFile(REPOSITORY_TEST_ROOT .. "/" .. file)
+					== Fs.readFile("ci/publication/repo/templates/" .. file),
 				"repository template differs"
 			)
 		end

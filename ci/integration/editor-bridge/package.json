@@ -1,16 +1,16 @@
 {
   "name": "local-actions-bridge",
   "displayName": "Local Actions Command Bridge",
-  "description": "Invoke GitHub Local Actions without GUI automation.",
+  "description": "Repository preflight and compiler diagnostics and command-only Local Actions access.",
   "publisher": "template-tools",
-  "version": "0.0.1",
+  "version": "0.0.3",
   "engines": {
     "vscode": "^1.93.0"
   },
   "main": "./extension.cjs",
   "activationEvents": [
     "onStartupFinished",
-    "workspaceContains:.github/workflows/ci.yml"
+    "workspaceContains:ci/main.luau"
   ],
   "extensionDependencies": [
     "SanjulaGanepola.github-local-actions"
@@ -18,6 +18,19 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": false
+    }
+  },
+  "contributes": {
+    "configuration": {
+      "title": "Repository Bridge",
+      "properties": {
+        "repositoryBridge.preflightOnSave": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "Run static preflight and provider-declared compiler diagnostics on repository load and saved file changes in trusted workspaces."
+        }
+      }
     }
   }
 }

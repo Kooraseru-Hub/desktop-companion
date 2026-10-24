@@ -1,12 +1,12 @@
 -- ci/publication/releases/tests/versions.luau
 --!strict
 
-local Test = require("../../../libraries/testing/test")
+local Test = require("../../../../libraries/testing/test")
 
 --# Modules
 
-local D = require("../../../libraries/bootstrap/documents")
-local C = require("../../../libraries/bootstrap/canonical")
+local D = require("../../../../libraries/bootstrap/documents")
+local C = require("../../../../libraries/bootstrap/canonical")
 local Versions = require("../versions")
 local Fixture = require("./fixture")
 
@@ -64,7 +64,16 @@ end
 
 --# Declaration
 
-local definition: Test.Definition<Input, boolean> =
-	{ Name = "SemVer publication selections", Execute = validate, Cases = cases() }
+local definition: Test.Definition<Input, boolean> = {
+	Registration = {
+		Id = "validation.versions.tests",
+		Group = "Release tooling",
+		Kind = "test",
+		Parent = "validation.release-tooling.tests",
+	},
+	Name = "SemVer publication selections",
+	Execute = validate,
+	Cases = cases(),
+}
 
 return Test.new(definition)

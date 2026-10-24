@@ -5,21 +5,22 @@ local Receipts = {}
 
 --# Modules
 
-local Coverage = require("../../fabricator/coverage")
+local Execute = require("../../fabricator/execute")
 local Fs = require("@lune/fs")
 local Process = require("@lune/process")
 local Serde = require("@lune/serde")
-local D = require("../../libraries/bootstrap/documents")
-local C = require("../../libraries/bootstrap/canonical")
-local Json = require("../../libraries/bootstrap/json")
-local Git = require("../../libraries/bootstrap/git")
-local GitHub = require("../../libraries/bootstrap/github")
-local Native = require("../../libraries/bootstrap/native")
-local Commands = require("../../libraries/bootstrap/commands")
-local Base64 = require("../../libraries/bootstrap/base64")
-local Outputs = require("../../libraries/bootstrap/outputs")
-local Bundles = require("../../libraries/bootstrap/bundles")
-local Shape = require("../../libraries/registry/shape")
+local D = require("../../../libraries/bootstrap/documents")
+local C = require("../../../libraries/bootstrap/canonical")
+local Json = require("../../../libraries/bootstrap/json")
+local Git = require("../../../libraries/bootstrap/git")
+local GitHub = require("../../../libraries/bootstrap/github")
+local Native = require("../../../libraries/bootstrap/native")
+local Commands = require("../../../libraries/bootstrap/commands")
+local Base64 = require("../../../libraries/bootstrap/base64")
+local Outputs = require("../../../libraries/bootstrap/outputs")
+local Bundles = require("../../../libraries/bootstrap/bundles")
+local Shape = require("@registry/shape")
+local Workflows = require("@registry/workflows")
 local Stdio = require("@lune/stdio")
 local Client = require("../../publication/releases/client")
 local Resolve = require("../../publication/releases/resolve")
@@ -68,7 +69,8 @@ end
 local function storeCollection(arguments: { string })
 	local plan = D.Read(arguments[2] or "build/temp/work/releases/plan.json")
 	local context = D.Get(plan, "context") or D.Read("build/temp/work/receipts/context.json")
-	local distributions, logs = arguments[3] or "build/temp/staging/distributions", arguments[4] or "build/results/evidence/validation-logs"
+	local distributions, logs =
+		arguments[3] or "build/temp/staging/distributions", arguments[4] or "build/results/evidence/validation-logs"
 	local destination = arguments[5] or "build/results/evidence/receipts"
 	local receipt = Collection.Collect(plan, distributions, logs, context)
 	Collection.Bundle(destination .. "/bundle", receipt, distributions, logs)
@@ -185,7 +187,7 @@ function Receipts.Plan()
 		local accepted = D.Get(entry, "accepted") ~= nil
 		complete = complete and accepted
 		anyAccepted = anyAccepted or accepted
-		local available = Coverage.Local({ runner = D.Text(entry, "runner") })
+		local available = Execute.Coverage({ runner = D.Text(entry, "runner") })
 		local selected = not names or names[D.Text(entry, "name")]
 		if localRun and (not available.Execute or not selected) then
 			table.insert(
@@ -635,7 +637,10 @@ function Receipts.Run(provided: { string }?)
 		local label = if selected
 			then Request.PullRequestLabel({ number = D.Number(selected, "number"), title = D.Text(selected, "title") })
 			else "Source"
-		api().Request("/actions/workflows/build.yml/dispatches", {
+		local workflows = Workflows.Remote(function(path)
+			return D.Plain(assert(api().Request(path)))
+		end, if bootstrap then Git.Text({ "rev-parse", "HEAD" }) else "source")
+		api().Request(Workflows.DispatchPath(workflows.manual), {
 			Method = "POST",
 			Body = assert(C.Encode(C.Object({
 				ref = if bootstrap then Git.Text({ "branch", "--show-current" }) else "source",

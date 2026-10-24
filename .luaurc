@@ -1,0 +1,7 @@
+{
+  "aliases": {
+    "arbor": "./libraries/arbor",
+    "preflight": "./libraries/preflight",
+    "registry": "./libraries/registry"
+  }
+}

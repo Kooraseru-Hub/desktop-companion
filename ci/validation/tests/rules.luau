@@ -1,14 +1,14 @@
 -- ci/validation/tests/rules.luau
 --!strict
 
-local Test = require("../../libraries/testing/test")
+local Test = require("../../../libraries/testing/test")
 
 --# Modules
 
 local Fs = require("@lune/fs")
 local Serde = require("@lune/serde")
-local Files = require("../../libraries/bootstrap/files")
-local Rules = require("../../libraries/registry/rules")
+local Files = require("../../../libraries/bootstrap/files")
+local Rules = require("@registry/rules")
 
 --# Types
 
@@ -33,6 +33,7 @@ end
 --# Declaration
 
 local definition: Test.Definition<Input, boolean> = {
+	Registration = { Id = "validation.rules.tests", Group = "Configuration", Kind = "test" },
 	Name = "Validation rule execution",
 	Execute = validate,
 	Cases = {

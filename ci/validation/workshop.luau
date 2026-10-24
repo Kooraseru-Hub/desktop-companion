@@ -5,7 +5,7 @@ local Workshop = {}
 
 --# Modules
 
-local Shape = require("../libraries/registry/shape")
+local Shape = require("@registry/shape")
 
 --# Types
 

@@ -1,7 +1,7 @@
 -- ci/validation/tests/activation.luau
 --!strict
 
-local Test = require("../../libraries/testing/test")
+local Test = require("../../../libraries/testing/test")
 
 --# Modules
 
@@ -42,6 +42,7 @@ end
 local function noop() end
 
 local definition: Test.Definition<Input, boolean> = {
+	Registration = { Id = "validation.activation.tests", Group = "Configuration", Kind = "test" },
 	Name = "Host-owned plugin authorization and API shapes",
 	Execute = validate,
 	Cases = {

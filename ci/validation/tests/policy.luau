@@ -2,12 +2,13 @@
 --!strict
 
 local PolicyTests = {}
+PolicyTests.Registration = { Id = "validation.policy.tests", Group = "Configuration", Kind = "test" }
 
 --# Modules
 
 local Fs = require("@lune/fs")
 local Serde = require("@lune/serde")
-local Rules = require("../../libraries/registry/rules")
+local Rules = require("@registry/rules")
 local Policy = require("../policy")
 
 --# Functions

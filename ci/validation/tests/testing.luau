@@ -1,7 +1,7 @@
 -- ci/validation/tests/testing.luau
 --!strict
 
-local Test = require("../../libraries/testing/test")
+local Test = require("../../../libraries/testing/test")
 
 --# Types
 
@@ -10,6 +10,7 @@ type Operation = () -> boolean
 --# Declaration
 
 local definition: Test.Definition<Operation, boolean> = {
+	Registration = { Id = "luau.testing", Group = "Configuration", Kind = "test" },
 	Name = "Shared typed testing",
 	Execute = function(operation: Operation): boolean
 		return operation()

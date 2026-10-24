@@ -2,15 +2,16 @@
 --!strict
 
 local AuthenticationTests = {}
+AuthenticationTests.Registration = { Id = "validation.authentication.tests", Group = "Receipts", Kind = "test" }
 
 --# Modules
 
 local Fs = require("@lune/fs")
 local Datetime = require("@lune/datetime")
-local Canonical = require("../../../libraries/bootstrap/canonical")
-local Json = require("../../../libraries/bootstrap/json")
-local Bytes = require("../../../libraries/bootstrap/bytes")
-local Native = require("../../../libraries/bootstrap/native")
+local Canonical = require("../../../../libraries/bootstrap/canonical")
+local Json = require("../../../../libraries/bootstrap/json")
+local Bytes = require("../../../../libraries/bootstrap/bytes")
+local Native = require("../../../../libraries/bootstrap/native")
 local Verification = require("../verification")
 local Authentication = require("../authentication")
 
@@ -125,6 +126,9 @@ function AuthenticationTests.Run()
 			revoked = scenario.revoked or false,
 		})
 		local repository = scenario.repository
+		local expectedHostedRun = cases.hosted_run
+		assert(expectedHostedRun ~= nil, "missing hosted run fixture")
+		local expectedWorkflowPath = Json.String(Json.Fields(expectedHostedRun).path)
 		local context: Authentication.Context = {
 			Repository = if repository then Json.String(repository) else "owner/project",
 			Keys = Canonical.Object({ keys = Canonical.Array(if scenario.unknown == true then {} else { enrollment }) }),
@@ -133,6 +137,9 @@ function AuthenticationTests.Run()
 			end,
 			HostedRun = function(_id: Canonical.Value): Canonical.Value
 				return run
+			end,
+			HostedWorkflow = function(_sha: string, _event: string, path: string): boolean
+				return path == expectedWorkflowPath
 			end,
 			AllowBootstrap = function(_envelope: Canonical.Value, _run: Canonical.Value): boolean
 				return scenario.allow_bootstrap == true
@@ -216,7 +223,7 @@ function AuthenticationTests.Run()
 	end
 
 	local vectors =
-		Json.Fields(Json.Fields(Canonical.Decode(Fs.readFile("ci/libraries/bootstrap/ruleset.json"))).authentication)
+		Json.Fields(Json.Fields(Canonical.Decode(Fs.readFile("libraries/bootstrap/ruleset.json"))).authentication)
 
 	for _, raw in Json.Array(vectors.vectors) do
 		local vector = Json.Fields(raw)

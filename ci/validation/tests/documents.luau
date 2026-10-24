@@ -1,14 +1,14 @@
 -- ci/validation/tests/documents.luau
 --!strict
 
-local Test = require("../../libraries/testing/test")
+local Test = require("../../../libraries/testing/test")
 
 --# Modules
 
-local C = require("../../libraries/bootstrap/canonical")
-local D = require("../../libraries/bootstrap/documents")
-local Native = require("../../libraries/bootstrap/native")
-local Commands = require("../../libraries/bootstrap/commands")
+local C = require("../../../libraries/bootstrap/canonical")
+local D = require("../../../libraries/bootstrap/documents")
+local Native = require("../../../libraries/bootstrap/native")
+local Commands = require("../../../libraries/bootstrap/commands")
 local Process = require("@lune/process")
 local Client = require("../../publication/releases/client")
 
@@ -94,7 +94,11 @@ end
 
 --# Declaration
 
-local definition: Test.Definition<string, boolean> =
-	{ Name = "Direct Luau byte and API boundaries", Execute = execute, Cases = cases() }
+local definition: Test.Definition<string, boolean> = {
+	Registration = { Id = "validation.documents.tests", Group = "Configuration", Kind = "test" },
+	Name = "Direct Luau byte and API boundaries",
+	Execute = execute,
+	Cases = cases(),
+}
 
 return Test.new(definition)

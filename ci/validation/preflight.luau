@@ -11,11 +11,11 @@ local Serde = require("@lune/serde")
 local Datetime = require("@lune/datetime")
 local Stdio = require("@lune/stdio")
 local Registry = require("./registry")
-local Test = require("../libraries/testing/test")
-local Report = require("../libraries/testing/preflight-report")
-local PreflightChecks = require("../libraries/testing/preflight-checks")
-local CheckProviders = require("../libraries/testing/check-providers")
-local Inputs = require("../libraries/bootstrap/inputs")
+local Test = require("../../libraries/testing/test")
+local Report = require("../../libraries/testing/preflight-report")
+local PreflightChecks = require("../../libraries/testing/preflight-checks")
+local CheckProviders = require("../../libraries/testing/check-providers")
+local Inputs = require("../../libraries/bootstrap/inputs")
 
 --# Types
 
@@ -24,7 +24,6 @@ type Check = PreflightChecks.Check
 --# Constants
 
 local ROOT = "build/debug/preflight"
-local RESULT = ROOT .. "/results.json"
 
 --# Helpers
 
@@ -44,10 +43,13 @@ local function validation(check: Registry.Check, reports: { Test.Report }): Chec
 			for _, suite in reports do
 				for _, case in suite.Results do
 					if not case.Success then
-						table.insert(
-							findings,
-							{ severity = "error", message = case.Error or "test failed", case_name = case.Name, file = check.path, line = 1 }
-						)
+						table.insert(findings, {
+							severity = "error",
+							message = case.Error or "test failed",
+							case_name = case.Name,
+							file = check.path,
+							line = 1,
+						})
 					end
 				end
 			end
@@ -97,14 +99,24 @@ end
 
 function Preflight.Run(arguments: { string }?)
 	local args = table.clone(arguments or {})
+	local channelIndex = table.find(args, "--channel")
+	local channel: string? = nil
+	if channelIndex then
+		channel = assert(args[channelIndex + 1], "--channel requires a name")
+		assert(channel:match("^[a-z][a-z0-9%-]*$"), "invalid preflight channel")
+		table.remove(args, channelIndex + 1)
+		table.remove(args, channelIndex)
+	end
+	local root = if channel then `{ROOT}/{channel}` else ROOT
+	local resultPath = `{root}/results.json`
 	local problems = args[#args] == "--problems"
 	if problems then
 		table.remove(args)
 	end
 	if args[1] == "results" then
 		assert(#args == 1, "results takes no arguments")
-		assert(Fs.isFile(RESULT), "no previous preflight report")
-		Stdio.write(Report.Encode(Report.Read(Serde.decode("json", Fs.readFile(RESULT)))))
+		assert(Fs.isFile(resultPath), "no previous preflight report")
+		Stdio.write(Report.Encode(Report.Read(Serde.decode("json", Fs.readFile(resultPath)))))
 		return
 	end
 	local checks = Preflight.Checks()
@@ -112,12 +124,21 @@ function Preflight.Run(arguments: { string }?)
 		assert(#args == 1, "list takes no arguments")
 		local descriptions = {}
 		for _, check in checks do
-			table.insert(descriptions, { id = check.id, path = check.path, kind = check.kind, cases = check.cases })
+			table.insert(descriptions, {
+				id = check.id,
+				path = check.path,
+				kind = check.kind,
+				cases = check.cases,
+				diagnostics = check.diagnostics,
+			})
 		end
 		Stdio.write(Serde.encode("json", descriptions, true) .. "\n")
 		return
 	end
-	assert(args[1] == "run" and args[2], "expected preflight list | run <ID|--all|--static> [--case <name>] | results")
+	assert(
+		args[1] == "run" and args[2],
+		"expected preflight list | run <ID|--all|--static> [--case <name>] | results [--channel <name>]"
+	)
 	assert(#args == 2 or (#args == 4 and args[3] == "--case"), "unexpected preflight arguments")
 	local selected: { Check }
 	if args[2] == "--static" then
@@ -132,14 +153,15 @@ function Preflight.Run(arguments: { string }?)
 	else
 		selected = PreflightChecks.Select(checks, args[2], args[4])
 	end
-	Fs.writeDir(ROOT)
-	local candidate = ROOT .. "/lock-" .. Serde.hash("sha256", Datetime.now():toIsoDate() .. tostring(math.random()))
+	Fs.writeDir(root)
+	local nonce = Serde.hash("sha256", `{Datetime.now():toIsoDate()}{math.random()}`)
+	local candidate = `{root}/lock-{nonce}`
 	Fs.writeFile(candidate, "preflight run in progress; remove run.lock only after its process has stopped")
-	local locked = pcall(Fs.move, candidate, ROOT .. "/run.lock", false)
+	local locked = pcall(Fs.move, candidate, `{root}/run.lock`, false)
 	if Fs.isFile(candidate) then
 		Fs.removeFile(candidate)
 	end
-	assert(locked, "another preflight run owns build/debug/preflight/run.lock")
+	assert(locked, `another preflight run owns {root}/run.lock`)
 	local ok, message = pcall(function()
 		local results: { Report.Result } = {}
 		local passed = true
@@ -160,28 +182,26 @@ function Preflight.Run(arguments: { string }?)
 			for _, result in results do
 				for _, finding in result.findings do
 					if finding.file and finding.line then
-						local location = finding.file .. ":" .. tostring(finding.line)
+						local location = `{finding.file}:{finding.line}`
 						if finding.column then
-							location ..= ":" .. tostring(finding.column)
+							location ..= `:{finding.column}`
 						end
 						local severity = if finding.severity == "information" then "info" else finding.severity
-						Stdio.write(
-							location .. ": " .. severity .. ": " .. finding.message:gsub("[\r\n]+", " ") .. "\n"
-						)
+						Stdio.write(`{location}: {severity}: {finding.message:gsub("[\r\n]+", " ")}\n`)
 						if Process.env.GITHUB_ACTIONS == "true" and finding.severity == "error" then
 							local escaped = finding.message:gsub("%%", "%%25"):gsub("\r", "%%0D"):gsub("\n", "%%0A")
-							Stdio.write("::error file=" .. finding.file .. ",line=" .. tostring(finding.line) .. "::" .. escaped .. "\n")
+							Stdio.write(`::error file={finding.file},line={finding.line}::{escaped}\n`)
 						end
 					end
 				end
 			end
 		end
-		Fs.writeFile(RESULT .. ".tmp", bytes)
-		Fs.move(RESULT .. ".tmp", RESULT, true)
+		Fs.writeFile(`{resultPath}.tmp`, bytes)
+		Fs.move(`{resultPath}.tmp`, resultPath, true)
 		Stdio.write(bytes)
 		return passed
 	end)
-	Fs.removeFile(ROOT .. "/run.lock")
+	Fs.removeFile(`{root}/run.lock`)
 	assert(ok, tostring(message))
 	if not message then
 		Process.exit(1)

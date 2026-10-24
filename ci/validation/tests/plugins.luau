@@ -1,12 +1,12 @@
 -- ci/validation/tests/plugins.luau
 --!strict
 
-local Test = require("../../libraries/testing/test")
+local Test = require("../../../libraries/testing/test")
 
 --# Modules
 
 local Plugins = require("../plugins")
-local Cases = require("../../libraries/testing/cases")
+local Cases = require("../../../libraries/testing/cases")
 
 --# Types
 
@@ -37,6 +37,7 @@ end
 --# Declaration
 
 local definition: Test.Definition<Input, boolean> = {
+	Registration = { Id = "validation.plugins.tests", Group = "Configuration", Kind = "test" },
 	Name = "Independent plugin descriptors",
 	Execute = validate,
 	Cases = {

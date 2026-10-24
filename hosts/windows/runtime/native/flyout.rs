@@ -29,6 +29,8 @@ const LOOK: usize = 121;
 const WIDTH: usize = 122;
 const HEIGHT: usize = 123;
 
+/// Owns flyout handles, presentation values, and the optional selection session.
+/// Windows are destroyed by the host before the remaining GDI resources are dropped.
 #[derive(Default)]
 pub(super) struct State {
     panel: Cell<HWND>,
@@ -166,6 +168,10 @@ fn child(
     Ok(window)
 }
 
+/// Creates hidden native controls once, retaining them for subsequent updates.
+///
+/// # Errors
+/// Returns an error if window registration, work-area lookup, or control creation fails.
 pub(super) fn ensure_panel(host: &Host) -> Result<()> {
     let ui = &host._state.ui;
     if !ui.panel.get().is_null() {
@@ -523,6 +529,8 @@ fn layout(state: &super::State) {
     }
 }
 
+/// Copies current host controls and content labels into an existing flyout.
+/// Does nothing before panel creation and preserves in-progress region edits.
 pub(super) fn sync(host: &Host) {
     let ui = &host._state.ui;
     let previous = ui.controls.replace(host.controls);
@@ -591,6 +599,7 @@ pub(super) fn sync(host: &Host) {
     text(item(panel, 206), &ui.model.borrow());
 }
 
+/// Retains the latest failure message and updates the panel if it exists.
 pub(super) fn error(host: &Host, message: &str) {
     *host._state.ui.error.borrow_mut() = message.into();
     let panel = host._state.ui.panel.get();
@@ -599,6 +608,7 @@ pub(super) fn error(host: &Host, message: &str) {
     }
 }
 
+/// Updates retained model and animation labels, refreshing controls only on change.
 pub(super) fn status(host: &Host, model: &str, animations: &str) {
     let ui = &host._state.ui;
     if *ui.model.borrow() != model || *ui.animations.borrow() != animations {
@@ -629,6 +639,7 @@ fn commit_sliders(state: &super::State) {
     }
 }
 
+/// Commits pending slider edits before hiding the visible panel.
 pub(super) fn dismiss(host: &Host) {
     if !host._state.ui.panel.get().is_null()
         && unsafe { IsWindowVisible(host._state.ui.panel.get()) } != 0
@@ -640,6 +651,10 @@ pub(super) fn dismiss(host: &Host) {
     }
 }
 
+/// Hides the panel or positions and focuses it beside the tray icon.
+///
+/// # Errors
+/// Returns an error if panel creation or popup positioning fails.
 pub(super) fn toggle(host: &Host) -> Result<()> {
     ensure_panel(host)?;
     let panel = host._state.ui.panel.get();
@@ -701,21 +716,31 @@ pub(super) fn toggle(host: &Host) -> Result<()> {
     Ok(())
 }
 
+/// Closes the flyout and starts the explicit desktop-region selection flow.
+///
+/// # Errors
+/// Returns an error if controls, capture surfaces, or selection positioning fail.
 pub(super) fn select(host: &Host) -> Result<()> {
     dismiss(host);
     ensure_panel(host)?;
     selection::start(host)
 }
 
+/// Reports whether the explicit region selector currently owns an active session.
 pub(super) fn selecting(ui: &State) -> bool {
     selection::active(ui)
 }
 
+/// Renders the selector preview as width, height, and RGBA bytes.
+///
+/// # Errors
+/// Returns an error if panel preparation or selector rendering fails.
 pub(super) fn selection_preview(host: &Host) -> Result<(u32, u32, Vec<u8>)> {
     ensure_panel(host)?;
     selection::preview(host)
 }
 
+/// Routes keyboard messages to selection or dialog navigation, reporting consumption.
 pub(super) fn keyboard(host: &Host, message: &MSG) -> bool {
     unsafe {
         let ui = &host._state.ui;
@@ -735,6 +760,8 @@ pub(super) fn keyboard(host: &Host, message: &MSG) -> bool {
     }
 }
 
+/// Handles messages owned by the selector or flyout, leaving unrelated windows alone.
+/// Returns a native result only when the message was consumed.
 pub(super) fn message(
     state: &super::State,
     window: HWND,
@@ -1053,6 +1080,10 @@ pub(super) fn message(
     }
 }
 
+/// Renders the existing flyout and controls into an RGBA preview.
+///
+/// # Errors
+/// Returns an error if client bounds, bitmap allocation, or pixel extraction fails.
 pub(super) fn preview(host: &Host) -> Result<(u32, u32, Vec<u8>)> {
     let panel = host._state.ui.panel.get();
     let mut rect = RECT::default();
@@ -1099,6 +1130,10 @@ pub(super) fn preview(host: &Host) -> Result<(u32, u32, Vec<u8>)> {
     }
 }
 
+/// Detaches and destroys the panel and selector windows before host state is dropped.
+///
+/// # Safety
+/// Call on the owning window thread while the host callback state is still alive.
 pub(super) unsafe fn destroy(host: &Host) {
     unsafe {
         let ui = &host._state.ui;
@@ -1128,6 +1163,10 @@ impl Drop for State {
     }
 }
 
+/// Exercises native control notifications without showing UI or injecting input.
+///
+/// # Errors
+/// Returns an error if initialization fails or controls violate the host contract.
 pub(super) fn probe(host: &mut Host, foreground: HWND) -> Result<()> {
     ensure_panel(host)?;
     selection::probe(host)?;

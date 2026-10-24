@@ -1,12 +1,12 @@
 -- ci/validation/tests/workshop.luau
 --!strict
 
-local Test = require("../../libraries/testing/test")
+local Test = require("../../../libraries/testing/test")
 
 --# Modules
 
 local Workshop = require("../workshop")
-local Cases = require("../../libraries/testing/cases")
+local Cases = require("../../../libraries/testing/cases")
 
 --# Types
 
@@ -45,6 +45,7 @@ end
 --# Declaration
 
 local definition: Test.Definition<Input, boolean> = {
+	Registration = { Id = "validation.workshop.tests", Group = "Configuration", Kind = "test" },
 	Name = "Independent data-only Workshop contract",
 	Execute = validate,
 	Cases = {

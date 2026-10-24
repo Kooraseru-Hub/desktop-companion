@@ -1,0 +1,43 @@
+{
+  "build": {
+    "runner": "windows-2025",
+    "platform": "",
+    "target": "x86_64-pc-windows-msvc",
+    "profile": "rust",
+    "msvc_arch": "x64",
+    "environment": {},
+    "probes": [
+      {
+        "argv": [
+          "rustc",
+          "--version"
+        ],
+        "code": 0
+      },
+      {
+        "argv": [
+          "cargo",
+          "--version"
+        ],
+        "code": 0
+      },
+      {
+        "argv": [
+          "rustc",
+          "hosts/windows/distributions/smoke.rs",
+          "-o",
+          "build/temp/toolchain-smoke.exe"
+        ],
+        "code": 0
+      },
+      {
+        "argv": [
+          "build/temp/toolchain-smoke.exe"
+        ],
+        "code": 0,
+        "stdout_contains": "toolchain ready"
+      }
+    ],
+    "reuse_identity": "source_tree"
+  }
+}

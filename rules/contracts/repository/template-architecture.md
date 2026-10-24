@@ -42,7 +42,7 @@ checkout; hosted PRs must not activate that runner.
 - `.github/workflows/`: event-specific entrypoints plus reusable pipeline; `.github/actions/` contains environment setup
 - `ci/run.sh` → `ci/main.luau` → `ci/operations/`: sole public CI command interface and filesystem-discovered operation boundary
 - `ci/integration/`: GitHub-specific controls and editor adapters
-- `ci/libraries/`: shared utilities, registry, testing, and Node built-in native-compatible primitives
+- `libraries/`: shared utilities, registry, testing, and Node built-in native-compatible primitives
 - `ci/validation/`: conformance, contracts, and policy checks
 - `ci/fabricator/`: optional build targets, toolchains, images, and packages
 - `ci/security/`: publication authorization and signed receipts

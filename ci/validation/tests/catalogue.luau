@@ -1,24 +1,35 @@
 -- ci/validation/tests/catalogue.luau
 --!strict
 
-local Test = require("../../libraries/testing/test")
+local Test = require("../../../libraries/testing/test")
 
 --# Modules
 
-local Cases = require("../../libraries/testing/cases")
-local Catalogue = require("../../libraries/registry/catalogue")
-local Config = require("../../libraries/registry/config")
+local Cases = require("../../../libraries/testing/cases")
+local Catalogue = require("@registry/catalogue")
+local Config = require("@registry/config")
 
 --# Data
+
+local inventory = Catalogue.Read(Config.Read())
+local selectedImage = assert(inventory.images[1], "catalogue fixture needs an image")
+local selectedTarget = assert(inventory.targets[1], "catalogue fixture needs a target")
+local nativeName: string? = nil
+for _, target in inventory.targets do
+	if target.image == nil or target.image == "" then
+		nativeName = target.name
+		break
+	end
+end
 
 local baseline: Cases.Patch = {
 	["patch"] = {
 		["config.build.matrix"] = {},
 		["config.build.targets"] = {
-			"alpine-gcc-x64",
+			selectedImage.name,
 		},
 		["config.images.names"] = {
-			"alpine-gcc-x64",
+			selectedImage.name,
 		},
 		["config.images.enabled"] = true,
 	},
@@ -37,6 +48,7 @@ end
 --# Declaration
 
 local definition: Test.Definition<Cases.Patch, boolean> = {
+	Registration = { Id = "validation.catalogue.tests", Group = "Configuration", Kind = "test" },
 	Name = "Catalogue",
 	Execute = validate,
 	Cases = {
@@ -99,7 +111,7 @@ local definition: Test.Definition<Cases.Patch, boolean> = {
 			["Input"] = {
 				["patch"] = {
 					["config.build.targets"] = {
-						"windows-msvc-x64",
+						assert(nativeName),
 					},
 					["config.images.names"] = {},
 					["config.images.enabled"] = false,
@@ -131,7 +143,9 @@ local definition: Test.Definition<Cases.Patch, boolean> = {
 			["Name"] = "unmatched runner architecture",
 			["Input"] = {
 				["patch"] = {
-					["images.1.runner"] = "ubuntu-24.04-arm",
+					["images.1.runner"] = if selectedImage.runner == "ubuntu-24.04-arm"
+						then "ubuntu-24.04"
+						else "ubuntu-24.04-arm",
 				},
 			},
 			["Expected"] = false,
@@ -158,7 +172,7 @@ local definition: Test.Definition<Cases.Patch, boolean> = {
 			["Name"] = "target image mismatch",
 			["Input"] = {
 				["patch"] = {
-					["targets.1.profile"] = "clang",
+					["targets.1.profile"] = if selectedTarget.profile == "clang" then "gcc" else "clang",
 				},
 			},
 			["Expected"] = false,

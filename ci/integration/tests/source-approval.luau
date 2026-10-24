@@ -2,15 +2,16 @@
 --!strict
 
 local SourceApprovalTests = {}
+SourceApprovalTests.Registration = { Id = "validation.source-approval.tests", Group = "Access policy", Kind = "test" }
 
 --# Modules
 
 local Fs = require("@lune/fs")
 local Serde = require("@lune/serde")
-local Rules = require("../../libraries/registry/rules")
-local Files = require("../../libraries/bootstrap/files")
+local Rules = require("@registry/rules")
+local Files = require("../../../libraries/bootstrap/files")
 local SourceApproval = require("../source-approval")
-local Base64 = require("../../libraries/bootstrap/base64")
+local Base64 = require("../../../libraries/bootstrap/base64")
 
 --# Functions
 

@@ -1,7 +1,7 @@
 -- source/packaging/tests/resources.luau
 --!strict
 
-local Test = require("../../../ci/libraries/testing/test")
+local Test = require("../../../libraries/testing/test")
 
 --# Modules
 
@@ -25,18 +25,29 @@ local function preservesBaseline(input: Input): boolean
 	Fs.writeDir(root .. "/assets/nested")
 	Fs.writeFile(root .. "/assets/idle.vrma", "baseline fixture")
 	local declaration = root .. "/source/build.toml"
-	Fs.writeFile(declaration, '[resources]\nfiles=["assets/idle.vrma"]\n[resources.defaults]\nidle="assets/idle.vrma"\n')
+	Fs.writeFile(
+		declaration,
+		'[resources]\nfiles=["assets/idle.vrma"]\n[resources.defaults]\nidle="assets/idle.vrma"\n'
+	)
 	local destination = root .. "/distribution/resources"
 	local success, failure = pcall(function()
 		Resources.Stage(root, destination)
 		local expected = Fs.readFile(destination .. "/manifest.json")
-		local manifest = Serde.decode("json", expected) :: { defaults: { [string]: string }, files: { [string]: { sha256: string } } }
+		local manifest =
+			Serde.decode("json", expected) :: { defaults: { [string]: string }, files: { [string]: { sha256: string } } }
 		assert(manifest.defaults.idle == "idle.vrma", "default identity changed")
-		assert(manifest.files["idle.vrma"].sha256 == Serde.hash("sha256", "baseline fixture"), "resource digest differs")
-		Fs.writeFile(declaration, Serde.encode("toml", { resources = { files = input.files, defaults = input.defaults } }))
+		assert(
+			manifest.files["idle.vrma"].sha256 == Serde.hash("sha256", "baseline fixture"),
+			"resource digest differs"
+		)
+		Fs.writeFile(
+			declaration,
+			Serde.encode("toml", { resources = { files = input.files, defaults = input.defaults } })
+		)
 		if input.valid then
 			Resources.Stage(root, destination)
-			local replacement = Serde.decode("json", Fs.readFile(destination .. "/manifest.json")) :: { defaults: { [string]: string } }
+			local replacement =
+				Serde.decode("json", Fs.readFile(destination .. "/manifest.json")) :: { defaults: { [string]: string } }
 			assert(next(replacement.defaults) == nil, "omitted defaults must remain unset")
 			return
 		end
@@ -52,10 +63,24 @@ end
 --# Declaration
 
 local cases: { Test.Case<Input, boolean> } = {}
-table.insert(cases, { Name = "Factory defaults are optional", Input = { files = { "assets/idle.vrma" }, valid = true }, Expected = true })
-for _, case in Serde.decode("json", Fs.readFile("source/packaging/tests/resource-cases.json")) :: { { name: string, files: { string }, defaults: { [string]: string } } } do
+table.insert(
+	cases,
+	{
+		Name = "Factory defaults are optional",
+		Input = { files = { "assets/idle.vrma" }, valid = true },
+		Expected = true,
+	}
+)
+for _, case in
+	Serde.decode("json", Fs.readFile("source/packaging/tests/resource-cases.json")) :: { { name: string, files: { string }, defaults: { [string]: string } } }
+do
 
 	table.insert(cases, { Name = case.name, Input = { files = case.files, defaults = case.defaults }, Expected = true })
 end
 
-return Test.new({ Name = "Packaged resource replacement", Execute = preservesBaseline, Cases = cases })
+return Test.new({
+	Registration = { Id = "validation.resources.tests", Group = "Resources", Kind = "test" },
+	Name = "Packaged resource replacement",
+	Execute = preservesBaseline,
+	Cases = cases,
+})

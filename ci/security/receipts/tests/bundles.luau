@@ -1,7 +1,7 @@
 -- ci/security/receipts/tests/bundles.luau
 --!strict
 
-local Test = require("../../../libraries/testing/test")
+local Test = require("../../../../libraries/testing/test")
 
 --# Modules
 
@@ -9,13 +9,13 @@ local Fs = require("@lune/fs")
 local Serde = require("@lune/serde")
 local Datetime = require("@lune/datetime")
 local Process = require("@lune/process")
-local C = require("../../../libraries/bootstrap/canonical")
-local D = require("../../../libraries/bootstrap/documents")
-local Bundles = require("../../../libraries/bootstrap/bundles")
-local Commands = require("../../../libraries/bootstrap/commands")
-local Files = require("../../../libraries/bootstrap/files")
-local Base64 = require("../../../libraries/bootstrap/base64")
-local GitHub = require("../../../libraries/bootstrap/github")
+local C = require("../../../../libraries/bootstrap/canonical")
+local D = require("../../../../libraries/bootstrap/documents")
+local Bundles = require("../../../../libraries/bootstrap/bundles")
+local Commands = require("../../../../libraries/bootstrap/commands")
+local Files = require("../../../../libraries/bootstrap/files")
+local Base64 = require("../../../../libraries/bootstrap/base64")
+local GitHub = require("../../../../libraries/bootstrap/github")
 local Client = require("../../../publication/releases/client")
 local Distributions = require("../../../publication/releases/distributions")
 local Releases = require("../../../publication/releases/cli")
@@ -249,7 +249,11 @@ end
 
 --# Declaration
 
-local definition: Test.Definition<string, boolean> =
-	{ Name = "Receipt bundle safety and signed reuse", Execute = execute, Cases = cases() }
+local definition: Test.Definition<string, boolean> = {
+	Registration = { Id = "validation.receipts.tests", Group = "Receipts", Kind = "test" },
+	Name = "Receipt bundle safety and signed reuse",
+	Execute = execute,
+	Cases = cases(),
+}
 
 return Test.new(definition)

@@ -39,7 +39,7 @@ and reports; it cannot block PR acceptance or source promotion.
 - `.github/actions/` — platform setup, no hidden publication authority
 - `ci/operations/` — discovered executable Luau command adapters
 - `ci/integration/` — GitHub APIs and invocation context
-- `ci/libraries/` — reusable and host-facing utilities
+- `libraries/` — reusable and host-facing utilities
 - `ci/validation/` — tests, preflight inventory and workflow boundary verification
 - `ci/fabricator/` — application builds, images and packages
 - `ci/security/` — authorization, receipt acceptance and integrity

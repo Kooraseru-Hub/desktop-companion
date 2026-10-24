@@ -11,7 +11,9 @@ local Serde = require("@lune/serde")
 local Task = require("@lune/task")
 local Datetime = require("@lune/datetime")
 local Stdio = require("@lune/stdio")
-local Rules = require("../libraries/registry/rules")
+local Rules = require("@registry/rules")
+local Editor = require("./configure-editor")
+local Workflows = require("@registry/workflows")
 
 --# Functions
 
@@ -28,13 +30,13 @@ function LocalActions.Request(operation: string, workflow: string?): string
 			.. "Run: python ci/integration/editor-bridge/install.py ; then use Developer: Reload Window in VS Code "
 			.. "with this repository open as a trusted workspace."
 	)
-	local session = Serde.decode("json", Fs.readFile(root .. "session.json")) :: { token: string }
+	local session =
+		Serde.decode("json", Fs.readFile(root .. "session.json")) :: { token: string, workspaceFile: string? }
 	local id = Serde.hash("sha256", Datetime.now():toIsoDate() .. tostring(math.random())):sub(1, 32)
 	local path = root .. id
 	local request: { [string]: unknown } = { token = session.token, operation = operation }
 	if operation == "start" then
-		local workspace =
-			Rules.Entries(Serde.decode("json", Fs.readFile("config/vscode/desktop-companion.code-workspace")))
+		local _, workspace = Editor.Workspace(session.workspaceFile)
 		local command = Rules.Entries(workspace.settings)["githubLocalActions.actCommand"]
 		if type(command) == "string" then
 			local executable = command:match('^"(.*)"$') or command
@@ -43,11 +45,11 @@ function LocalActions.Request(operation: string, workflow: string?): string
 					Fs.isFile(executable),
 					"Configured Local Actions executor is missing: "
 						.. executable
-						.. ". Build it using ci/fabricator/distribution/images/act/README.md, then retry."
+						.. ". Build it using ci/integration/executor/README.md, then retry."
 				)
 			end
 		end
-		local file = workflow or "ci.yml"
+		local file = workflow or assert(Workflows.Read().manual.path:match("([^/]+)$"))
 		assert(file:match("^[%w%-]+%.ya?ml$"), "expected a workflow filename")
 		local source = Fs.readFile(".github/workflows/" .. file)
 		request.workflow = file

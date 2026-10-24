@@ -3,12 +3,17 @@ use bevy::math::{Mat4, Vec3};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
+/// Retains a canonical asset path and inspected world-space framing bounds.
 pub struct Model {
     pub path: PathBuf,
     pub center: Vec3,
     pub extent: Vec3,
 }
 
+/// Extracts VRM 0 humanoid nodes, bone bindings, and twist retention for the worker.
+///
+/// # Errors
+/// Rejects unreadable assets, unsupported limits, duplicate parents, or malformed metadata.
 pub fn motion_rig(path: &Path) -> Result<companion_plugin_api::motion::MotionRig> {
     use companion_plugin_api::motion::{MotionRig, RigBone, RigNode};
     let file = gltf::Gltf::open(path)?;
@@ -104,6 +109,10 @@ fn canonical_vrm0_bone(name: &str) -> &str {
     }
 }
 
+/// Inspects a bounded VRM asset and computes its world-space framing bounds.
+///
+/// # Errors
+/// Rejects unreadable or oversized files, invalid hierarchy/bounds, and unsupported rest poses.
 pub fn inspect(path: &Path) -> Result<Model> {
     let path = path
         .canonicalize()

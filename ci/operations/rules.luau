@@ -1,7 +1,7 @@
 -- ci/operations/rules.luau
 --!strict
 
-local AgentRules = require("../libraries/registry/agent-rules")
+local AgentRules = require("@registry/agent-rules")
 
 return function(args: { string })
     assert(args[2] == nil, "unexpected rules arguments")

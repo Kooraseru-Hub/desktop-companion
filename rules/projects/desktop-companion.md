@@ -13,6 +13,13 @@ These rules apply to work on Desktop Companion. They supplement the tracked Rust
 - `assets/repo/` holds repository-only media. `assets/workshop/` holds bundled defaults under `characters/`, `animations/`, and `emotes/`. Animation authoring sources live with their development tools. Never commit private models, Mate exports, unlicensed media, or captured desktop content.
 - `source/packaging/` owns shared factory-resource staging. `source/build.luau` delegates application builds to the selected host; these are importable modules, not independent CLIs.
 
+Host distribution environments follow `hosts/<host>/distributions/<name>/build.json`.
+Folders supply identity; each declaration supplies `build` settings and optional
+`image` requirements. Recipes, installation helpers, and platform probes stay with
+the host. Fabricator discovers, validates, executes, and packages these definitions;
+it must not own a second list of hosts, distributions, or compiler environments.
+Development executor tooling remains under `ci/integration/`.
+
 ## Runtime guarantees
 
 - Windows native overlay must not steal focus or accept normal character input. Keep desktop selection input explicitly isolated.

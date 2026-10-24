@@ -6,8 +6,8 @@ local Targets = {}
 --# Modules
 
 local Fs = require("@lune/fs")
-local Shape = require("../libraries/registry/shape")
-local Inputs = require("../libraries/bootstrap/inputs")
+local Shape = require("@registry/shape")
+local Inputs = require("../../libraries/bootstrap/inputs")
 
 --# Types
 
@@ -22,10 +22,16 @@ function Targets.Validate(value: unknown): { Target }
 	for _, raw in Shape.Sequence(value) do
 		local entry = Shape.Object(raw, { "id", "system", "path" })
 		local id = Shape.Text(entry.id, "target identifier")
-		assert(id:match("^[%w][%w_-]*$"), "invalid target identifier: " .. id)
+		if not id:match("^[%w][%w_-]*$") then
+			error(`invalid target identifier: {id}`, 0)
+		end
 		local system = Shape.Text(entry.system, "build system")
-		assert(system == "cargo" or system == "cmake", "unsupported build system: " .. system)
-		assert(not seen[id], "duplicate build target: " .. id)
+		if system ~= "cargo" and system ~= "cmake" then
+			error(`unsupported build system: {system}`, 0)
+		end
+		if seen[id] then
+			error(`duplicate build target: {id}`, 0)
+		end
 		seen[id] = true
 		local path = if entry.path == "." then "." else Shape.Relative(entry.path)
 		table.insert(result, { id = id, system = system, path = path })
@@ -43,7 +49,9 @@ function Targets.Select(targets: { Target }, selected: { string }?): { Target }
 	local seen: { [string]: boolean } = {}
 
 	for _, id in selected do
-		assert(not seen[id], "duplicate target selection: " .. id)
+		if seen[id] then
+			error(`duplicate target selection: {id}`, 0)
+		end
 		seen[id] = true
 		local found: Target? = nil
 
@@ -54,7 +62,9 @@ function Targets.Select(targets: { Target }, selected: { string }?): { Target }
 			end
 		end
 
-		assert(found, "unknown project target: " .. id)
+		if not found then
+			error(`unknown project target: {id}`, 0)
+		end
 		table.insert(result, found)
 	end
 
@@ -66,7 +76,8 @@ function Targets.Discover(value: unknown): { Target }
 
 	for _, target in targets do
 		local manifest = if target.system == "cargo" then "Cargo.toml" else "CMakeLists.txt"
-		Inputs.Read((if target.path == "." then "" else target.path .. "/") .. manifest)
+		local manifestPath = if target.path == "." then manifest else `{target.path}/{manifest}`
+		Inputs.Read(manifestPath)
 	end
 
 	return targets
@@ -78,18 +89,18 @@ function Targets.Commands(target: Target): { { string } }
 
 	if target.system == "cargo" then
 		local options = { "cargo" }
-		local configuration = target.path .. "/config.toml"
+		local configuration = `{target.path}/config.toml`
 		if Fs.isFile(configuration) then
 			table.insert(options, "--config")
 			table.insert(options, configuration)
 		end
-		for _, argument in { "build", "--locked", "--release", "--manifest-path", target.path .. "/Cargo.toml" } do
+		for _, argument in { "build", "--locked", "--release", "--manifest-path", `{target.path}/Cargo.toml` } do
 			table.insert(options, argument)
 		end
 		return { options }
 	end
 
-	local directory = "build/temp/targets/" .. target.id
+	local directory = `build/temp/targets/{target.id}`
 
 	return {
 		{ "cmake", "-S", target.path, "-B", directory, "-DCMAKE_BUILD_TYPE=Release" },

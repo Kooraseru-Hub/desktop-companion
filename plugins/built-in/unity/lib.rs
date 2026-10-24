@@ -12,6 +12,7 @@ use yaml_rust2::{
 
 pub mod worker;
 
+/// Decodes bounded Unity text AnimationClip assets without executing imported code.
 pub struct Unity;
 
 impl AnimationDecoder for Unity {

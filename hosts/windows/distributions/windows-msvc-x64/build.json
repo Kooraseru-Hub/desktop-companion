@@ -1,0 +1,38 @@
+{
+  "build": {
+    "runner": "windows-2025",
+    "platform": "",
+    "target": "x86_64-pc-windows-msvc",
+    "profile": "msvc",
+    "msvc_arch": "x64",
+    "environment": {},
+    "probes": [
+      {
+        "argv": [
+          "cl",
+          "/?"
+        ],
+        "code": 0
+      },
+      {
+        "argv": [
+          "cl",
+          "/nologo",
+          "/EHsc",
+          "hosts/windows/distributions/smoke.cpp",
+          "/Fobuild/temp/toolchain-smoke.obj",
+          "/Febuild/temp/toolchain-smoke.exe"
+        ],
+        "code": 0
+      },
+      {
+        "argv": [
+          "build/temp/toolchain-smoke.exe"
+        ],
+        "code": 0,
+        "stdout_contains": "toolchain ready"
+      }
+    ],
+    "reuse_identity": "source_tree"
+  }
+}

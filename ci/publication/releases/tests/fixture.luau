@@ -5,13 +5,13 @@ local Fixture = {}
 
 --# Modules
 
-local Json = require("../../../libraries/bootstrap/json")
+local Json = require("../../../../libraries/bootstrap/json")
 local Fs = require("@lune/fs")
-local C = require("../../../libraries/bootstrap/canonical")
-local D = require("../../../libraries/bootstrap/documents")
-local Git = require("../../../libraries/bootstrap/git")
-local Files = require("../../../libraries/bootstrap/files")
-local Commands = require("../../../libraries/bootstrap/commands")
+local C = require("../../../../libraries/bootstrap/canonical")
+local D = require("../../../../libraries/bootstrap/documents")
+local Git = require("../../../../libraries/bootstrap/git")
+local Files = require("../../../../libraries/bootstrap/files")
+local Commands = require("../../../../libraries/bootstrap/commands")
 
 --# Types
 

@@ -9,10 +9,8 @@ local Fs = require("@lune/fs")
 local Process = require("@lune/process")
 local Resources = require("../../source/packaging/resources")
 local CargoChecks = require("../../source/cargo/checks")
-local CargoCheckTests = require("../../source/cargo/tests/checks")
-local PreflightChecks = require("../../ci/libraries/testing/preflight-checks")
-local Hosts = require("../../ci/libraries/registry/hosts")
-local Shape = require("../../ci/libraries/registry/shape")
+local Hosts = require("@registry/hosts")
+local Shape = require("@registry/shape")
 
 --# Helpers
 
@@ -140,32 +138,34 @@ function Windows.Architecture(): string
 end
 
 function Windows.Checks(target: Hosts.Target)
-	local checks = CargoChecks.Checks(function(operation)
+	return CargoChecks.Checks(function(operation)
 		return check(operation, target)
 	end)
-	table.insert(
-		checks,
-		PreflightChecks.Suite("rust.provider.tests", "source/cargo/tests/checks.luau", CargoCheckTests)
-	)
-	return checks
 end
 
 function Windows.Run(target: Hosts.Target, development: boolean?)
 
 	local environment = Windows.Toolchain(target)
 	local triple = Shape.Text(target.configuration.target, "compiler target")
-	local operations: { CargoChecks.Operation } = { "format", "check", "test", "clippy", "build" }
-	for _, operation in operations do
-		local result = CargoChecks.Execute(operation, environment, if development then nil else triple)
-		assert(result.ok, "Windows Rust operation failed: " .. operation)
-	end
-	local executable = if development
-		then "build/temp/cargo/debug/desktop-companion.exe"
-		else "build/temp/cargo/" .. triple .. "/release/desktop-companion.exe"
-	run(executable, { "--windows-host-check" }, environment)
+	local distribution = table.clone(environment)
+	distribution.CARGO_TARGET_DIR = environment.CARGO_TARGET_DIR .. "/distribution"
+	local executable: string? = nil
+	CargoChecks.Pipeline(development, function(operation, release)
+		local result = CargoChecks.Execute(
+			operation,
+			if release then distribution else environment,
+			if development then nil else triple
+		)
+		assert(result.ok, `Windows Rust operation failed: {operation}`)
+		if operation == "build" then
+			executable = assert(result.executable, "build omitted its executable")
+		end
+	end)
+	local artifact = assert(executable, "application build did not return an artifact")
+	run(artifact, { "--windows-host-check" }, environment)
 	Resources.Stage(".", "build/results/builds/local/share/desktop-companion/resources")
 	Fs.writeDir("build/results/builds/local/bin")
-	Fs.copy(executable, "build/results/builds/local/bin/desktop-companion.exe", true)
+	Fs.copy(artifact, `build/results/builds/local/bin/{artifact:match("([^/\\]+)$")}`, true)
 end
 
 return Windows

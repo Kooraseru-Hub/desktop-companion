@@ -4,9 +4,10 @@ const vscode = require("vscode");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const Preflight = require("./preflight.cjs");
 
 // This adapter runs only in VS Code's existing extension host.
-// No child processes, arbitrary commands, editor focus, or simulated input.
+// Only approved static preflight may spawn a process; workflows remain extension-owned.
 async function activate(context) {
   if (!vscode.workspace.isTrusted) return;
   const folders = (vscode.workspace.workspaceFolders || []).filter(f => f.uri.scheme === "file");
@@ -67,16 +68,21 @@ async function activate(context) {
   context.subscriptions.push(vscode.tasks.onDidEndTask(e => record(e.execution, false)));
 
   for (const folder of folders) {
-    if (!await fs.stat(path.join(folder.uri.fsPath, ".github/workflows/ci.yml")).catch(() => null)) continue;
+    if (!await fs.stat(path.join(folder.uri.fsPath, ".github/workflows")).catch(() => null)) continue;
     const root = path.join(folder.uri.fsPath, "build/temp/runtime/local-actions");
     await fs.mkdir(root, { recursive: true });
     const state = { folder, root, token: crypto.randomBytes(32).toString("hex"), seen: new Set(), busy: false, startingUntil: 0 };
     states.push(state);
     await fs.writeFile(path.join(root, "session.json"), JSON.stringify({
-      token: state.token, workspace: folder.uri.fsPath, pid: process.pid,
+      token: state.token, workspace: folder.uri.fsPath, workspaceFile: vscode.workspace.workspaceFile?.fsPath, pid: process.pid,
       operations: ["status", "start", "diagnostics"],
     }), { mode: 0o600 });
   }
+
+  const preflight = await Preflight.activate(context, {
+    vscode, folders: states.map(state => state.folder), output,
+    paused: root => [...active.values()].some(task => task.workspace === root),
+  });
 
   async function poll(state) {
     if (state.busy || disposed) return;
@@ -90,7 +96,7 @@ async function activate(context) {
         // Disposable build output can be cleaned while this extension stays active.
         // Recreate our own session instead of leaving command access permanently dead.
         await fs.mkdir(state.root, { recursive: true });
-        session = { token: state.token, workspace: state.folder.uri.fsPath, pid: process.pid,
+        session = { token: state.token, workspace: state.folder.uri.fsPath, workspaceFile: vscode.workspace.workspaceFile?.fsPath, pid: process.pid,
           operations: ["status", "start", "diagnostics"] };
         await fs.writeFile(path.join(state.root, "session.json"), JSON.stringify(session), { mode: 0o600 });
       }
@@ -129,7 +135,10 @@ async function activate(context) {
           }
           result = { ok: true, logsDirectory: path.join(path.dirname(context.globalStorageUri.fsPath), "sanjulaganepola.github-local-actions"), starting: Date.now() < state.startingUntil, tasks: [...active.values(), ...completed.values()]
             .filter(t => t.workspace === state.folder.uri.fsPath) };
-          if (request.operation === "diagnostics") result.diagnostics = diagnostics(state.folder);
+          if (request.operation === "diagnostics") {
+            result.diagnostics = diagnostics(state.folder);
+            result.preflight = preflight().filter(item => item.workspace === state.folder.uri.fsPath);
+          }
         } catch (error) { result = { ok: false, error: String(error.message || error) }; }
         await fs.writeFile(response + ".tmp", JSON.stringify(result));
         await fs.rename(response + ".tmp", response);

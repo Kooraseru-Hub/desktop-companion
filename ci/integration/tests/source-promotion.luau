@@ -1,7 +1,7 @@
 -- ci/integration/tests/source-promotion.luau
 --!strict
 
-local Test = require("../../libraries/testing/test")
+local Test = require("../../../libraries/testing/test")
 
 --# Modules
 
@@ -60,6 +60,7 @@ end
 --# Declaration
 
 local definition: Test.Definition<Input, boolean> = {
+	Registration = { Id = "validation.source-promotion.tests", Group = "Access policy", Kind = "test" },
 	Name = "Source authority and downstream promotion",
 	Execute = eligible,
 	Cases = {

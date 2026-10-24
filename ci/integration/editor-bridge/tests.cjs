@@ -9,6 +9,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 async function main() {
+  await require("./preflight.tests.cjs").run();
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "template-editor-bridge-"));
   let tick;
   let count = 0;

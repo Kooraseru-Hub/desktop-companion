@@ -8,8 +8,8 @@ local Control = {}
 local Fs = require("@lune/fs")
 local Process = require("@lune/process")
 local Serde = require("@lune/serde")
-local Inputs = require("../libraries/bootstrap/inputs")
-local Rules = require("../libraries/registry/rules")
+local Distributions = require("@registry/distributions")
+local Rules = require("@registry/rules")
 
 --# Types
 
@@ -76,13 +76,10 @@ function Control.Apply(raw: unknown): unknown
 	local targetChoice = selected.build_targets or "Configured"
 	local compiler = selected.compiler or "Any"
 	local architecture = selected.architecture or "Any"
-	local targetDocument = Rules.Entries(Serde.decode("json", Inputs.Read("ci/fabricator/targets.json")))
-	local targets = if #(build.matrix or {}) > 0
-		then build.matrix
-		else Rules.Array(targetDocument.targets) :: { Target }
-	local imageDocument =
-		Rules.Entries(Serde.decode("json", Inputs.Read("ci/fabricator/distribution/images/catalogue.json")))
-	local images = Rules.Array(imageDocument.images) :: { { name: string } }
+	local declarations = Distributions.Read()
+	local targets = if #(build.matrix or {}) > 0 then build.matrix else declarations.targets :: { Target }
+	local images = declarations.images
+
 	local selecting = targetChoice ~= "Configured" or compiler ~= "Any" or architecture ~= "Any"
 
 	if selecting then

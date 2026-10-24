@@ -20,7 +20,7 @@
       "editor.insertSpaces": false,
       "editor.tabSize": 4
     },
-    "cmake.sourceDirectory": "${workspaceFolder:Desktop Companion}/hosts/linux/plasma",
+    "cmake.sourceDirectory": "${workspaceFolder:Desktop Companion}/hosts/linux/runtime/plasma",
     "files.watcherExclude": {
       "**/Library/**": true,
       "**/Temp/**": true,
@@ -71,7 +71,7 @@
           "owner": "preflight",
           "source": "preflight",
           "fileLocation": [
-            "autodetect",
+            "autoDetect",
             "${workspaceFolder:Desktop Companion}"
           ],
           "pattern": {
@@ -103,7 +103,7 @@
           "owner": "preflight",
           "source": "preflight",
           "fileLocation": [
-            "autodetect",
+            "autoDetect",
             "${workspaceFolder:Desktop Companion}"
           ],
           "pattern": {
@@ -135,7 +135,7 @@
           "owner": "preflight",
           "source": "preflight",
           "fileLocation": [
-            "autodetect",
+            "autoDetect",
             "${workspaceFolder:Desktop Companion}"
           ],
           "pattern": {
@@ -167,7 +167,7 @@
           "owner": "preflight",
           "source": "preflight",
           "fileLocation": [
-            "autodetect",
+            "autoDetect",
             "${workspaceFolder:Desktop Companion}"
           ],
           "pattern": {
@@ -199,7 +199,7 @@
           "owner": "preflight",
           "source": "preflight",
           "fileLocation": [
-            "autodetect",
+            "autoDetect",
             "${workspaceFolder:Desktop Companion}"
           ],
           "pattern": {
@@ -233,7 +233,7 @@
           "owner": "preflight",
           "source": "preflight",
           "fileLocation": [
-            "autodetect",
+            "autoDetect",
             "${workspaceFolder:Desktop Companion}"
           ],
           "pattern": {

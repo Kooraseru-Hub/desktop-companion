@@ -8,7 +8,7 @@ local ConfigureEditor = {}
 local Fs = require("@lune/fs")
 local Serde = require("@lune/serde")
 local Process = require("@lune/process")
-local Rules = require("../libraries/registry/rules")
+local Rules = require("@registry/rules")
 
 --# Functions
 
@@ -34,18 +34,86 @@ function ConfigureEditor.Merge(existing: unknown, defaults: unknown): { [string 
 	return merged
 end
 
+-- The active producer may supply a workspace path; otherwise discover the one
+-- conforming child under the editor configuration owner, independent of basename.
+function ConfigureEditor.DiscoverWorkspace(
+	candidates: { string },
+	read: (string) -> string
+): (string, { [string | number]: unknown })
+	assert(#candidates == 1, "missing or ambiguous editor workspace; pass the active workspace path")
+	local path = candidates[1]
+	local document = Rules.Entries(Serde.decode("json", read(path)))
+	assert(type(document.folders) == "table" and type(document.settings) == "table", "invalid editor workspace shape")
+	return path, document
+end
+
+function ConfigureEditor.Workspace(selected: string?): (string, { [string | number]: unknown })
+	local candidates: { string } = {}
+	if selected then
+		table.insert(candidates, selected)
+	else
+		for _, name in Fs.readDir("config/vscode") do
+			if name:match("%.code%-workspace$") then
+				table.insert(candidates, `config/vscode/{name}`)
+			end
+		end
+	end
+	return ConfigureEditor.DiscoverWorkspace(candidates, Fs.readFile)
+end
+
+function ConfigureEditor.DiscoverExecutor(
+	root: string,
+	children: { string },
+	read: (string) -> string,
+	probe: (string) -> Process.Execution
+): string?
+	local selected: string? = nil
+	for _, name in children do
+		assert(name ~= "." and name ~= ".." and not name:find("[/\\:]"), "executor child escaped its owner")
+		local path = `{root}/{name}`
+		local bytes = read(path)
+		if bytes:sub(1, 2) ~= "MZ" and bytes:sub(1, 4) ~= "\127ELF" then
+			continue
+		end
+		local ok, result = pcall(probe, path)
+		if not ok or not result.ok or not result.stdout:match("^act version %S+") then
+			continue
+		end
+		assert(not selected, "ambiguous Local Actions executor outputs")
+		selected = path
+	end
+	return selected
+end
+
+function ConfigureEditor.Executor(directory: string?): string?
+	local root = directory or "build/temp/tools/act"
+	if not Fs.isDir(root) then
+		return nil
+	end
+	local files = {}
+	for _, name in Fs.readDir(root) do
+		if Fs.isFile(`{root}/{name}`) then
+			table.insert(files, name)
+		end
+	end
+	return ConfigureEditor.DiscoverExecutor(root, files, Fs.readFile, function(path)
+		return Process.exec(path, { "--version" })
+	end)
+end
+
 function ConfigureEditor.Run()
-	-- Workspace settings are tracked under config/; do not regenerate a root .vscode/.
-	local workspace = Rules.Entries(Serde.decode("json", Fs.readFile("config/vscode/desktop-companion.code-workspace")))
-	assert(type(workspace.folders) == "table" and type(workspace.settings) == "table", "invalid editor workspace")
-	local executor = "build/temp/tools/act/act.exe"
-	if Fs.isFile(executor) then
+	local path, workspace = ConfigureEditor.Workspace()
+	local executor = ConfigureEditor.Executor()
+	local settings = Rules.Entries(workspace.settings)
+	if executor then
 		local root = Process.exec("git", { "rev-parse", "--show-toplevel" })
 		assert(root.ok, "cannot locate workspace for local act configuration")
-		local settings = Rules.Entries(workspace.settings)
-		settings["githubLocalActions.actCommand"] = '"' .. root.stdout:gsub("%s+$", "") .. "/" .. executor .. '"'
-		Fs.writeFile("config/vscode/desktop-companion.code-workspace", Serde.encode("json", workspace, true) .. "\n")
+		settings["githubLocalActions.actCommand"] = `"{root.stdout:gsub("%s+$", "")}/{executor}"`
+	else
+		-- Do not leave tracked settings pointing at removed disposable output.
+		settings["githubLocalActions.actCommand"] = nil
 	end
+	Fs.writeFile(path, Serde.encode("json", workspace, true) .. "\n")
 	-- act reads .actrc from the workspace root, not an arbitrary config/ directory.
 	-- Generate a disposable local adapter from the tracked source of truth.
 	local root = Process.cwd:gsub("\\", "/"):gsub("/$", "")

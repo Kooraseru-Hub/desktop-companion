@@ -8,7 +8,8 @@ local Request = {}
 local Fs = require("@lune/fs")
 local Process = require("@lune/process")
 local Serde = require("@lune/serde")
-local Rules = require("../libraries/registry/rules")
+local Rules = require("@registry/rules")
+local Distributions = require("@registry/distributions")
 
 --# Types
 
@@ -59,7 +60,7 @@ end
 function Request.Normalize(raw: unknown, manual: boolean?): Controls
 	local definitions =
 		Rules.Entries(Rules.Entries(Serde.decode("json", Fs.readFile("ci/integration/ruleset.json"))).controls)
-	local catalogue = Rules.Entries(Serde.decode("json", Fs.readFile("ci/fabricator/targets.json")))
+	local catalogue = Distributions.Read()
 	local inputs = Rules.Entries(raw or {})
 	local controls: Controls = {}
 
@@ -80,7 +81,7 @@ function Request.Normalize(raw: unknown, manual: boolean?): Controls
 				local accepted = table.find(Rules.Array(definition.options), value) ~= nil
 
 				if key == "build_targets" then
-					for _, target in Rules.Array(catalogue.targets) do
+					for _, target in catalogue.targets do
 						accepted = accepted or Rules.Entries(target).name == value
 					end
 				end

@@ -9,13 +9,14 @@ local Fs = require("@lune/fs")
 local Process = require("@lune/process")
 local Serde = require("@lune/serde")
 local Stdio = require("@lune/stdio")
-local Rules = require("../libraries/registry/rules")
+local Rules = require("@registry/rules")
 local Policy = require("./policy")
 local Workflows = require("./workflows")
+local WorkflowCatalogue = require("@registry/workflows")
 local Project = require("../fabricator/project")
-local Hosts = require("../libraries/registry/hosts")
-local Config = require("../libraries/registry/config")
-local Canonical = require("../libraries/bootstrap/canonical")
+local Hosts = require("@registry/hosts")
+local Config = require("@registry/config")
+local Canonical = require("../../libraries/bootstrap/canonical")
 
 --# Types
 
@@ -83,11 +84,18 @@ function Template.Check(read: Reader, files: { string }): { Finding }
 		end
 	end
 
+	local workflows: WorkflowCatalogue.Catalogue? = nil
+	check(".github/workflows", function()
+		workflows = WorkflowCatalogue.Discover(files, read)
+	end)
 	for _, raw in Rules.Array(contract.documents) do
 		local document = Rules.Entries(raw)
-		local path = tostring(document.path)
+		local role = assert(document.role, "template workflow contract needs a role")
+		local selected = if workflows then WorkflowCatalogue.Role(workflows, tostring(role)) else nil
+		local path = if selected then selected.path else ".github/workflows"
 		check(path, function()
-			local data = Serde.decode(tostring(document.format) :: "yaml", read(path))
+			assert(selected, `missing workflow role: {role}`)
+			local data = selected.value
 			local definitions = Rules.Read("ci/validation/ruleset.json", tostring(document.rules))
 			Rules.Validate(data, definitions)
 			Workflows.CheckBoundaries(data)
@@ -109,13 +117,38 @@ function Template.Check(read: Reader, files: { string }): { Finding }
 		assert(entry:find("lune run ci/main.luau", 1, true), "Public Bash must invoke the Luau dispatcher.")
 	end)
 
-	check(".github/workflows/ci.yml", function()
-		local script = read(".github/workflows/ci.yml")
-		assert(script:find("bash ci/run.sh", 1, true), "CI must invoke the single command interface.")
-		for _, old in { ".github/integration/run.sh", ".github/actions/run-luau", ".github/actions/setup-native" } do
-			assert(not script:find(old, 1, true), "Retired CI wrapper was invoked: " .. old)
+	if workflows then
+		for _, document in workflows.documents do
+			if
+				document.path ~= workflows.pr.path
+				and document.path ~= workflows.pipeline.path
+				and document.path ~= workflows.manual.path
+				and document.path ~= workflows.source.path
+				and document.path ~= workflows.verification.path
+			then
+				continue
+			end
+			check(document.path, function()
+				local script = document.source
+				local delegates = false
+				for _, rawJob in Rules.Entries(document.value.jobs) do
+					local job = Rules.Entries(rawJob)
+					delegates = delegates
+						or job.uses == `./{workflows.pipeline.path}`
+						or job.uses == `./{workflows.verification.path}`
+				end
+				assert(
+					delegates or script:find("ci/run.sh", 1, true),
+					"CI must invoke or delegate to the public dispatcher"
+				)
+				for _, retired in
+					{ ".github/integration/run.sh", ".github/actions/run-luau", ".github/actions/setup-native" }
+				do
+					assert(not script:find(retired, 1, true), `retired CI wrapper invoked: {retired}`)
+				end
+			end)
 		end
-	end)
+	end
 
 	for path in inventory do
 		if (path:sub(1, 3) == "ci/" or path:sub(1, 8) == ".github/") and path:sub(-4) == ".ps1" then

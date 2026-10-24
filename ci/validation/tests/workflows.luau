@@ -1,20 +1,19 @@
 -- ci/validation/tests/workflows.luau
 --!strict
 
-local Test = require("../../libraries/testing/test")
+local Test = require("../../../libraries/testing/test")
 
 --# Modules
 
-local Fs = require("@lune/fs")
-local Serde = require("@lune/serde")
-local Cases = require("../../libraries/testing/cases")
+local Cases = require("../../../libraries/testing/cases")
 local Workflows = require("../workflows")
-local Rules = require("../../libraries/registry/rules")
+local Rules = require("@registry/rules")
+local Catalogue = require("@registry/workflows")
 
 --# Helpers
 
 local function validate(input: Cases.Patch): boolean
-	local workflow = Serde.decode("yaml", Fs.readFile(".github/workflows/pipeline.yml"))
+	local workflow = Catalogue.Read().pipeline.value
 	local candidate = Cases.Apply(workflow, input)
 	local definitions = Rules.Read("ci/validation/ruleset.json", "workflows.rules")
 	local actionRules = assert(definitions.actions, "missing action validation rules")
@@ -30,6 +29,7 @@ end
 --# Declaration
 
 local definition: Test.Definition<Cases.Patch, boolean> = {
+	Registration = { Id = "validation.workflows.tests", Group = "Workflow rules", Kind = "test" },
 	Name = "Workflow stage boundaries",
 	Execute = validate,
 	Cases = {

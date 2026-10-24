@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde_vrm::vrm1::vrmc_vrm::humanoid::HumanBoneName;
 use std::collections::HashMap;
 
+/// Holds validated humanoid animation tracks and rest-pose retargeting metadata.
 pub struct Clip {
     pub demo: bool,
     pub tracks: Vec<Track>,
@@ -12,6 +13,8 @@ pub struct Clip {
     pub hips_height: f32,
     pub rest_hips: Vec3,
 }
+/// Samples one humanoid bone channel using its authored interpolation and rest frame.
+/// Keyframe storage is private so imported tracks retain validated sample counts.
 pub struct Track {
     pub bone: HumanBoneName,
     times: Vec<f32>,
@@ -25,6 +28,7 @@ enum Values {
     Rotation(Vec<Vec4>),
     Translation(Vec<Vec3>),
 }
+/// A sampled rest-frame rotation or hips translation for humanoid retargeting.
 pub enum PoseValue {
     Rotation(Quat),
     Hips(Vec3),
@@ -46,6 +50,10 @@ struct NodeBinding {
 }
 
 impl Clip {
+    /// Loads the bundled idle animation and marks it as the demonstration clip.
+    ///
+    /// # Errors
+    /// Returns an error if bundled bytes do not satisfy the VRMA import contract.
     pub fn bundled_idle() -> Result<Self> {
         let mut clip = Self::from_bytes(include_bytes!(
             "../../../assets/workshop/animations/idle.vrma"
@@ -54,6 +62,10 @@ impl Clip {
         Ok(clip)
     }
 
+    /// Imports self-contained VRMA bytes into humanoid tracks and rest transforms.
+    ///
+    /// # Errors
+    /// Rejects malformed containers, unsupported buffers, invalid bindings, or keyframes.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         let file = gltf::Gltf::from_slice(bytes).context("invalid VRMA glTF container")?;
         let extension: Extension = serde_json::from_value(
@@ -212,6 +224,8 @@ impl Clip {
 }
 
 impl Track {
+    /// Samples this validated track, clamping time to its surrounding keyframes.
+    /// Rotation output is expressed in the authored rest frame for retargeting.
     pub fn sample(&self, seconds: f32) -> PoseValue {
         let index = self
             .times

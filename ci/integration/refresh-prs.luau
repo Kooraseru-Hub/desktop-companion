@@ -8,10 +8,11 @@ local RefreshPRs = {}
 local Fs = require("@lune/fs")
 local Process = require("@lune/process")
 local Serde = require("@lune/serde")
-local GitHub = require("../libraries/bootstrap/github")
+local GitHub = require("../../libraries/bootstrap/github")
 local Request = require("./request")
-local Rules = require("../libraries/registry/rules")
-local Base64 = require("../libraries/bootstrap/base64")
+local Rules = require("@registry/rules")
+local Base64 = require("../../libraries/bootstrap/base64")
+local Workflows = require("@registry/workflows")
 
 --# Types
 
@@ -80,8 +81,13 @@ function RefreshPRs.Run(provided: { string }?)
 		page += 1
 	end
 
-	local file = ".github/workflows/ci.yml"
 	local remote = table.find(args, "--remote") ~= nil
+	local workflows = if remote
+		then Workflows.Remote(function(path)
+			return GitHub.Api(`repos/{repo}{path}`)
+		end, "source")
+		else Workflows.Read()
+	local file = workflows.manual.path
 	local original = if remote
 		then Rules.Entries(GitHub.Api("repos/" .. repo .. "/contents/" .. file .. "?ref=source"))
 		else nil

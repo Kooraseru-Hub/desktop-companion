@@ -20,3 +20,11 @@ These results are local verification of saved files, not accepted CI evidence.
 Application integration builds and smoke tests use extension-owned workflows.
 Disable automatic editor build/configure jobs that bypass these entry points;
 retain language-server diagnostics and compiler checks. Explicit formatters are editing tools.
+
+The repository bridge may schedule static checks and provider-declared compiler/
+analyzer diagnostics through the existing preflight dispatcher on
+trusted repository load and saved input changes. It must debounce changes, discard
+superseded results, avoid generated-output feedback, and defer checks during Local
+Actions workflows. Publish only its own findings; tool invocation and interpretation remain owned by their check providers, and native
+DiagnosticCollections remain owned by installed extensions. These automatic checks
+are advisory local results and must not start integration workflows or publication.

@@ -2,14 +2,15 @@
 --!strict
 
 local ArtifactTests = {}
+ArtifactTests.Registration = { Id = "validation.artifacts.tests", Group = "Configuration", Kind = "test" }
 
 --# Modules
 
 local Fs = require("@lune/fs")
 local Serde = require("@lune/serde")
-local Artifacts = require("../../libraries/bootstrap/artifacts")
-local Files = require("../../libraries/bootstrap/files")
-local Cases = require("../../libraries/testing/cases")
+local Artifacts = require("../../../libraries/bootstrap/artifacts")
+local Files = require("../../../libraries/bootstrap/files")
+local Cases = require("../../../libraries/testing/cases")
 
 --# Helpers
 

@@ -1,12 +1,12 @@
 -- ci/validation/tests/gate.luau
 --!strict
 
-local Test = require("../../libraries/testing/test")
+local Test = require("../../../libraries/testing/test")
 
 --# Modules
 
-local Cases = require("../../libraries/testing/cases")
-local Rules = require("../../libraries/registry/rules")
+local Cases = require("../../../libraries/testing/cases")
+local Rules = require("@registry/rules")
 
 --# Data
 
@@ -52,6 +52,7 @@ end
 --# Declaration
 
 local definition: Test.Definition<Cases.Patch, boolean> = {
+	Registration = { Id = "validation.gate.tests", Group = "Configuration", Kind = "test" },
 	Name = "Gate",
 	Execute = validate,
 	Cases = {

@@ -2,12 +2,13 @@
 --!strict
 
 local PublicationTests = {}
+PublicationTests.Registration = { Id = "validation.publication.tests", Group = "Access policy", Kind = "test" }
 
 --# Modules
 
 local Process = require("@lune/process")
-local Cases = require("../../../libraries/testing/cases")
-local Shell = require("../../../libraries/bootstrap/shell")
+local Cases = require("../../../../libraries/testing/cases")
+local Shell = require("../../../../libraries/bootstrap/shell")
 
 --# Functions
 

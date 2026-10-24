@@ -1,0 +1,89 @@
+{
+  "build": {
+    "runner": "ubuntu-24.04-arm",
+    "platform": "linux/arm64",
+    "target": "aarch64-unknown-linux-musl",
+    "profile": "clang",
+    "environment": {
+      "CC": "clang",
+      "CXX": "clang++"
+    },
+    "probes": [
+      {
+        "argv": [
+          "clang",
+          "--version"
+        ],
+        "code": 0
+      },
+      {
+        "argv": [
+          "clang++",
+          "--version"
+        ],
+        "code": 0
+      },
+      {
+        "argv": [
+          "clang++",
+          "hosts/linux/distributions/smoke.cpp",
+          "-o",
+          "build/temp/toolchain-smoke"
+        ],
+        "code": 0
+      },
+      {
+        "argv": [
+          "build/temp/toolchain-smoke"
+        ],
+        "code": 0,
+        "stdout_contains": "toolchain ready"
+      }
+    ],
+    "reuse_identity": "source_tree"
+  },
+  "image": {
+    "runner": "ubuntu-24.04-arm",
+    "platform": "linux/arm64",
+    "distro": "alpine",
+    "version": "3.24.2",
+    "base": "alpine:3.24.2@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6",
+    "recipe": "Dockerfile",
+    "profile": "clang",
+    "common_packages": [
+      "bash",
+      "ca-certificates",
+      "git",
+      "cmake",
+      "ninja",
+      "pkgconf",
+      "python3"
+    ],
+    "packages": [
+      "clang",
+      "lld",
+      "build-base"
+    ],
+    "inventory": [
+      "apk",
+      "info",
+      "-v"
+    ],
+    "probes": [
+      {
+        "argv": [
+          "clang",
+          "--version"
+        ],
+        "code": 0
+      },
+      {
+        "argv": [
+          "clang++",
+          "--version"
+        ],
+        "code": 0
+      }
+    ]
+  }
+}

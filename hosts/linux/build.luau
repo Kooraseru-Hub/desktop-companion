@@ -8,10 +8,8 @@ local Linux = {}
 local Process = require("@lune/process")
 local Resources = require("../../source/packaging/resources")
 local CargoChecks = require("../../source/cargo/checks")
-local CargoCheckTests = require("../../source/cargo/tests/checks")
-local PreflightChecks = require("../../ci/libraries/testing/preflight-checks")
-local Hosts = require("../../ci/libraries/registry/hosts")
-local Shape = require("../../ci/libraries/registry/shape")
+local Hosts = require("@registry/hosts")
+local Shape = require("@registry/shape")
 
 --# Functions
 
@@ -26,12 +24,7 @@ function Linux.Architecture(): string
 end
 
 function Linux.Checks(_target: Hosts.Target)
-	local checks = CargoChecks.Checks(check)
-	table.insert(
-		checks,
-		PreflightChecks.Suite("rust.provider.tests", "source/cargo/tests/checks.luau", CargoCheckTests)
-	)
-	return checks
+	return CargoChecks.Checks(check)
 end
 
 function Linux.Run(target: Hosts.Target, _development: boolean?)

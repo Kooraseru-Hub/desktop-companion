@@ -2,12 +2,13 @@
 --!strict
 
 local Policy = {}
+Policy.Registration = { Id = "validation.policy", Group = "Configuration", Kind = "static" }
 
 --# Modules
 
 local Fs = require("@lune/fs")
 local Serde = require("@lune/serde")
-local Rules = require("../libraries/registry/rules")
+local Rules = require("@registry/rules")
 
 --# Types
 

@@ -2,14 +2,16 @@
 --!strict
 
 local Repository = {}
+Repository.Registration = { Id = "validation.repository", Group = "Configuration", Kind = "static" }
 
 --# Modules
 
 local Fs = require("@lune/fs")
-local Rules = require("../libraries/registry/rules")
-local Config = require("../libraries/registry/config")
-local Catalogue = require("../libraries/registry/catalogue")
+local Rules = require("@registry/rules")
+local Config = require("@registry/config")
+local Catalogue = require("@registry/catalogue")
 local Targets = require("../fabricator/targets")
+local Workflows = require("@registry/workflows")
 
 --# Types
 
@@ -79,6 +81,9 @@ function Repository.Run()
 	Targets.Discover(config.targets)
 
 	local operations = {
+		workflow_shapes = function(_check: Check)
+			Workflows.Read()
+		end,
 		required_files = function(check: Check)
 			for _, path in assert(check.paths, "missing required file paths") do
 				assert(Fs.isFile(path), "missing required file: " .. path)

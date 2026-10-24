@@ -43,7 +43,8 @@ No discovery depends on a conventional language folder existing.
 
 `build.projects` selects source target identifiers. Omit it to build every declared
 target; an empty list selects none. `build.targets` and `build.matrix` independently
-select compiler environments from `fabricator/targets.json`. An empty environment
+select host-owned environments discovered from
+`hosts/<host>/distributions/<name>/build.json`. An empty environment
 selection uses `build.runner`. Source targets are included in artifact fingerprints
 and carried with the selected source snapshot, rather than inferred from the
 publication controller checkout.

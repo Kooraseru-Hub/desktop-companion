@@ -2,13 +2,14 @@
 --!strict
 
 local RequestTests = {}
+RequestTests.Registration = { Id = "validation.request.tests", Group = "Access policy", Kind = "test" }
 
 --# Modules
 
 local Fs = require("@lune/fs")
 local Serde = require("@lune/serde")
-local Rules = require("../../libraries/registry/rules")
-local Files = require("../../libraries/bootstrap/files")
+local Rules = require("@registry/rules")
+local Files = require("../../../libraries/bootstrap/files")
 local Request = require("../request")
 local Gate = require("../gate")
 local Publication = require("../publication")

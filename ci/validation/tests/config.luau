@@ -1,12 +1,12 @@
 -- ci/validation/tests/config.luau
 --!strict
 
-local Test = require("../../libraries/testing/test")
+local Test = require("../../../libraries/testing/test")
 
 --# Modules
 
-local Config = require("../../libraries/registry/config")
-local Cases = require("../../libraries/testing/cases")
+local Config = require("@registry/config")
+local Cases = require("../../../libraries/testing/cases")
 
 --# Types
 
@@ -25,6 +25,7 @@ end
 --# Declaration
 
 local definition: Test.Definition<Input, boolean> = {
+	Registration = { Id = "validation.config.tests", Group = "Configuration", Kind = "test" },
 	Name = "Project configuration",
 	Execute = validate,
 	Cases = {

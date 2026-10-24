@@ -18,7 +18,7 @@ bash ci/run.sh configure-editor
 
 Requires Lune, VS Code's GitHub Local Actions extension, act and Docker.
 The bridge is separate from the Local Actions sidebar. For act 0.2.89 artifact
-support, use the [maintained executor](ci/fabricator/distribution/images/act/README.md).
+support, use the [maintained executor](ci/integration/executor/README.md).
 
 ## Build and test
 
@@ -36,6 +36,15 @@ lune run ci/main.luau preflight results
 registered checks. Unknown IDs or case names fail before any check runs. VS Code's
 **Run Task** menu exposes the same checks under **Preflight**; located findings
 appear in Problems. On Windows, these commands use native Lune without Bash.
+
+The repository bridge runs static checks and discovered analyzer/compiler diagnostics
+on workspace load and saved input changes. Problems retains findings independently
+of open tabs; checks run separately so compiler work does not delay other findings.
+`luau.analyze` is available as a named check. The editor resolves its installed
+analyzer automatically; standalone use requires `luau-lsp` on PATH or
+`CI_LUAU_ANALYZER` pointing to that executable. Native language extensions keep
+providing unsaved-buffer diagnostics.
+
 
 Reports under `build/debug/preflight/` describe the last execution of saved files;
 they are not cached approvals or proof that later edits pass. Preflight preserves

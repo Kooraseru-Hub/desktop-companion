@@ -9,9 +9,9 @@ local Fs = require("@lune/fs")
 local Process = require("@lune/process")
 local Serde = require("@lune/serde")
 local Datetime = require("@lune/datetime")
-local Test = require("../libraries/testing/test")
+local Test = require("../../libraries/testing/test")
 local Request = require("../integration/request")
-local Rules = require("../libraries/registry/rules")
+local Rules = require("@registry/rules")
 local Registry = require("./registry")
 
 --# Helpers

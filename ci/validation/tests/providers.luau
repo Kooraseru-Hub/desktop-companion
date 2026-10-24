@@ -1,7 +1,7 @@
 -- ci/validation/tests/providers.luau
 --!strict
 
-local Test = require("../../libraries/testing/test")
+local Test = require("../../../libraries/testing/test")
 
 --# Modules
 
@@ -42,6 +42,7 @@ end
 --# Declaration
 
 local definition: Test.Definition<Input, boolean> = {
+	Registration = { Id = "validation.providers.tests", Group = "Configuration", Kind = "test" },
 	Name = "Provider discovery and dependency resolution",
 	Execute = validate,
 	Cases = {

@@ -57,6 +57,8 @@ impl Process {
     }
 }
 
+/// Owns a trusted worker process and serializes bounded motion evaluation requests.
+/// Dropping the process guard terminates and reaps the child.
 pub struct Player {
     process: Mutex<Process>,
     bones: std::collections::HashSet<String>,

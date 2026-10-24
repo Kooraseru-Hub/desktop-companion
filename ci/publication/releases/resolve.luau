@@ -8,10 +8,10 @@ local ResolveReleases = {}
 local Fs = require("@lune/fs")
 local Serde = require("@lune/serde")
 local Process = require("@lune/process")
-local Inputs = require("../../libraries/bootstrap/inputs")
-local Configuration = require("../../libraries/registry/config")
-local Catalogue = require("../../libraries/registry/catalogue")
-local Rules = require("../../libraries/registry/rules")
+local Inputs = require("../../../libraries/bootstrap/inputs")
+local Configuration = require("@registry/config")
+local Catalogue = require("@registry/catalogue")
+local Rules = require("@registry/rules")
 local Controls = require("../../integration/config")
 local Plan = require("./plan")
 local Targets = require("../../fabricator/targets")
@@ -67,14 +67,8 @@ function ResolveReleases.Run()
 				local recipes: { [string]: string } = {}
 
 				if imageDefinition then
-					for _, file in
-						{
-							imageDefinition.recipe,
-							"toolchains/" .. (target.profile or "") .. "/Dockerfile",
-							"install.sh",
-						}
-					do
-						recipes[file] = Inputs.Read("ci/fabricator/distribution/images/" .. file)
+					for _, file in Inputs.Files(imageDefinition.root) do
+						recipes[file] = Inputs.Read(file)
 					end
 				end
 				entry.recipes = recipes
@@ -86,9 +80,10 @@ function ResolveReleases.Run()
 					local image = Catalogue.Image(name)
 					local recipes = {}
 
-					for _, file in { image.recipe, "toolchains/" .. image.profile .. "/Dockerfile", "install.sh" } do
-						recipes[file] = Inputs.Read("ci/fabricator/distribution/images/" .. file)
+					for _, file in Inputs.Files(image.root) do
+						recipes[file] = Inputs.Read(file)
 					end
+
 					table.insert(images, {
 						name = name,
 						runner = image.runner,

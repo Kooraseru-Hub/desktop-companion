@@ -6,9 +6,9 @@ local Build = {}
 --# Modules
 
 local Process = require("@lune/process")
-local Hosts = require("../ci/libraries/registry/hosts")
-local PreflightChecks = require("../ci/libraries/testing/preflight-checks")
-local ResourceTests = require("./packaging/tests/resources")
+local Hosts = require("@registry/hosts")
+local PreflightChecks = require("../libraries/testing/preflight-checks")
+local Registrations = require("../libraries/testing/registrations")
 
 --# Helpers
 
@@ -34,10 +34,9 @@ end
 function Build.Checks(): { PreflightChecks.Check }
 	local host, target = resolve("native")
 	local checks = host.Checks(target)
-	table.insert(
-		checks,
-		PreflightChecks.Suite("validation.resources.tests", "source/packaging/tests/resources.luau", ResourceTests)
-	)
+	for _, check in Registrations.Read("source/packaging/tests") do
+		table.insert(checks, PreflightChecks.Registered(check))
+	end
 	for _, check in checks do
 		local run = check.Run
 		check.Run = function(selected)
@@ -66,7 +65,9 @@ function Build.Run(arguments: { string }?)
 		prepare(specification)
 		return
 	end
-	ResourceTests:Run()
+	for _, check in Registrations.Read("source/packaging/tests") do
+		check.Run()
+	end
 	host.Run(specification, development)
 end
 

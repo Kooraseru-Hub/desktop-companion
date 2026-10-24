@@ -2,13 +2,14 @@
 --!strict
 
 local PolicyTests = {}
+PolicyTests.Registration = { Id = "validation.access.tests", Group = "Access policy", Kind = "test" }
 
 --# Modules
 
 local Policy = require("../policy")
 local Context = require("../context")
-local Outputs = require("../../../libraries/bootstrap/outputs")
-local Cases = require("../../../libraries/testing/cases")
+local Outputs = require("../../../../libraries/bootstrap/outputs")
+local Cases = require("../../../../libraries/testing/cases")
 
 --# Functions
 

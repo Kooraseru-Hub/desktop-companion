@@ -7,7 +7,7 @@ local Resources = {}
 
 local Fs = require("@lune/fs")
 local Serde = require("@lune/serde")
-local Shape = require("../../ci/libraries/registry/shape")
+local Shape = require("@registry/shape")
 
 --# Helpers
 

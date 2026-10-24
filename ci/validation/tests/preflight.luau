@@ -1,16 +1,16 @@
 -- ci/validation/tests/preflight.luau
 --!strict
 
-local Test = require("../../libraries/testing/test")
+local Test = require("../../../libraries/testing/test")
 
 --# Modules
 
-local Report = require("../../libraries/testing/preflight-report")
+local Report = require("../../../libraries/testing/preflight-report")
 local Fs = require("@lune/fs")
 local Serde = require("@lune/serde")
-local Hosts = require("../../libraries/registry/hosts")
-local Inputs = require("../../libraries/bootstrap/inputs")
-local PreflightChecks = require("../../libraries/testing/preflight-checks")
+local Hosts = require("@registry/hosts")
+local Inputs = require("../../../libraries/bootstrap/inputs")
+local PreflightChecks = require("../../../libraries/testing/preflight-checks")
 
 --# Helpers
 
@@ -99,6 +99,16 @@ local function execute(kind: string): boolean
 			return { check_id = "example", kind = "test", status = "passed", case_name = selected, findings = {} }
 		end
 		assert(PreflightChecks.Execute(check, "one").status == "passed")
+		check.kind = "compiler"
+		check.diagnostics = {
+			watch = { "**/*.example" },
+			tools = { { extension = "Example.future", path = "bin/tool", environment = "EXAMPLE_TOOL" } },
+		}
+		local registration = PreflightChecks.Read({ check })[1]
+		assert(registration.diagnostics and registration.diagnostics.watch[1] == "**/*.example")
+		assert(registration.diagnostics.tools and registration.diagnostics.tools[1].environment == "EXAMPLE_TOOL")
+		check.kind = "test"
+		assert(not pcall(PreflightChecks.Read, { check }), "automatic diagnostics accepted runtime tests")
 
 	elseif kind == "host-entry" then
 		local root = "build/temp/tests/host-entry"
@@ -220,6 +230,7 @@ end
 --# Declaration
 
 return Test.new({
+	Registration = { Id = "validation.preflight.tests", Group = "Configuration", Kind = "test" },
 	Name = "Selective local validation",
 	Execute = execute,
 	Cases = {

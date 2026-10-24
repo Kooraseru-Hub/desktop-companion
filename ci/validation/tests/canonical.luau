@@ -2,13 +2,14 @@
 --!strict
 
 local CanonicalTests = {}
+CanonicalTests.Registration = { Id = "validation.canonical.tests", Group = "Configuration", Kind = "test" }
 
 --# Modules
 
 local Fs = require("@lune/fs")
 local Serde = require("@lune/serde")
-local Rules = require("../../libraries/registry/rules")
-local Canonical = require("../../libraries/bootstrap/canonical")
+local Rules = require("@registry/rules")
+local Canonical = require("../../../libraries/bootstrap/canonical")
 
 --# Helpers
 
@@ -81,7 +82,7 @@ end
 --# Functions
 
 function CanonicalTests.Run()
-	local document = Rules.Entries(Serde.decode("json", Fs.readFile("ci/libraries/bootstrap/ruleset.json")))
+	local document = Rules.Entries(Serde.decode("json", Fs.readFile("libraries/bootstrap/ruleset.json")))
 	local definition = Rules.Entries(document.canonical)
 
 	for _, raw in Rules.Array(definition.cases) do

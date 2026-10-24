@@ -5,10 +5,10 @@ local Authentication = {}
 
 --# Modules
 
-local Canonical = require("../../libraries/bootstrap/canonical")
-local Json = require("../../libraries/bootstrap/json")
-local Native = require("../../libraries/bootstrap/native")
-local Base64 = require("../../libraries/bootstrap/base64")
+local Canonical = require("../../../libraries/bootstrap/canonical")
+local Json = require("../../../libraries/bootstrap/json")
+local Native = require("../../../libraries/bootstrap/native")
+local Base64 = require("../../../libraries/bootstrap/base64")
 local Verification = require("./verification")
 
 --# Types
@@ -18,6 +18,7 @@ export type Context = {
 	Keys: Canonical.Value,
 	IsAdmin: (string) -> boolean,
 	HostedRun: ((Canonical.Value) -> Canonical.Value)?,
+	HostedWorkflow: ((string, string, string) -> boolean)?,
 	AllowBootstrap: ((Canonical.Value, Canonical.Value) -> boolean)?,
 	AllowPendingRun: ((Canonical.Value) -> boolean)?,
 	AllowDiagnostic: ((Canonical.Value) -> boolean)?,
@@ -119,7 +120,12 @@ function Authentication.Authenticate(rawEnvelope: Canonical.Value, context: Cont
 					rawRun
 				)))
 				and (stringField(run.head_repository, "full_name") or ""):lower() == context.Repository:lower()
-				and stringField(rawRun, "path") == ".github/workflows/ci.yml"
+				and context.HostedWorkflow
+				and context.HostedWorkflow(
+					Json.String(auth.controller_sha),
+					stringField(rawRun, "event") or "",
+					stringField(rawRun, "path") or ""
+				)
 				and actor
 				and context.IsAdmin(actor),
 			"untrusted hosted validation"

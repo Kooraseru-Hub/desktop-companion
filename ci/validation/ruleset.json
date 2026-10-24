@@ -2,10 +2,7 @@
   "repository": {
     "checks": [
       {
-        "operation": "required_files",
-        "paths": [
-          ".github/workflows/ci.yml"
-        ]
+        "operation": "workflow_shapes"
       },
       {
         "operation": "absent_files",
@@ -54,34 +51,16 @@
         {
           "path": "images.*.runner",
           "kind": "string",
-          "enum": [
-            "ubuntu-24.04",
-            "ubuntu-24.04-arm",
-            "windows-2025",
-            "windows-11-arm",
-            "macos-15-intel",
-            "macos-15"
-          ]
+          "min_length": 1
         },
         {
           "path": "images.*.profile",
           "kind": "string",
-          "enum": [
-            "gcc",
-            "clang",
-            "rust",
-            "mingw",
-            "msvc"
-          ]
+          "min_length": 1
         },
         {
           "path": "images.*.platform",
-          "kind": "string",
-          "enum": [
-            "",
-            "linux/amd64",
-            "linux/arm64"
-          ]
+          "kind": "string"
         },
         {
           "path": "images.*.probes",
@@ -114,34 +93,16 @@
         {
           "path": "targets.*.runner",
           "kind": "string",
-          "enum": [
-            "ubuntu-24.04",
-            "ubuntu-24.04-arm",
-            "windows-2025",
-            "windows-11-arm",
-            "macos-15-intel",
-            "macos-15"
-          ]
+          "min_length": 1
         },
         {
           "path": "targets.*.profile",
           "kind": "string",
-          "enum": [
-            "gcc",
-            "clang",
-            "rust",
-            "mingw",
-            "msvc"
-          ]
+          "min_length": 1
         },
         {
           "path": "targets.*.platform",
-          "kind": "string",
-          "enum": [
-            "",
-            "linux/amd64",
-            "linux/arm64"
-          ]
+          "kind": "string"
         },
         {
           "path": "targets.*.probes",
@@ -170,7 +131,6 @@
         {
           "path": "images.*.recipe",
           "kind": "string",
-          "prefix": "linux/",
           "reject_substrings": [
             "..",
             "\\"
@@ -240,32 +200,17 @@
         },
         {
           "path": "images.*.platform",
-          "kind": "string",
-          "enum": [
-            "linux/amd64",
-            "linux/arm64"
-          ]
+          "kind": "string"
         },
         {
           "path": "images.*.profile",
           "kind": "string",
-          "enum": [
-            "gcc",
-            "clang",
-            "rust",
-            "mingw"
-          ]
+          "min_length": 1
         },
         {
           "path": "images.*.distro",
           "kind": "string",
-          "enum": [
-            "alpine",
-            "debian",
-            "ubuntu",
-            "fedora",
-            "arch"
-          ]
+          "min_length": 1
         },
         {
           "path": "targets.*.reuse_identity",
@@ -280,6 +225,15 @@
           "path": "targets.*.reproducible",
           "kind": "boolean",
           "optional": true
+        },
+        {
+          "path": "images.*.root",
+          "kind": "string",
+          "prefix": "hosts/",
+          "reject_substrings": [
+            "..",
+            "\\"
+          ]
         }
       ],
       "relations": [
@@ -328,42 +282,7 @@
       "paths": [
         {
           "source": "images",
-          "template": "ci/fabricator/distribution/images/{recipe}"
-        },
-        {
-          "source": "images",
-          "template": "ci/fabricator/distribution/images/toolchains/{profile}/Dockerfile"
-        }
-      ],
-      "collections": [
-        {
-          "path": "images",
-          "rules": [
-            {
-              "path": "platform",
-              "equals": "linux/amd64",
-              "when": {
-                "path": "distro",
-                "equals": "arch"
-              }
-            },
-            {
-              "path": "runner",
-              "equals": "ubuntu-24.04",
-              "when": {
-                "path": "platform",
-                "equals": "linux/amd64"
-              }
-            },
-            {
-              "path": "runner",
-              "equals": "ubuntu-24.04-arm",
-              "when": {
-                "path": "platform",
-                "equals": "linux/arm64"
-              }
-            }
-          ]
+          "template": "{root}/{recipe}"
         }
       ]
     }
@@ -1239,7 +1158,7 @@
     "rules": {
       "roots": [
         "ci/integration",
-        "ci/libraries",
+        "libraries",
         "ci/validation",
         "ci/fabricator",
         "ci/security",
@@ -1262,7 +1181,7 @@
         "any"
       ],
       "libraryRoots": [
-        "ci/libraries",
+        "libraries",
         "ci/integration/tests",
         "ci/fabricator/tests",
         "ci/validation/tests",
@@ -1283,7 +1202,6 @@
         "ci/security/receipts/authentication.luau",
         "ci/fabricator/targets.luau",
         "ci/fabricator/project.luau",
-        "ci/fabricator/coverage.luau",
         "ci/validation/registry.luau",
         "ci/validation/plugins.luau",
         "ci/validation/workshop.luau",
@@ -1388,16 +1306,16 @@
   },
   "template": {
     "required": [
-      ".github/workflows/ci.yml",
+      ".github/workflows",
       "ci/run.sh",
       "ci/main.luau",
       "config/project.toml",
       "rules/README.md",
       "rules/general.md",
       "rules/languages/rust/README.md",
-      "ci/libraries/bootstrap",
-      "ci/libraries/registry",
-      "ci/libraries/testing",
+      "libraries/bootstrap",
+      "libraries/registry",
+      "libraries/testing",
       "ci/validation",
       "ci/fabricator",
       "ci/security/access",
@@ -1410,14 +1328,14 @@
     ],
     "documents": [
       {
-        "path": ".github/workflows/ci.yml",
         "format": "yaml",
-        "rules": "workflows.rules"
+        "rules": "workflows.rules",
+        "role": "pipeline"
       }
     ],
     "module_roots": [
       "ci/integration/",
-      "ci/libraries/",
+      "libraries/",
       "ci/validation/",
       "ci/fabricator/",
       "ci/security/",
@@ -1426,6 +1344,7 @@
     "root_directories": [
       "config",
       "rules",
+      "libraries",
       "source",
       "hosts",
       "ci",
