@@ -1,7 +1,0 @@
-name = "Release Tags"
-enforcement = "disabled"
-include = ["refs/tags/v*"]
-exclude = []
-
-[rules]
-deletion = true

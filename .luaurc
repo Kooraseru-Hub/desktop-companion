@@ -1,7 +1,19 @@
 {
+  "languageMode": "strict",
+  "lint": {
+    "*": true
+  },
+  "lintErrors": true,
+  "typeErrors": true,
   "aliases": {
-    "arbor": "./libraries/arbor",
-    "preflight": "./libraries/preflight",
-    "registry": "./libraries/registry"
+    "workspace": ".",
+    "dependencies": "@workspace/dependencies",
+    "components": "@workspace/.github/components",
+    "tooling": "@workspace/tooling",
+    "build": "@workspace/build/run",
+    "ruleLinter": "@dependencies/packages/checks/ruleLinter",
+    "formats": "@dependencies/packages/core/dataFormats",
+    "lute": "@workspace/dependencies/managed/types/lute",
+    "std": "@lute/std"
   }
 }

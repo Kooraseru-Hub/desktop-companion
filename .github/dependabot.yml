@@ -1,10 +1,18 @@
 version: 2
+
 updates:
   - package-ecosystem: github-actions
     directory: /
-    target-branch: source
     schedule:
       interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
     groups:
-      github-actions:
-        patterns: ['*']
+      ci-packages:
+        patterns:
+          - "Kooraseru-Hub/CI-Packages*"
+      actions:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "Kooraseru-Hub/CI-Packages*"

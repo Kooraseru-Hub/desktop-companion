@@ -1,0 +1,381 @@
+name: Publish
+run-name: "Publish - ${{ inputs.target }}"
+on:
+  workflow_call:
+    inputs:
+      target:
+        description: Publication target (rehearse makes no external changes)
+        type: string
+        default: rehearse
+      revision:
+        description: Exact current source commit SHA (required for every live target)
+        type: string
+        default: ''
+      confirm_publication:
+        description: Authorize live releases, branches, Pages or storage
+        type: boolean
+        default: false
+      record:
+        description: Optional external publication record basename (auto-select one enabled record)
+        type: string
+        default: ''
+      confirm_external:
+        description: Permit live Roblox or DevForum publication (otherwise rehearsal)
+        type: boolean
+        default: false
+      devforum_snapshot:
+        description: Approved existing post digest from a DevForum rehearsal
+        type: string
+        default: ''
+    secrets:
+      RCLONE_OAUTH:
+        required: false
+      RCLONE_CLIENT_SECRET:
+        required: false
+      ROBLOX_API_KEY:
+        required: false
+      DEVFORUM_USER_API_KEY:
+        required: false
+permissions:
+  contents: read
+concurrency:
+  group: production-publication
+  queue: max
+  cancel-in-progress: false
+jobs:
+  validate:
+    name: Validate
+    uses: ./.github/workflows/validate.yml
+    permissions:
+      contents: read
+  build:
+    name: Build
+    uses: ./.github/workflows/build.yml
+    permissions:
+      contents: read
+  required:
+    name: CI Required
+    if: ${{ always() }}
+    needs: [validate, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: check required results
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: jq -e 'length == 2 and all(.[]; .result == "success" and .outputs.verified == "true")' <<< "$RESULTS"
+  authorize:
+    name: authorize publication
+    needs: required
+    if: inputs.target != 'rehearse' && (inputs.confirm_publication || inputs.confirm_external)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: verify current authorized source before mutation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUTHORIZED_SHA: ${{ inputs.revision }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$AUTHORIZED_SHA" =~ ^[a-f0-9]{40}$ && "$AUTHORIZED_SHA" == "$GITHUB_SHA" ]]
+          [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]]
+          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$DEFAULT_BRANCH" --jq .object.sha)"
+          if [[ "$current" != "$AUTHORIZED_SHA" ]]; then
+            echo "::error::Publication authorization is stale. Review the current source and dispatch again."
+            exit 1
+          fi
+  github:
+    name: GitHub
+    needs: authorize
+    if: github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && inputs.confirm_publication && contains(fromJSON('["releases","branches","pages"]'), inputs.target)
+    uses: ./.github/workflows/github.yml
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    with:
+      target: ${{ inputs.target }}
+      revision: ${{ inputs.revision }}
+      confirmed: ${{ inputs.confirm_publication }}
+  storage:
+    name: archive persistent artifacts
+    needs: authorize
+    if: github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && inputs.target == 'storage' && inputs.confirm_publication
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: load shared CI packages
+        run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages
+      - name: install rclone
+        run: |
+          if ! command -v rclone >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends rclone
+          fi
+      - name: resolve organization storage policy
+        run: node dependencies/managed/packages/ci-packages/storage/storage.cjs resolve > "$RUNNER_TEMP/storage-policy.json"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: documentation
+          path: build/storage-input/documentation
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: packages
+          path: build/storage-input/packages
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: releases
+          path: build/storage-input/releases
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: generated-branches
+          path: build/storage-input/generated-branches
+      - name: prepare immutable archive
+        run: |
+          set -euo pipefail
+          jq -n --arg repository "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" '{repository:$repository,commit:$sha,run:$run,attempt:$attempt}' > build/storage-input/metadata.json
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -czf "$RUNNER_TEMP/project-artifacts.tar.gz" -C build/storage-input .
+      - name: verify current authorized source before mutation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUTHORIZED_SHA: ${{ inputs.revision }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$AUTHORIZED_SHA" =~ ^[a-f0-9]{40}$ && "$AUTHORIZED_SHA" == "$GITHUB_SHA" ]]
+          [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]]
+          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$DEFAULT_BRANCH" --jq .object.sha)"
+          if [[ "$current" != "$AUTHORIZED_SHA" ]]; then
+            echo "::error::Publication authorization is stale. Review the current source and dispatch again."
+            exit 1
+          fi
+      - name: archive and verify persistent copy
+        env:
+          RCLONE_OAUTH: ${{ secrets.RCLONE_OAUTH }}
+          RCLONE_CLIENT_SECRET: ${{ secrets.RCLONE_CLIENT_SECRET }}
+          RCLONE_CLIENT_ID: ${{ vars.RCLONE_CLIENT_ID }}
+          STORAGE_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          STORAGE_POLICY_FILE: ${{ runner.temp }}/storage-policy.json
+          CI_STORAGE_TIMINGS: 'true'
+        run: |
+          set -euo pipefail
+          node dependencies/managed/packages/ci-packages/storage/storage.cjs put "artifacts/$GITHUB_SHA/$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" "$RUNNER_TEMP/project-artifacts.tar.gz" > "$RUNNER_TEMP/storage-receipt.json"
+          jq -e '.result.key and .result.sha256 and .result.bytes > 0' "$RUNNER_TEMP/storage-receipt.json" >/dev/null
+          cat "$RUNNER_TEMP/storage-receipt.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: persistent-storage-receipt
+          path: ${{ runner.temp }}/storage-receipt.json
+          if-no-files-found: error
+  external-rehearsal:
+    name: rehearse external publication
+    needs: required
+    if: contains(fromJSON('["roblox","devforum"]'), inputs.target)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: load shared CI packages
+        run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages
+      - name: verify requested trust boundary
+        if: inputs.confirm_external && github.ref_name != github.event.repository.default_branch
+        run: |
+          echo "::error::Live publication requires the default branch"
+          exit 1
+      - name: prepare selected publication
+        env:
+          EXTERNAL_TARGET: ${{ inputs.target }}
+          EXTERNAL_RECORD: ${{ inputs.record }}
+          EXTERNAL_MODE: rehearse
+        run: node .github/components/distribution/external/external.cjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: external-publication-plan
+          path: build/external
+          if-no-files-found: error
+  roblox:
+    name: publish adopted Roblox model
+    needs: [required, authorize, external-rehearsal]
+    if: github.ref_name == github.event.repository.default_branch && inputs.target == 'roblox' && inputs.confirm_external
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: roblox-publish
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: load shared CI packages
+        run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages
+      - name: install storage transport
+        run: |
+          if ! command -v rclone >/dev/null; then sudo apt-get update && sudo apt-get install -y --no-install-recommends rclone; fi
+      - name: resolve organization storage policy
+        run: node dependencies/managed/packages/ci-packages/storage/storage.cjs resolve > "$RUNNER_TEMP/storage-policy.json"
+      - name: verify current authorized source before mutation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUTHORIZED_SHA: ${{ inputs.revision }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$AUTHORIZED_SHA" =~ ^[a-f0-9]{40}$ && "$AUTHORIZED_SHA" == "$GITHUB_SHA" ]]
+          [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]]
+          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$DEFAULT_BRANCH" --jq .object.sha)"
+          if [[ "$current" != "$AUTHORIZED_SHA" ]]; then
+            echo "::error::Publication authorization is stale. Review the current source and dispatch again."
+            exit 1
+          fi
+      - name: publish and verify model receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXTERNAL_TARGET: roblox
+          EXTERNAL_RECORD: ${{ inputs.record }}
+          EXTERNAL_MODE: publish
+          CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          STORAGE_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          STORAGE_POLICY_FILE: ${{ runner.temp }}/storage-policy.json
+          STATE_SINGLE_WRITER: 'true'
+          RCLONE_OAUTH: ${{ secrets.RCLONE_OAUTH }}
+          RCLONE_CLIENT_SECRET: ${{ secrets.RCLONE_CLIENT_SECRET }}
+          RCLONE_CLIENT_ID: ${{ vars.RCLONE_CLIENT_ID }}
+          ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+        run: node .github/components/distribution/external/external.cjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: external-publication-result
+          path: build/external/result.json
+          if-no-files-found: warn
+  devforum:
+    name: publish existing DevForum first post
+    needs: [required, authorize, external-rehearsal]
+    if: github.ref_name == github.event.repository.default_branch && inputs.target == 'devforum' && inputs.confirm_external
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ci-devforum
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: load shared CI packages
+        run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages
+      - name: verify current authorized source before mutation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUTHORIZED_SHA: ${{ inputs.revision }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$AUTHORIZED_SHA" =~ ^[a-f0-9]{40}$ && "$AUTHORIZED_SHA" == "$GITHUB_SHA" ]]
+          [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]]
+          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$DEFAULT_BRANCH" --jq .object.sha)"
+          if [[ "$current" != "$AUTHORIZED_SHA" ]]; then
+            echo "::error::Publication authorization is stale. Review the current source and dispatch again."
+            exit 1
+          fi
+      - name: publish and verify approved post
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXTERNAL_TARGET: devforum
+          EXTERNAL_RECORD: ${{ inputs.record }}
+          EXTERNAL_MODE: publish
+          EXTERNAL_SNAPSHOT: ${{ inputs.devforum_snapshot }}
+          CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          DEVFORUM_USER_API_KEY: ${{ secrets.DEVFORUM_USER_API_KEY }}
+          DEVFORUM_USER_API_CLIENT_ID: ${{ vars.DEVFORUM_USER_API_CLIENT_ID }}
+        run: node .github/components/distribution/external/external.cjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: external-publication-result
+          path: build/external/result.json
+          if-no-files-found: warn
+  report:
+    name: execution report
+    if: ${{ always() }}
+    needs: [validate, build, required, authorize, github, storage, external-rehearsal, roblox, devforum, publication-required]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: load shared reporting package
+        run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages
+      - name: render execution report
+        env:
+          REPORT_RESULTS: ${{ toJSON(needs) }}
+          REPORT_CONFIG: config/reports/publish.json
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/components/quality/reporting/execution.cjs
+  publication-required:
+    name: Publication Required
+    if: ${{ always() }}
+    needs: [required, authorize, github, storage, external-rehearsal, roblox, devforum]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+          TARGET: ${{ inputs.target }}
+          CONFIRMED: ${{ inputs.confirm_publication }}
+          EXTERNAL: ${{ inputs.confirm_external }}
+        run: |
+          set -euo pipefail
+          selected=(required)
+          case "$TARGET" in
+            rehearse) ;;
+            releases|branches|pages) [[ "$CONFIRMED" == true ]]; selected+=(authorize github);;
+            storage) [[ "$CONFIRMED" == true ]]; selected+=(authorize storage);;
+            roblox|devforum)
+              selected+=(external-rehearsal)
+              if [[ "$EXTERNAL" == true ]]; then selected+=(authorize "$TARGET"); fi
+              ;;
+            *) exit 1;;
+          esac
+          for job in "${selected[@]}"; do
+            jq -e --arg job "$job" '.[$job].result == "success"' <<< "$RESULTS" || { echo "::error::Required publication job $job did not succeed"; exit 1; }
+          done
+          if [[ "$TARGET" == releases || "$TARGET" == branches || "$TARGET" == pages ]]; then
+            jq -e '.github.outputs.verified == "true"' <<< "$RESULTS"
+          fi

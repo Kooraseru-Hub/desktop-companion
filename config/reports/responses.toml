@@ -1,0 +1,54 @@
+# Solid colors shared by every badge and navigation button.
+[palette]
+success = "6DBE93"
+failure = "D95D66"
+warning = "C98B36"
+neutral = "64748B"
+info = "5385B1"
+pending = "8B75B5"
+
+# Individual CI header badge colors; runner, result, and artifact SVGs render separately.
+[header]
+runner_ubuntu = "C65335"
+runner_windows = "0078D4"
+runner_macos = "62666B"
+runner_other = "6F42C1"
+status_background = "24292F"
+artifacts_background = "A36F21"
+success_dot = "3FB950"
+failure_dot = "F85149"
+pending_dot = "D29922"
+neutral_dot = "8B949E"
+
+# Shared default size and foreground color apply to all status and navigation badges.
+[badges]
+size = "default"
+variant = "branded"
+iconless_variant = "branded"
+logo_color = "FFFFFF"
+text_color = "FFFFFF"
+
+[buttons.run]
+label = "Open this run"
+target = "run_url"
+logo = "github"
+color = "info"
+
+[buttons.execution]
+label = "Open execution"
+target = "execution_url"
+logo = "githubactions"
+color = "pending"
+
+[buttons.artifacts]
+label = "Open this run and its artifacts"
+target = "run_url"
+logo = "githubactions"
+color = "pending"
+
+[buttons.repository]
+label = "Repository"
+target = "repository_url"
+logo = "github"
+color = "info"
+

@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "checks": {
+    "content": {
+      "runtime": "node",
+      "entry": "content.test.cjs",
+      "timeoutSeconds": 120
+    },
+    "test-discovery": {
+      "runtime": "node",
+      "entry": "test-discovery.test.cjs",
+      "timeoutSeconds": 120
+    },
+    "review-publisher": {
+      "runtime": "node",
+      "entry": "review-publisher.test.cjs",
+      "timeoutSeconds": 120
+    },
+    "review-resolver": {
+      "runtime": "node",
+      "entry": "review-resolve.test.cjs",
+      "timeoutSeconds": 120
+    },
+    "resilience": {
+      "runtime": "node",
+      "entry": "resilience.test.cjs",
+      "timeoutSeconds": 120
+    },
+    "windows-package": {
+      "runtime": "node",
+      "entry": "windows-package.test.cjs",
+      "timeoutSeconds": 120
+    }
+  }
+}

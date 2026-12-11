@@ -1,0 +1,32 @@
+{
+  "title": "Action summary",
+  "quality": false,
+  "subtitle": "Documentation preview",
+  "jobs": {
+    "resolve": {
+      "label": "Resolve target",
+      "jobName": "resolve target"
+    },
+    "build": {
+      "label": "Build preview",
+      "jobName": "build preview"
+    },
+    "publish": {
+      "label": "Publish or retire preview",
+      "jobName": "publish preview"
+    }
+  },
+  "repairs": {
+    "publish preview": {
+      "failure": "Inspect the deployment or retirement logs and reconcile the requested alias before retrying.",
+      "links": [
+        {
+          "target": "preview",
+          "label": "preview",
+          "detail": "reconcile",
+          "logo": "outline"
+        }
+      ]
+    }
+  }
+}

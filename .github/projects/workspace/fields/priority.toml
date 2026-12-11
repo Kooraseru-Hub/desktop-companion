@@ -1,3 +1,0 @@
-name = "Priority"
-type = "single_select"
-options = ["Low", "Normal", "High"]

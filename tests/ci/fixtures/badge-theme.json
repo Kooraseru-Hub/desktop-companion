@@ -1,0 +1,109 @@
+{
+  "config": {
+    "$schema": "../schema/badges.json",
+    "provider": {
+      "name": "shieldcn",
+      "baseUrl": "https://shieldcn.dev"
+    },
+    "theme": "christmas",
+    "properties": {
+      "variant": "secondary"
+    },
+    "groups": {
+      "legal": {
+        "1": {
+          "color": "484f58"
+        }
+      }
+    }
+  },
+  "theme": {
+    "$schema": "../../schema/theme.json",
+    "groups": {
+      "community": {
+        "1": {
+          "color": "d92f45"
+        },
+        "2": {
+          "color": "d5a43a"
+        },
+        "3": {
+          "color": "269653"
+        },
+        "4": {
+          "color": "9572c9"
+        },
+        "5": {
+          "color": "2b9786"
+        }
+      },
+      "distribution": {
+        "1": {
+          "color": "c94c46"
+        },
+        "2": {
+          "color": "cda74c"
+        }
+      },
+      "documentation": {
+        "1": {
+          "color": "79a9d7"
+        },
+        "2": {
+          "color": "a1cce8"
+        }
+      },
+      "workflow": {
+        "1": {
+          "color": "6c83e8"
+        },
+        "2": {
+          "color": "ae76c8"
+        },
+        "3": {
+          "color": "258aaf"
+        },
+        "4": {
+          "color": "ad59a9"
+        }
+      },
+      "success": {
+        "1": {
+          "color": "29974b"
+        },
+        "2": {
+          "color": "50a78c"
+        }
+      },
+      "warning": {
+        "1": {
+          "color": "cfa132"
+        },
+        "2": {
+          "color": "da972f"
+        },
+        "3": {
+          "color": "d88c48"
+        },
+        "4": {
+          "color": "e1b95a"
+        }
+      },
+      "failure": {
+        "1": {
+          "color": "cf303b"
+        },
+        "2": {
+          "color": "d94b35"
+        },
+        "3": {
+          "color": "d97048"
+        },
+        "4": {
+          "color": "bd5272"
+        }
+      }
+    }
+  },
+  "revision": "a008e8704698958be2206f5d7aae850daf94a2f3"
+}

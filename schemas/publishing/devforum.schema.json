@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DevForum topic publication",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "enabled": {
+      "type": "boolean"
+    },
+    "content": {
+      "type": "string",
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\)[A-Za-z0-9_. /-]+$"
+    },
+    "destination": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "topicId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "postId": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "topicId",
+            "postId"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "charts": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "render": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "badgeHeight": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "badgeZoom": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "chartZoom": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "chartDisplay": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "policy": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "badgeHeight",
+        "badgeZoom",
+        "chartZoom",
+        "chartDisplay",
+        "policy"
+      ]
+    },
+    "adopt": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "blob": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{40}$"
+          },
+          "from": {
+            "type": "string",
+            "pattern": "^upload://[A-Za-z0-9]+\\.png$"
+          },
+          "reference": {
+            "type": "string",
+            "pattern": "^upload://[A-Za-z0-9]+\\.png$"
+          }
+        },
+        "required": [
+          "blob",
+          "from",
+          "reference"
+        ]
+      }
+    },
+    "delivery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "receiptBranch": {
+          "type": "string",
+          "minLength": 1
+        },
+        "receiptDirectory": {
+          "type": "string",
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\)[A-Za-z0-9_. /-]+$"
+        }
+      },
+      "required": [
+        "receiptBranch",
+        "receiptDirectory"
+      ]
+    },
+    "announcementFiles": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\)[A-Za-z0-9_. /-]+$"
+      }
+    }
+  },
+  "required": [
+    "enabled",
+    "content",
+    "destination"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "destination": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "destination"
+        ]
+      },
+      "then": {
+        "required": [
+          "delivery"
+        ]
+      }
+    }
+  ]
+}

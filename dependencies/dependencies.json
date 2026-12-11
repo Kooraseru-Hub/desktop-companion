@@ -1,0 +1,223 @@
+{
+  "providers": {
+    "local": {
+      "builtin": "local"
+    },
+    "github-release": {
+      "builtin": "github-release"
+    },
+    "npm": {
+      "builtin": "npm"
+    },
+    "github-workflow": {
+      "builtin": "github-workflow"
+    },
+    "git-source": {
+      "builtin": "git-source"
+    }
+  },
+  "dependencies": {
+    "luau.ruleLinter": {
+      "provider": "local",
+      "options": {
+        "path": "packages/checks/ruleLinter"
+      }
+    },
+    "luau.lute": {
+      "provider": "github-release",
+      "options": {
+        "repository": "luau-lang/lute",
+        "version": "v1.0.1-nightly.20261104",
+        "packagePath": "packages/lute",
+        "binaryPath": "bin/lute",
+        "typesPath": "types/lute",
+        "setup": [
+          "setup",
+          "--with-luaurc"
+        ],
+        "setupAliases": {
+          "lute": ".",
+          "std": "std"
+        },
+        "platforms": {
+          "win32-x64": {
+            "asset": "lute-windows-x86_64.zip",
+            "executable": "lute.exe"
+          },
+          "win32-arm64": {
+            "asset": "lute-windows-x86_64.zip",
+            "executable": "lute.exe"
+          },
+          "linux-x64": {
+            "asset": "lute-linux-x86_64.zip",
+            "executable": "lute"
+          },
+          "linux-arm64": {
+            "asset": "lute-linux-aarch64.zip",
+            "executable": "lute"
+          },
+          "darwin-arm64": {
+            "asset": "lute-macos-aarch64.zip",
+            "executable": "lute"
+          }
+        }
+      }
+    },
+    "tools.dependencyLoader": {
+      "provider": "local",
+      "options": {
+        "path": "packages/core/dependencyLoader"
+      }
+    },
+    "tools.dataFormats": {
+      "provider": "local",
+      "options": {
+        "path": "packages/core/dataFormats"
+      }
+    },
+    "tools.preflightChecker": {
+      "provider": "local",
+      "options": {
+        "path": "packages/checks/preflightChecker"
+      }
+    },
+    "tools.editorIntegration": {
+      "provider": "local",
+      "options": {
+        "path": "packages/editor/editorIntegration"
+      }
+    },
+    "tools.workbenchBridgeClient": {
+      "provider": "local",
+      "options": {
+        "path": "packages/editor/workbenchBridgeClient"
+      }
+    },
+    "tools.pandoc": {
+      "provider": "github-release",
+      "options": {
+        "repository": "jgm/pandoc",
+        "version": "3.13",
+        "packagePath": "packages/pandoc",
+        "binaryPath": "bin/pandoc",
+        "platforms": {
+          "win32-x64": {
+            "asset": "pandoc-*-windows-x86_64.zip",
+            "executable": "pandoc.exe"
+          },
+          "win32-arm64": {
+            "asset": "pandoc-*-windows-x86_64.zip",
+            "executable": "pandoc.exe"
+          },
+          "linux-x64": {
+            "asset": "pandoc-*-linux-amd64.tar.gz",
+            "executable": "pandoc"
+          },
+          "linux-arm64": {
+            "asset": "pandoc-*-linux-arm64.tar.gz",
+            "executable": "pandoc"
+          },
+          "darwin-x64": {
+            "asset": "pandoc-*-x86_64-macOS.zip",
+            "executable": "pandoc"
+          },
+          "darwin-arm64": {
+            "asset": "pandoc-*-arm64-macOS.zip",
+            "executable": "pandoc"
+          }
+        }
+      }
+    },
+    "tools.actionsLock": {
+      "provider": "github-release",
+      "options": {
+        "repository": "github/gh-actions-lock",
+        "version": "v0.4.1",
+        "packagePath": "packages/actionsLock",
+        "binaryPath": "bin/actionsLock",
+        "platforms": {
+          "win32-x64": {
+            "asset": "windows-amd64.exe",
+            "executable": "actions-lock.exe"
+          },
+          "win32-arm64": {
+            "asset": "windows-arm64.exe",
+            "executable": "actions-lock.exe"
+          },
+          "linux-x64": {
+            "asset": "linux-amd64",
+            "executable": "actions-lock"
+          },
+          "linux-arm64": {
+            "asset": "linux-arm64",
+            "executable": "actions-lock"
+          },
+          "darwin-x64": {
+            "asset": "darwin-amd64",
+            "executable": "actions-lock"
+          },
+          "darwin-arm64": {
+            "asset": "darwin-arm64",
+            "executable": "actions-lock"
+          }
+        }
+      }
+    },
+    "workspace.npm": {
+      "provider": "npm",
+      "options": {
+        "manifest": {
+          "name": "template-workspace-tools",
+          "private": true,
+          "dependencies": {
+            "@modelcontextprotocol/server": "2.4.0",
+            "@types/node": "24.10.1",
+            "ajv": "8.17.1",
+            "echarts": "6.1.0",
+            "jsonc-parser": "3.3.1",
+            "preflight": "https://codeload.github.com/Kooraseru-Hub/Preflight/tar.gz/a862ebdcb784a4e396224eb39c458ec7c864a4b1",
+            "typescript": "5.9.3",
+            "yaml": "2.8.1"
+          }
+        }
+      }
+    },
+    "tools.documentation": {
+      "provider": "git-source",
+      "options": {
+        "repository": "Kooraseru-Hub/Documentation",
+        "commit": "62d420f19c83fd07831bb5404240d230395b7e95",
+        "sourcePath": "package",
+        "packagePath": "packages/documentation",
+        "entry": "build/renderer/build.cjs"
+      }
+    },
+    "tools.organizationRules": {
+      "provider": "git-source",
+      "options": {
+        "repository": "Kooraseru-Hub/.github",
+        "commit": "976cef707cc59a4fb23f02d7159a7f1fd50826ca",
+        "sourcePath": "rules",
+        "packagePath": "packages/organization-rules"
+      }
+    },
+    "tools.ciPackages": {
+      "provider": "git-source",
+      "options": {
+        "repository": "Kooraseru-Hub/CI-Packages",
+        "commit": "e0824d21547f2a2583bef6c9251535e76d0faa9a",
+        "sourcePath": "packages",
+        "packagePath": "packages/ci-packages"
+      }
+    },
+    "tools.benchmarkTheme": {
+      "provider": "git-source",
+      "options": {
+        "repository": "Kooraseru-Hub/.github",
+        "commit": "c971ee6387c451fccd3fe01f062065f249d29291",
+        "sourcePath": "config",
+        "packagePath": "packages/benchmark-theme"
+      }
+    }
+  }
+}

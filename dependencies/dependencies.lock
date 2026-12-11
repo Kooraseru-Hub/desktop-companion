@@ -1,0 +1,374 @@
+{
+  "version": 2,
+  "entries": {
+    "luau.ruleLinter": {
+      "provider": "local",
+      "fingerprint": "38df318530f67ad4c04420f99114e432872b201f184f2a3c3c41317b6a48823e",
+      "resolution": null
+    },
+    "luau.lute": {
+      "provider": "github-release",
+      "fingerprint": "34cfe210b0b973862cd1ce8285d1fbcff54ad05bc926edf9f08b63a89604ab50",
+      "resolution": {
+        "version": "v1.0.1-nightly.20261104",
+        "platforms": {
+          "win32-x64": {
+            "asset": "lute-windows-x86_64.zip",
+            "url": "https://github.com/luau-lang/lute/releases/download/v1.0.1-nightly.20261104/lute-windows-x86_64.zip",
+            "digest": "sha256:ae92b5d2af1efb2e1405cab93169ffe3beefd9a5bc185c086ac3211a91f74727"
+          },
+          "win32-arm64": {
+            "asset": "lute-windows-x86_64.zip",
+            "url": "https://github.com/luau-lang/lute/releases/download/v1.0.1-nightly.20261104/lute-windows-x86_64.zip",
+            "digest": "sha256:ae92b5d2af1efb2e1405cab93169ffe3beefd9a5bc185c086ac3211a91f74727"
+          },
+          "linux-x64": {
+            "asset": "lute-linux-x86_64.zip",
+            "url": "https://github.com/luau-lang/lute/releases/download/v1.0.1-nightly.20261104/lute-linux-x86_64.zip",
+            "digest": "sha256:adfc6547080f79b9a0e9b88458564b197f82931ad0484f372cb7ad20f679e846"
+          },
+          "linux-arm64": {
+            "asset": "lute-linux-aarch64.zip",
+            "url": "https://github.com/luau-lang/lute/releases/download/v1.0.1-nightly.20261104/lute-linux-aarch64.zip",
+            "digest": "sha256:32659ec8cffaadf6a2d14ab39942bd6eb694990f455f793c212e974c8878f811"
+          },
+          "darwin-arm64": {
+            "asset": "lute-macos-aarch64.zip",
+            "url": "https://github.com/luau-lang/lute/releases/download/v1.0.1-nightly.20261104/lute-macos-aarch64.zip",
+            "digest": "sha256:d90f3d47876ec05d04c41d0c7371b5c587d1ba590e9cf7e7d517d438978745fb"
+          }
+        }
+      }
+    },
+    "tools.dependencyLoader": {
+      "provider": "local",
+      "fingerprint": "142a84230b46e08d798a03440a096daec836635b3de4d07c0d13993f7b54df0c",
+      "resolution": null
+    },
+    "tools.dataFormats": {
+      "provider": "local",
+      "fingerprint": "2c906504580562e394b12e3e8e1278e948291f64afdbcf769224b8ad09d09fa2",
+      "resolution": null
+    },
+    "tools.preflightChecker": {
+      "provider": "local",
+      "fingerprint": "70c4bb8e345f116de5a9eca6af9229f80e37ce6d3c2644b8b9960058d60fbcf9",
+      "resolution": null
+    },
+    "tools.editorIntegration": {
+      "provider": "local",
+      "fingerprint": "bd70e345a90be30b01c8b3c2b7da59edf7f9d51a9c9e6fa3e56efe5d61c1a1d3",
+      "resolution": null
+    },
+    "tools.workbenchBridgeClient": {
+      "provider": "local",
+      "fingerprint": "98b5c03643394928d98e0c1836d8469f33a65b26f854fc615a1673cdb6702cbd",
+      "resolution": null
+    },
+    "tools.pandoc": {
+      "provider": "github-release",
+      "fingerprint": "0e3fe578b9e56ca82814af94b60eeec380592ada39dacc2d893706bcfb2b67a3",
+      "resolution": {
+        "version": "3.13",
+        "platforms": {
+          "win32-x64": {
+            "asset": "pandoc-3.13-windows-x86_64.zip",
+            "url": "https://github.com/jgm/pandoc/releases/download/3.13/pandoc-3.13-windows-x86_64.zip",
+            "digest": "sha256:23e1f2e978a3df80db8bf65c9c59534f41a23140480cfb4f783a882ab7dc6a4e"
+          },
+          "win32-arm64": {
+            "asset": "pandoc-3.13-windows-x86_64.zip",
+            "url": "https://github.com/jgm/pandoc/releases/download/3.13/pandoc-3.13-windows-x86_64.zip",
+            "digest": "sha256:23e1f2e978a3df80db8bf65c9c59534f41a23140480cfb4f783a882ab7dc6a4e"
+          },
+          "linux-x64": {
+            "asset": "pandoc-3.13-linux-amd64.tar.gz",
+            "url": "https://github.com/jgm/pandoc/releases/download/3.13/pandoc-3.13-linux-amd64.tar.gz",
+            "digest": "sha256:38aa33b325a2bc96a4c39409631212db55702f564250bcdbead180b3bf646389"
+          },
+          "linux-arm64": {
+            "asset": "pandoc-3.13-linux-arm64.tar.gz",
+            "url": "https://github.com/jgm/pandoc/releases/download/3.13/pandoc-3.13-linux-arm64.tar.gz",
+            "digest": "sha256:21e1d4ba09bd0b334590d204580fd4f6629b21be4ab6a32b26cc98982e9e0c68"
+          },
+          "darwin-x64": {
+            "asset": "pandoc-3.13-x86_64-macOS.zip",
+            "url": "https://github.com/jgm/pandoc/releases/download/3.13/pandoc-3.13-x86_64-macOS.zip",
+            "digest": "sha256:1823278715aa405aaf21b59cde5dc789346aa8d4fc307467f9a9ee84162bedc5"
+          },
+          "darwin-arm64": {
+            "asset": "pandoc-3.13-arm64-macOS.zip",
+            "url": "https://github.com/jgm/pandoc/releases/download/3.13/pandoc-3.13-arm64-macOS.zip",
+            "digest": "sha256:f436d18bebbfb3ddd326597686dacab9fac5dc23bd060495020f35a28a43a7c3"
+          }
+        }
+      }
+    },
+    "tools.actionsLock": {
+      "provider": "github-release",
+      "fingerprint": "37e62866a1ef888fbec5aae6663f76a4021f274a25d4105a5f762395cea9180e",
+      "resolution": {
+        "version": "v0.4.1",
+        "platforms": {
+          "win32-x64": {
+            "asset": "windows-amd64.exe",
+            "url": "https://github.com/github/gh-actions-lock/releases/download/v0.4.1/windows-amd64.exe",
+            "digest": "sha256:d3582b58f907c145d673f5f31ebfa21a6570df04f3aca9cce667d129a3c607dc"
+          },
+          "win32-arm64": {
+            "asset": "windows-arm64.exe",
+            "url": "https://github.com/github/gh-actions-lock/releases/download/v0.4.1/windows-arm64.exe",
+            "digest": "sha256:6e769101eb05342b1e29585f39aa14b8a0be8cac8fe8cb9fd0b21177abe7294f"
+          },
+          "linux-x64": {
+            "asset": "linux-amd64",
+            "url": "https://github.com/github/gh-actions-lock/releases/download/v0.4.1/linux-amd64",
+            "digest": "sha256:39deb2fe714dbf74b073d8245fc7f3d50cd0eee18d5c0900e9e849ae933ae17e"
+          },
+          "linux-arm64": {
+            "asset": "linux-arm64",
+            "url": "https://github.com/github/gh-actions-lock/releases/download/v0.4.1/linux-arm64",
+            "digest": "sha256:aee61c993da36a5f09be2c77e6e4a1a22542a1b30ded4996bf8301c15dcf2b39"
+          },
+          "darwin-x64": {
+            "asset": "darwin-amd64",
+            "url": "https://github.com/github/gh-actions-lock/releases/download/v0.4.1/darwin-amd64",
+            "digest": "sha256:4ef64599440398999f184321d5237df131721434901ecaaf3da6aa018bdd1f8f"
+          },
+          "darwin-arm64": {
+            "asset": "darwin-arm64",
+            "url": "https://github.com/github/gh-actions-lock/releases/download/v0.4.1/darwin-arm64",
+            "digest": "sha256:f205ea5dbbda67165e08aab1fb6395290ca62f0a038bf27d4b684abd0816635c"
+          }
+        }
+      }
+    },
+    "workspace.npm": {
+      "provider": "npm",
+      "fingerprint": "d23064ef2124c80e2af685c029db0a2760f5a82180878ba047922f741db71396",
+      "resolution": {
+        "name": "template-workspace-tools",
+        "lockfileVersion": 3,
+        "requires": true,
+        "packages": {
+          "": {
+            "name": "template-workspace-tools",
+            "dependencies": {
+              "@modelcontextprotocol/server": "2.4.0",
+              "@types/node": "24.10.1",
+              "ajv": "8.17.1",
+              "echarts": "6.1.0",
+              "jsonc-parser": "3.3.1",
+              "preflight": "https://codeload.github.com/Kooraseru-Hub/Preflight/tar.gz/a862ebdcb784a4e396224eb39c458ec7c864a4b1",
+              "typescript": "5.9.3",
+              "yaml": "2.8.1"
+            }
+          },
+          "node_modules/@modelcontextprotocol/core": {
+            "version": "2.4.0",
+            "resolved": "https://registry.npmjs.org/@modelcontextprotocol/core/-/core-2.4.0.tgz",
+            "integrity": "sha512-z8QBKqdfXLPzkLQuG4xp8hrVEMm1PZ1IgxMN2sMbJiFiAKOWXnAzogXn2W4aqIBlP1ea6U5yiqVquvUNM1Cj6Q==",
+            "license": "Apache-2.0",
+            "dependencies": {
+              "zod": "^4.2.0"
+            },
+            "engines": {
+              "node": ">=20"
+            }
+          },
+          "node_modules/@modelcontextprotocol/server": {
+            "version": "2.4.0",
+            "resolved": "https://registry.npmjs.org/@modelcontextprotocol/server/-/server-2.4.0.tgz",
+            "integrity": "sha512-rgR9yxSaAJ+bcsi/XroT/S2AfPiIWloXAnrdfYSCms9ivVju0ishu/wW0J21Ho6+ZOR1r7RyeRbjiRuF87ix5Q==",
+            "license": "Apache-2.0",
+            "dependencies": {
+              "@modelcontextprotocol/core": "2.4.0",
+              "zod": "^4.2.0"
+            },
+            "engines": {
+              "node": ">=20"
+            }
+          },
+          "node_modules/@types/node": {
+            "version": "24.10.1",
+            "resolved": "https://registry.npmjs.org/@types/node/-/node-24.10.1.tgz",
+            "integrity": "sha512-GNWcUTRBgIRJD5zj+Tq0fKOJ5XZajIiBroOF0yvj2bSU1WvNdYS/dn9UxwsujGW4JX06dnHyjV2y9rRaybH0iQ==",
+            "license": "MIT",
+            "dependencies": {
+              "undici-types": "~7.16.0"
+            }
+          },
+          "node_modules/ajv": {
+            "version": "8.17.1",
+            "resolved": "https://registry.npmjs.org/ajv/-/ajv-8.17.1.tgz",
+            "integrity": "sha512-B/gBuNg5SiMTrPkC+A2+cW0RszwxYmn6VYxB/inlBStS5nx6xHIt/ehKRhIMhqusl7a8LjQoZnjCs5vhwxOQ1g==",
+            "license": "MIT",
+            "dependencies": {
+              "fast-deep-equal": "^3.1.3",
+              "fast-uri": "^3.0.1",
+              "json-schema-traverse": "^1.0.0",
+              "require-from-string": "^2.0.2"
+            },
+            "funding": {
+              "type": "github",
+              "url": "https://github.com/sponsors/epoberezkin"
+            }
+          },
+          "node_modules/echarts": {
+            "version": "6.1.0",
+            "resolved": "https://registry.npmjs.org/echarts/-/echarts-6.1.0.tgz",
+            "integrity": "sha512-q0yaFPggC9FUdsWH4blavRWFmxdrIodbkoKNAjJudAI6CA9gNPxHtV2RcZNEepZVlk4yvBYkOkbk6HIVpIyHZA==",
+            "license": "Apache-2.0",
+            "dependencies": {
+              "tslib": "2.3.0",
+              "zrender": "6.1.0"
+            }
+          },
+          "node_modules/fast-deep-equal": {
+            "version": "3.1.3",
+            "resolved": "https://registry.npmjs.org/fast-deep-equal/-/fast-deep-equal-3.1.3.tgz",
+            "integrity": "sha512-f3qQ9oQy9j2AhBe/H9VC91wLmKBCCU/gDOnKNAYG5hswO7BLKj09Hc5HYNz9cGI++xlpDCIgDaitVs03ATR84Q==",
+            "license": "MIT"
+          },
+          "node_modules/fast-uri": {
+            "version": "3.1.9",
+            "resolved": "https://registry.npmjs.org/fast-uri/-/fast-uri-3.1.9.tgz",
+            "integrity": "sha512-hS/0Wt3Ya043oKXs0sIxrMpKQITXhMLIrVAKKXi4gozGC9v7YRWVnXIZzjNPTO02M9BdxLCWqK1yRXgNziVyJQ==",
+            "funding": [
+              {
+                "type": "github",
+                "url": "https://github.com/sponsors/fastify"
+              },
+              {
+                "type": "opencollective",
+                "url": "https://opencollective.com/fastify"
+              }
+            ],
+            "license": "BSD-3-Clause"
+          },
+          "node_modules/json-schema-traverse": {
+            "version": "1.0.0",
+            "resolved": "https://registry.npmjs.org/json-schema-traverse/-/json-schema-traverse-1.0.0.tgz",
+            "integrity": "sha512-NM8/P9n3XjXhIZn1lLhkFaACTOURQXjWhV4BA/RnOv8xvgqtqpAX9IO4mRQxSx1Rlo4tqzeqb0sOlruaOy3dug==",
+            "license": "MIT"
+          },
+          "node_modules/jsonc-parser": {
+            "version": "3.3.1",
+            "resolved": "https://registry.npmjs.org/jsonc-parser/-/jsonc-parser-3.3.1.tgz",
+            "integrity": "sha512-HUgH65KyejrUFPvHFPbqOY0rsFip3Bo5wb4ngvdi1EpCYWUQDC5V+Y7mZws+DLkr4M//zQJoanu1SP+87Dv1oQ==",
+            "license": "MIT"
+          },
+          "node_modules/preflight": {
+            "version": "0.1.1",
+            "resolved": "https://codeload.github.com/Kooraseru-Hub/Preflight/tar.gz/a862ebdcb784a4e396224eb39c458ec7c864a4b1",
+            "integrity": "sha512-HwhgufZLnFkdqDWlTKoaZPu1+7JNaVhRw5OTVn83fAot0mkM5QbCg4SuIEVgcmCfyXbB4dE/c1/MQy2lnFwC+g==",
+            "license": "ISC",
+            "bin": {
+              "preflight": "bin/preflight.js"
+            },
+            "engines": {
+              "node": ">=22"
+            }
+          },
+          "node_modules/require-from-string": {
+            "version": "2.0.2",
+            "resolved": "https://registry.npmjs.org/require-from-string/-/require-from-string-2.0.2.tgz",
+            "integrity": "sha512-Xf0nWe6RseziFMu+Ap9biiUbmplq6S9/p+7w7YXP/JBHhrUDDUhwa+vANyubuqfZWTveU//DYVGsDG7RKL/vEw==",
+            "license": "MIT",
+            "engines": {
+              "node": ">=0.10.0"
+            }
+          },
+          "node_modules/tslib": {
+            "version": "2.3.0",
+            "resolved": "https://registry.npmjs.org/tslib/-/tslib-2.3.0.tgz",
+            "integrity": "sha512-N82ooyxVNm6h1riLCoyS9e3fuJ3AMG2zIZs2Gd1ATcSFjSA23Q0fzjjZeh0jbJvWVDZ0cJT8yaNNaaXHzueNjg==",
+            "license": "0BSD"
+          },
+          "node_modules/typescript": {
+            "version": "5.9.3",
+            "resolved": "https://registry.npmjs.org/typescript/-/typescript-5.9.3.tgz",
+            "integrity": "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==",
+            "license": "Apache-2.0",
+            "bin": {
+              "tsc": "./bin/tsc",
+              "tsserver": "./bin/tsserver"
+            },
+            "engines": {
+              "node": ">=14.17"
+            }
+          },
+          "node_modules/undici-types": {
+            "version": "7.16.0",
+            "resolved": "https://registry.npmjs.org/undici-types/-/undici-types-7.16.0.tgz",
+            "integrity": "sha512-Zz+aZWSj8LE6zoxD+xrjh4VfkIG8Ya6LvYkZqtUQGJPZjYl53ypCaUwWqo7eI0x66KBGeRo+mlBEkMSeSZ38Nw=="
+          },
+          "node_modules/yaml": {
+            "version": "2.8.1",
+            "resolved": "https://registry.npmjs.org/yaml/-/yaml-2.8.1.tgz",
+            "integrity": "sha512-lcYcMxX2PO9XMGvAJkJ3OsNMw+/7FKes7/hgerGUYWIoWu5j/+YQqcZr5JnPZWzOsEBgMbSbiSTn/dv/69Mkpw==",
+            "bin": "./bin.mjs",
+            "license": "ISC",
+            "engines": {
+              "node": ">= 14.6"
+            }
+          },
+          "node_modules/zod": {
+            "version": "4.6.7",
+            "resolved": "https://registry.npmjs.org/zod/-/zod-4.6.7.tgz",
+            "integrity": "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==",
+            "license": "MIT",
+            "funding": {
+              "url": "https://github.com/sponsors/colinhacks"
+            }
+          },
+          "node_modules/zrender": {
+            "version": "6.1.0",
+            "resolved": "https://registry.npmjs.org/zrender/-/zrender-6.1.0.tgz",
+            "integrity": "sha512-oEGMDB6pOP2S6OwRR4PdVv610zrjnA3Bh+JnSG12fYJlBKjtNAoEb5fSUoCOOINlH96I2fU38/A2UpRKs67xYQ==",
+            "license": "BSD-3-Clause",
+            "dependencies": {
+              "tslib": "2.3.0"
+            }
+          }
+        }
+      }
+    },
+    "tools.documentation": {
+      "provider": "git-source",
+      "fingerprint": "5787a6286875adb7293a76f3f2fcc7dcd5cc681a4dc36c87d5110e9e56875b80",
+      "resolution": {
+        "repository": "Kooraseru-Hub/Documentation",
+        "commit": "62d420f19c83fd07831bb5404240d230395b7e95",
+        "sourcePath": "package"
+      }
+    },
+    "tools.organizationRules": {
+      "provider": "git-source",
+      "fingerprint": "72d3b4df2ce62cd8b7749bb39f67019e2f03f8c47598a13c69b3c85f952e33e4",
+      "resolution": {
+        "repository": "Kooraseru-Hub/.github",
+        "commit": "976cef707cc59a4fb23f02d7159a7f1fd50826ca",
+        "sourcePath": "rules"
+      }
+    },
+    "tools.ciPackages": {
+      "provider": "git-source",
+      "fingerprint": "1d6a67c876482ec0b82c0529ae5451a3fc9d7756949fc9c3b96334eb719421d4",
+      "resolution": {
+        "repository": "Kooraseru-Hub/CI-Packages",
+        "commit": "e0824d21547f2a2583bef6c9251535e76d0faa9a",
+        "sourcePath": "packages"
+      }
+    },
+    "tools.benchmarkTheme": {
+      "provider": "git-source",
+      "fingerprint": "a3b2bbc77228db1cd0fd4b2f127282c414c0186f6eb668a7cc0971dbfcfcde9b",
+      "resolution": {
+        "repository": "Kooraseru-Hub/.github",
+        "commit": "c971ee6387c451fccd3fe01f062065f249d29291",
+        "sourcePath": "config"
+      }
+    }
+  }
+}

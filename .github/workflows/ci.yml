@@ -1,168 +1,97 @@
-name: CI
-run-name: "CI / PR #${{ github.event.pull_request.number }} / ${{ github.event.action }}"
-
-# Only trusted source-controller code receives check-writing rights. The
-# submitted PR code runs in separate jobs with read-only credentials.
+name: Pull Request
+run-name: "PR #${{ github.event.pull_request.number }} · ${{ github.event.action }}"
 on:
-  pull_request_target:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, closed]
     branches: [source]
-    types: [opened, synchronize, reopened, ready_for_review, edited]
-
 permissions:
   contents: read
-  actions: read
-  pull-requests: read
-
+concurrency:
+  group: ci-validation-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  preflight:
-    uses: ./.github/workflows/verification.yml
-    permissions:
-      contents: read
-
-  native-compat:
-    name: Compatibility / ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    permissions:
-      contents: read
+  closure:
+    if: github.event.action == 'closed'
+    name: Record pull request closure
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - uses: ./.github/actions/setup-lune
-      - name: Native primitive compatibility
-        shell: bash
-        run: bash ci/run.sh native-compat
-
+      - run: echo 'Pull request closed. The trusted preview workflow verifies its identity.'
+  policy:
+    if: github.event.action != 'closed'
+    uses: Kooraseru-Hub/.github/.github/workflows/lock-review.yml@aa29c75e6d52fd6a75e7fc79b9d98e2f2d585ae8
+    permissions:
+      contents: read
   validate:
-    name: Trusted / PR plan and checks
+    if: github.event.action != 'closed'
+    name: Validate
+    uses: ./.github/workflows/validate.yml
     permissions:
-      contents: write # Draft staging releases require write access to read.
-      actions: read
-      pull-requests: read
+      contents: read
+  build:
+    if: github.event.action != 'closed'
+    name: Build
+    uses: ./.github/workflows/build.yml
+    permissions:
+      contents: read
+  warnings:
+    name: Code Warnings
+    if: ${{ always() && github.event.action != 'closed' }}
+    needs: validate
     runs-on: ubuntu-latest
-    outputs:
-      tested_sha: ${{ steps.authority.outputs.tested_sha }}
-      operation: ${{ steps.dispatch.outputs.operation }}
-      ignore_validation: ${{ steps.dispatch.outputs.ignore_validation }}
-      ignore_coverage: ${{ steps.dispatch.outputs.ignore_coverage }}
-      pr: ${{ steps.dispatch.outputs.pr }}
-      diagnostic: ${{ steps.dispatch.outputs.diagnostic }}
-      runner: ${{ steps.context.outputs.runner }}
-      build_matrix: ${{ steps.context.outputs.build_matrix }}
-      rust: ${{ steps.context.outputs.rust }}
-      cmake: ${{ steps.context.outputs.cmake }}
-      rust_version: ${{ steps.context.outputs.rust_version }}
-      cmake_version: ${{ steps.context.outputs.cmake_version }}
-      repository: ${{ steps.context.outputs.repository }}
-      pages: ${{ steps.context.outputs.pages }}
-      release: ${{ steps.context.outputs.release }}
-      images: ${{ steps.context.outputs.images }}
-      publish_repository: ${{ steps.context.outputs.publish_repository }}
-      publish_pages: ${{ steps.context.outputs.publish_pages }}
-      publish_release: ${{ steps.context.outputs.publish_release }}
-      image_matrix: ${{ steps.context.outputs.image_matrix }}
-      release_matrix: ${{ steps.context.outputs.release_matrix }}
-      build_requested: ${{ steps.context.outputs.build_requested }}
-      receipt_ready: ${{ steps.context.outputs.receipt_ready }}
-      accepted_available: ${{ steps.context.outputs.accepted_available }}
-      local_execution: ${{ steps.context.outputs.local_execution }}
+    timeout-minutes: 5
+    permissions: {}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: ./.github/actions/setup-lune
-      - uses: ./.github/actions/setup-github
-      - name: Resolve operation and administrator controls
-        id: dispatch
+      - name: Require zero source warnings
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash ci/run.sh integration-dispatch
-      - name: Resolve execution authority and tested commit
-        id: authority
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash ci/run.sh receipts authorize
-      - id: context
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash ci/run.sh access-resolve
-      - name: Validate / Selected checks
-        id: checks
-        continue-on-error: ${{ steps.dispatch.outputs.ignore_validation == 'true' }}
-        run: bash ci/run.sh validate
-      - name: Evidence / Store validation results
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: validation-evidence
-          path: build/results/evidence/validation
-          if-no-files-found: warn
-      - uses: actions/upload-artifact@v7
-        with:
-          name: release-plan
-          path: build/temp/work/releases/plan.json
-          if-no-files-found: error
-      - name: Transfer verified accepted distributions
-        if: steps.context.outputs.accepted_available == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: accepted-distributions
-          path: build/temp/staging/accepted-distributions
-          include-hidden-files: true
-          if-no-files-found: error
-      - name: Transfer verified accepted logs
-        if: steps.context.outputs.accepted_available == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: accepted-logs
-          path: build/results/evidence/accepted-logs
-          if-no-files-found: error
-
-
-  gate:
-    # Preserve this exact required check identity.
-    if: ${{ always() }}
-    needs: [preflight, native-compat, validate]
+          CODE_WARNINGS: ${{ needs.validate.outputs.code_warnings }}
+          RULE_WARNINGS: ${{ needs.validate.outputs.rule_warnings }}
+        run: |
+          if [[ ! "$CODE_WARNINGS" =~ ^[0-9]+$ || ! "$RULE_WARNINGS" =~ ^[0-9]+$ ]]; then
+            echo "::error::Completed code review and rules audit reports are required."
+            exit 1
+          fi
+          printf 'Code review warnings: %s\nRules audit warnings: %s\n' "$CODE_WARNINGS" "$RULE_WARNINGS"
+          if [[ "$CODE_WARNINGS" != 0 || "$RULE_WARNINGS" != 0 ]]; then
+            echo "::error::Resolve source warnings before merging. See the Code Review and Rules Audit reports."
+            exit 1
+          fi
+  required:
+    name: CI Required
+    if: ${{ always() && github.event.action != 'closed' }}
+    needs: [policy, validate, build]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       actions: read
-      pull-requests: read
-      checks: write
     steps:
-      - uses: actions/checkout@v7
+      - name: check required results
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: jq -e 'keys == ["build", "policy", "validate"] and all(.[]; .result == "success" and .outputs.verified == "true")' <<< "$RESULTS"
+  report:
+    name: execution report
+    needs: [validate, build, required]
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: source
           persist-credentials: false
-      - uses: ./.github/actions/setup-lune
-      - uses: ./.github/actions/setup-github
-      - name: Require all independent checks
-        env:
-          CHECKS: '${{ needs.preflight.result }}'
-          COMPAT: '${{ needs.native-compat.result }}'
-          TRUSTED: '${{ needs.validate.result }}'
-        shell: bash
-        run: |
-          set -euo pipefail
-          printf 'Preflight: %s\nCompatibility: %s\nTrusted plan: %s\n' "$CHECKS" "$COMPAT" "$TRUSTED"
-          [[ "$CHECKS" == success && "$COMPAT" == success && "$TRUSTED" == success ]] || {
-            echo "::error::Required independent validation failed or did not execute"
-            exit 1
-          }
-      - uses: actions/download-artifact@v8
-        if: needs.validate.result == 'success'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          name: release-plan
-          path: build/temp/work/releases
-      - name: Verify administrator-accepted PR evidence
-        if: needs.validate.result == 'success' && needs.preflight.result == 'success' && needs.native-compat.result == 'success'
+          node-version: '24'
+      - name: load shared reporting package
+        run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages
+      - name: render execution report
         env:
+          REPORT_RESULTS: ${{ toJSON(needs) }}
+          REPORT_CONFIG: config/reports/ci.json
           GH_TOKEN: ${{ github.token }}
-        run: bash ci/run.sh receipts verify-pr
+        run: node .github/components/quality/reporting/execution.cjs

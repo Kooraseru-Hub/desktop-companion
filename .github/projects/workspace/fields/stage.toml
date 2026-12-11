@@ -1,3 +1,0 @@
-name = "Stage"
-type = "single_select"
-options = ["Inbox", "Planned", "In Progress", "Blocked", "Done"]

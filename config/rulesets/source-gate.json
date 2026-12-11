@@ -1,0 +1,48 @@
+{
+  "ruleset": {
+    "name": "Source requires pull requests and CI",
+    "target": "branch",
+    "enforcement": "active",
+    "include": [
+      "refs/heads/source"
+    ],
+    "exclude": []
+  },
+  "bypass_actors": [
+    {
+      "actor_id": 5,
+      "actor_type": "RepositoryRole",
+      "bypass_mode": "always"
+    }
+  ],
+  "rules": [
+    {
+      "type": "deletion"
+    },
+    {
+      "type": "non_fast_forward"
+    },
+    {
+      "type": "pull_request",
+      "parameters": {
+        "dismiss_stale_reviews_on_push": false,
+        "require_code_owner_review": false,
+        "required_approving_review_count": 0,
+        "required_review_thread_resolution": false,
+        "require_last_push_approval": false
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": false,
+        "required_status_checks": [
+          {
+            "context": "CI Required",
+            "integration_id": 15368
+          }
+        ]
+      }
+    }
+  ]
+}
