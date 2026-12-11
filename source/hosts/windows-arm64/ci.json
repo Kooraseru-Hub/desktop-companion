@@ -2,7 +2,6 @@
   "version": 1,
   "policy": "hosts/windows/targets/aarch64/build.toml",
   "target": "windows-aarch64",
-  "requiresLune": true,
   "prepare": [
     "node",
     "source/packaging/windows-prepare.cjs"

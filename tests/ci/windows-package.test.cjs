@@ -77,3 +77,20 @@ test("package provenance binds the release to its exact source revision and nati
   assert.throws(() => verifyProvenance(directory, "aarch64", "b".repeat(40)), /revision does not match/);
   assert.throws(() => verifyProvenance(directory, "x86_64", revision), /windows-arm64/);
 });
+
+test("GPU counter reports retain true zeroes and reject unavailable counters", () => {
+  const { summarizeGpu } = require("../../source/packaging/benchmark-windows.cjs");
+  const gpu_samples = [0, 10, 20].map(percent => ({ engines: [{ percent }, { percent: 0 }] }));
+  assert.deepEqual(summarizeGpu({ gpu_requested: true, gpu_samples }), { samples: 3, mean_busiest_engine_percent: 10, peak_busiest_engine_percent: 20 });
+  assert.throws(() => summarizeGpu({ gpu_requested: true, gpu_error: "unsupported", gpu_samples: [] }), /unavailable/);
+});
+test("soak reports compare robust early and late medians without claiming a leak", () => {
+  const { summarizeSoak } = require("../../source/packaging/benchmark-windows.cjs");
+  const series = Array.from({ length: 121 }, (_, i) => ({
+    elapsed_ms: i * 1000, working_set_bytes: 1000 + i, private_bytes: 500 + i,
+  }));
+  const result = summarizeSoak({ series }, 120);
+  assert.ok(result.private_bytes.change > 0);
+  assert.equal(result.private_bytes.change, result.working_set_bytes.change);
+  assert.throws(() => summarizeSoak({ series: [] }, 120), /insufficient/);
+});

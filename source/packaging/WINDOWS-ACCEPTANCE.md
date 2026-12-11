@@ -38,7 +38,23 @@ captures actual rendered frames, collects process telemetry, and saves raw
 profiles and screenshots. It rejects missing frames and insufficient samples.
 CPU percentage is measured in one-core equivalents; memory peaks are sampled,
 not OS-wide or guaranteed absolute peaks. Capture FPS and intervals are not GPU
-hardware timing; GPU counters and long-running leak tests remain separate work.
+hardware timing; GPU hardware execution time is not inferred from capture intervals.
+Use the separate GPU counter scenario to sample the busiest per-process
+Windows GPU engine, and the soak scenario to compare early and late memory
+medians. Unsupported GPU counters fail explicitly; zero counters are retained
+in raw evidence rather than invented. These samples are not a whole-device
+GPU percentage, and memory growth alone is not a leak verdict.
+
+```bash
+node source/packaging/benchmark-windows.cjs build/native-package build/desktop-profile-gpu "$(git rev-parse HEAD)" gpu 5 30
+node source/packaging/benchmark-windows.cjs build/native-package build/desktop-profile-soak "$(git rev-parse HEAD)" soak 1 900
+bash .github/components/quality/benchmark/render.sh build/desktop-profile-soak full
+```
+
+Soak runs retain the full timestamped process series; they use a 30-second
+warmup and 120–1800 second measured sessions. The normal five-trial harness
+covers repeated fresh model loads. Repeated replacement in a single running
+desktop session is still a separate interactive acceptance check.
 
 The local result uses a numeric **local** run identifier solely for the existing
 renderer. It is not an Actions run or a trusted paired comparison. Keep

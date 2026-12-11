@@ -369,6 +369,15 @@
         "commit": "c971ee6387c451fccd3fe01f062065f249d29291",
         "sourcePath": "config"
       }
+    },
+    "tools.nativeCi": {
+      "provider": "git-source",
+      "fingerprint": "e64d82458e2bda7ab75f0e51b23165944bfb923f363782f59824fbdcd6cb8192",
+      "resolution": {
+        "repository": "Kooraseru-Hub/CI-Packages",
+        "commit": "8d03949fc4ef36a59de28833a9c557a07c2285aa",
+        "sourcePath": "packages/native"
+      }
     }
   }
 }

@@ -6,7 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { performance } = require("node:perf_hooks");
-const { matrix } = require("./hosts.cjs");
+const { matrix } = require("./native-contract.cjs");
 
 function run(operation, root = path.resolve(__dirname, "../../../.."), environment = process.env) {
   assert.ok(["prepare", "build", "test"].includes(operation), "unknown native operation");
@@ -36,9 +36,7 @@ function run(operation, root = path.resolve(__dirname, "../../../.."), environme
     fs.mkdirSync(output, { recursive: true });
     fs.writeFileSync(path.join(output, "native-build.json"), JSON.stringify({
       version: 1, target: host.id, started, elapsedMs: performance.now() - start,
-      cacheExactHit: environment.CI_NATIVE_CACHE_HIT === "true",
-      cacheRestored: Boolean(environment.CI_NATIVE_CACHE_MATCHED_KEY),
-      cacheMatchedKey: environment.CI_NATIVE_CACHE_MATCHED_KEY || null,
+      ...require(path.join(root, "dependencies/managed/packages/native-ci/cache.cjs")).cacheState(environment.CI_NATIVE_CACHE_HIT, environment.CI_NATIVE_CACHE_MATCHED_KEY),
       runnerImage: environment.NATIVE_RUNNER_IMAGE || null,
       revision: environment.GITHUB_SHA || null, status: result.status, signal: result.signal,
       workers: environment.CARGO_BUILD_JOBS ? Number(environment.CARGO_BUILD_JOBS) : null,

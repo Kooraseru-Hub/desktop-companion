@@ -218,6 +218,15 @@
         "sourcePath": "config",
         "packagePath": "packages/benchmark-theme"
       }
+    },
+    "tools.nativeCi": {
+      "provider": "git-source",
+      "options": {
+        "repository": "Kooraseru-Hub/CI-Packages",
+        "commit": "8d03949fc4ef36a59de28833a9c557a07c2285aa",
+        "sourcePath": "packages/native",
+        "packagePath": "packages/native-ci"
+      }
     }
   }
 }

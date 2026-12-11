@@ -3,7 +3,6 @@
   "policy": "hosts/windows/targets/x86_64/build.toml",
   "target": "windows-x86_64",
   "runnerVariable": "WINDOWS_11_X64_RUNNER",
-  "requiresLune": true,
   "prepare": [
     "node",
     "source/packaging/windows-prepare.cjs"

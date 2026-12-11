@@ -33,6 +33,9 @@ jobs:
       - id: hosts
         run: |
           set -euo pipefail
+          if compgen -G 'source/hosts/*/ci.json' > /dev/null; then
+            node dependencies/packages/core/dependencyLoader/index.ts --only tools.nativeCi >&2
+          fi
           hosts="$(node .github/components/quality/workflows/hosts.cjs)"
           has_hosts="$(jq 'length > 0' <<< "$hosts")"
           if [[ "$has_hosts" == false ]]; then
@@ -62,11 +65,9 @@ jobs:
         with:
           node-version: '24'
           architecture: ${{ matrix.host.node_arch }}
-      - name: Generate workspace aliases
-        if: matrix.host.id != 'hostless' && matrix.host.requires_lune
-        run: node dependencies/packages/core/dependencyLoader/index.ts --bridges-only
-      - uses: ./.github/actions/setup-lune
-        if: matrix.host.id != 'hostless' && matrix.host.requires_lune
+      - name: Load native compilation primitives
+        if: matrix.host.id != 'hostless'
+        run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.nativeCi
       - name: Prepare declared native host
         if: matrix.host.id != 'hostless'
         env:
@@ -130,6 +131,9 @@ jobs:
         with:
           node-version: '24'
           architecture: ${{ matrix.host.node_arch }}
+      - name: Load native compilation primitives
+        if: matrix.host.id != 'hostless'
+        run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.nativeCi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         if: matrix.host.id != 'hostless'
         with:
