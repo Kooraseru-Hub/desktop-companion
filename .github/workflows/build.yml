@@ -57,6 +57,14 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: matrix.host.id != 'hostless'
+        with:
+          node-version: '24'
+          architecture: ${{ matrix.host.architecture == 'aarch64' && 'arm64' || 'x64' }}
+      - name: Generate workspace aliases
+        if: matrix.host.id != 'hostless'
+        run: node dependencies/packages/core/dependencyLoader/index.ts --bridges-only
       - uses: ./.github/actions/setup-lune
         if: matrix.host.id != 'hostless'
       - name: Set up native Rust

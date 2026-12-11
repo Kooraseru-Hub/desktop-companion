@@ -69,6 +69,10 @@ function reportProgress(
 }
 
 export async function main(args: string[], workspace = root): Promise<number> {
+	if (args.length === 1 && args[0] === "--bridges-only") {
+		generateBridges(workspace);
+		return 0;
+	}
 	const only = args[0] === "--only" ? args[1]?.split(",") : undefined;
 	if (args[0] === "--only") {
 		if (!only?.every(Boolean) || (args.length !== 2 && args[2] !== "--exec")) {
@@ -79,7 +83,7 @@ export async function main(args: string[], workspace = root): Promise<number> {
 	const update = args.length === 1 && args[0] === "--update-lock";
 	const requested = args[0] === "--exec" ? args[1] : undefined;
 	if (args.length && !update && !requested) {
-		throw new Error("Usage: dependency-loader [--update-lock | --exec ID [arguments...]]");
+		throw new Error("Usage: dependency-loader [--bridges-only | --update-lock | --exec ID [arguments...]]");
 	}
 	await migrateLayout(workspace);
 	const generated = contained(workspace, "dependencies/managed");
