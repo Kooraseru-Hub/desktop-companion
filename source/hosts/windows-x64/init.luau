@@ -1,3 +1,4 @@
+-- source/hosts/windows-x64/init.luau
 --!strict
 
-return require("../windows")
+return require("@workspace/source/hosts/windows")

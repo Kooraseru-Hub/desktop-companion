@@ -23,13 +23,18 @@ export type Execution = { ok: boolean, code: number, stdout: string, stderr: str
 type Span = { is_primary: boolean, file_name: string, line_start: number, column_start: number }
 type Diagnostic = { level: string, message: string, spans: { Span } }
 type Event = { reason: string?, manifest_path: string?, message: Diagnostic? }
+type Artifact = { reason: string?, executable: string?, target: { name: string, kind: { string } }? }
+type Package = { edition: string, ["default-run"]: string }
 
 --# Helpers
 
+--- Decode one Cargo JSON diagnostic record.
 local function decodeEvent(line: string): Event
-	return Serde.decode("json", line) :: Event
+	local decode: (Serde.Format, string) -> Event = Serde.decode
+	return decode("json", line)
 end
 
+--- Resolve Cargo spans relative to the crate manifest and normalize Windows paths.
 local function sourcePath(value: string, manifest: string?): string
 	local path = value:gsub("\\", "/")
 	if path:sub(1, 4) == "//?/" then
@@ -44,25 +49,37 @@ local function sourcePath(value: string, manifest: string?): string
 	return path
 end
 
+--- Read application identity and Rust edition from the workspace manifest.
+local function packageFields()
+	local decode: (Serde.Format, string) -> { package: Package } = Serde.decode
+	local manifest = decode("toml", Fs.readFile("source/cargo/Cargo.toml"))
+	assert(type(manifest.package) == "table", "missing Cargo package")
+	return manifest.package
+end
+
 --# Functions
 
 -- Test compilation and all-target Clippy already establish compiler checking.
 -- Distribution compilation has its own target directory and can run alongside them.
 -- Always join both branches, including on failure, before the caller handles artifacts.
+--- Run format, tests, Clippy, and the build. Join both release branches before returning.
 function CargoChecks.Pipeline(development: boolean?, execute: (Operation, boolean) -> ())
 	execute("format", false)
+
 	local function verify()
-		for _, operation in { "test", "clippy" } do
-			execute(operation :: Operation, false)
-		end
+		execute("test", false)
+		execute("clippy", false)
 	end
+
 	if development then
 		verify()
 		execute("build", false)
 		return
 	end
+
 	local pending = 2
 	local errors: { string } = {}
+
 	local function branch(name: string, operation: () -> ())
 		Task.spawn(function()
 			print(`Rust / {name} started`)
@@ -74,6 +91,7 @@ function CargoChecks.Pipeline(development: boolean?, execute: (Operation, boolea
 			pending -= 1
 		end)
 	end
+
 	branch("release", function()
 		execute("build", true)
 	end)
@@ -85,9 +103,11 @@ function CargoChecks.Pipeline(development: boolean?, execute: (Operation, boolea
 end
 
 -- Retain Cargo's original diagnostic payload, including every span and compiler code.
+--- Convert Cargo and rustfmt output to findings while preserving diagnostic spans.
 function CargoChecks.Findings(stdout: string, stderr: string): { Report.Finding }
 	local findings: { Report.Finding } = {}
 	local seen: { [string]: boolean } = {}
+
 	for line in stdout:gmatch("[^\r\n]+") do
 		local ok, event = pcall(decodeEvent, line)
 		if ok and type(event) == "table" and event.reason == "compiler-message" then
@@ -99,12 +119,14 @@ function CargoChecks.Findings(stdout: string, stderr: string): { Report.Finding 
 			end
 			seen[identity] = true
 			local primary = nil
+
 			for _, span in diagnostic.spans or {} do
 				if span.is_primary then
 					primary = span
 					break
 				end
 			end
+
 			table.insert(findings, {
 				severity = if diagnostic.level == "error"
 					then "error"
@@ -118,6 +140,7 @@ function CargoChecks.Findings(stdout: string, stderr: string): { Report.Finding 
 			})
 		end
 	end
+
 	for path, line in (stdout .. "\n" .. stderr):gmatch("Diff in ([^\r\n]-):(%d+):") do
 		table.insert(findings, {
 			severity = "error",
@@ -129,61 +152,64 @@ function CargoChecks.Findings(stdout: string, stderr: string): { Report.Finding 
 	return findings
 end
 
--- The manifest owns application identity and language edition.
-local function packageFields(): { [string]: unknown }
-	local manifest = Serde.decode("toml", Fs.readFile("source/cargo/Cargo.toml")) :: { package: { [string]: unknown } }
-	assert(type(manifest.package) == "table", "missing Cargo package")
-	return manifest.package
-end
-
+--- Return the default executable name declared by Cargo.
 function CargoChecks.Application(): string
 	return Shape.Text(packageFields()["default-run"], "Cargo default-run application")
 end
 
 -- Cargo reports the actual output path; callers must not reconstruct cache layout.
+--- Read the single expected executable path from Cargo artifact events.
 function CargoChecks.Executable(stdout: string, application: string): string
 	local selected: string? = nil
+	local decode: (Serde.Format, string) -> Artifact = Serde.decode
+
 	for line in stdout:gmatch("[^\r\n]+") do
-		local ok, raw = pcall(Serde.decode, "json", line)
+		local ok, raw = pcall(decode, "json", line)
 		if not ok or type(raw) ~= "table" then
 			continue
 		end
-		local artifact = raw :: { reason: string?, executable: string?, target: { name: string, kind: { string } }? }
-		local target = artifact.target
+		local executable = raw.executable
+		local target = raw.target
 		if
-			artifact.reason ~= "compiler-artifact"
-			or not artifact.executable
-			or not target
+			raw.reason ~= "compiler-artifact"
+			or type(executable) ~= "string"
+			or type(target) ~= "table"
 			or target.name ~= application
+			or type(target.kind) ~= "table"
 			or not table.find(target.kind, "bin")
 		then
 			continue
 		end
-		assert(not selected or selected == artifact.executable, "ambiguous application artifacts")
-		selected = artifact.executable
+		assert(not selected or selected == executable, "ambiguous application artifacts")
+		selected = executable
 	end
 	return assert(selected, `Cargo did not report an executable for {application}`)
 end
 
 -- Full native builds and selected checks share the same command definitions and compiler cache.
+--- Build the locked Cargo command line for the requested verification or build.
 function CargoChecks.Arguments(operation: Operation, releaseTarget: string?, diagnostics: boolean?): { string }
 	local arguments = { "--config", "source/cargo/config.toml" }
 	table.insert(arguments, if operation == "format" then "fmt" else operation)
 	table.insert(arguments, "--manifest-path")
 	table.insert(arguments, "source/cargo/Cargo.toml")
+
 	if operation == "format" then
 		for _, argument in { "--all", "--check" } do
 			table.insert(arguments, argument)
 		end
 		return arguments
 	end
+
 	table.insert(arguments, "--locked")
+
 	if operation == "build" then
 		table.insert(arguments, "--bin")
 		table.insert(arguments, CargoChecks.Application())
 	else
 		table.insert(arguments, "--workspace")
 	end
+
 	if operation == "clippy" then
 		table.insert(arguments, "--all-targets")
 	end
@@ -194,12 +220,14 @@ function CargoChecks.Arguments(operation: Operation, releaseTarget: string?, dia
 	if releaseTarget and operation == "build" then
 		table.insert(arguments, "--release")
 	end
+
 	if diagnostics then
 		table.insert(
 			arguments,
 			if operation == "build" then "--message-format=json-render-diagnostics" else "--message-format=json"
 		)
 	end
+
 	if operation == "clippy" then
 		for _, argument in { "--", "-D", "warnings" } do
 			table.insert(arguments, argument)
@@ -209,14 +237,17 @@ function CargoChecks.Arguments(operation: Operation, releaseTarget: string?, dia
 end
 
 -- Generated runtime includes are invisible to cargo fmt's static module traversal.
+--- Include discovered platform runtime modules in rustfmt checks.
 function CargoChecks.RuntimeArguments(files: { string }): { string }
 	local arguments = { "--edition", Shape.Text(packageFields().edition, "Rust edition"), "--check" }
 	local roots = {}
+
 	for _, path in files do
 		if path:match("^hosts/[^/]+/runtime/mod%.rs$") then
 			table.insert(roots, path)
 		end
 	end
+
 	table.sort(roots)
 	for _, path in roots do
 		table.insert(arguments, path)
@@ -224,6 +255,7 @@ function CargoChecks.RuntimeArguments(files: { string }): { string }
 	return arguments
 end
 
+--- Run Cargo and collect diagnostics and the selected executable when available.
 function CargoChecks.Execute(
 	operation: Operation,
 	environment: { [string]: string }?,
@@ -265,6 +297,7 @@ function CargoChecks.Execute(
 end
 
 -- A process may be emulated; native compilation follows the installed compiler's host architecture.
+--- Read the compiler host architecture, falling back to Lune's process architecture.
 function CargoChecks.Architecture(): string
 	local ok, result = pcall(Process.exec, "rustc", { "-vV" }, nil)
 	if ok and result.ok then
@@ -277,10 +310,10 @@ function CargoChecks.Architecture(): string
 end
 
 -- Language metadata and interpretation belong to the language provider, not the preflight dispatcher.
+--- Register each Cargo operation with its diagnostics and execution contract.
 function CargoChecks.Checks(execute: (Operation) -> Execution): { PreflightChecks.Check }
 	local checks: { PreflightChecks.Check } = {}
-	local operations: { Operation } = { "format", "check", "test", "clippy" }
-	for _, operation in operations do
+	local function register(operation: Operation)
 		local id = `rust.{operation}`
 		local kind = if operation == "format" then "static" elseif operation == "test" then "test" else "compiler"
 		table.insert(checks, {
@@ -326,9 +359,15 @@ function CargoChecks.Checks(execute: (Operation) -> Execution): { PreflightCheck
 			end,
 		})
 	end
+
 	for _, check in Registrations.Read("source/cargo/tests") do
 		table.insert(checks, PreflightChecks.Registered(check))
 	end
+	register("format")
+	register("check")
+	register("test")
+	register("clippy")
+
 	return checks
 end
 

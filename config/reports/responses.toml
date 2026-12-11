@@ -51,4 +51,3 @@ label = "Repository"
 target = "repository_url"
 logo = "github"
 color = "info"
-

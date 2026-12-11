@@ -11,10 +11,13 @@ local Resources = require("../resources")
 
 --# Types
 
+type Manifest = { defaults: { [string]: string }, files: { [string]: { sha256: string } } }
+type ResourceCase = { name: string, files: { string }, defaults: { [string]: string } }
 type Input = { files: { string }, defaults: { [string]: string }?, valid: boolean? }
 
 --# Helpers
 
+--- Verify that invalid resource updates preserve the staged package and its manifest.
 local function preservesBaseline(input: Input): boolean
 
 	local root = "build/temp/tests/source-resources"
@@ -30,11 +33,11 @@ local function preservesBaseline(input: Input): boolean
 		'[resources]\nfiles=["assets/idle.vrma"]\n[resources.defaults]\nidle="assets/idle.vrma"\n'
 	)
 	local destination = root .. "/distribution/resources"
+	local decodeManifest: (Serde.Format, string) -> Manifest = Serde.decode
 	local success, failure = pcall(function()
 		Resources.Stage(root, destination)
 		local expected = Fs.readFile(destination .. "/manifest.json")
-		local manifest =
-			Serde.decode("json", expected) :: { defaults: { [string]: string }, files: { [string]: { sha256: string } } }
+		local manifest = decodeManifest("json", expected)
 		assert(manifest.defaults.idle == "idle.vrma", "default identity changed")
 		assert(
 			manifest.files["idle.vrma"].sha256 == Serde.hash("sha256", "baseline fixture"),
@@ -44,13 +47,14 @@ local function preservesBaseline(input: Input): boolean
 			declaration,
 			Serde.encode("toml", { resources = { files = input.files, defaults = input.defaults } })
 		)
+
 		if input.valid then
 			Resources.Stage(root, destination)
-			local replacement =
-				Serde.decode("json", Fs.readFile(destination .. "/manifest.json")) :: { defaults: { [string]: string } }
+			local replacement = decodeManifest("json", Fs.readFile(destination .. "/manifest.json"))
 			assert(next(replacement.defaults) == nil, "omitted defaults must remain unset")
 			return
 		end
+
 		assert(not pcall(Resources.Stage, root, destination), "invalid resource declaration was accepted")
 		assert(Fs.readFile(destination .. "/manifest.json") == expected, "failed replacement changed the baseline")
 		assert(Fs.readFile(destination .. "/idle.vrma") == "baseline fixture", "failed replacement changed the payload")
@@ -71,10 +75,11 @@ table.insert(
 		Expected = true,
 	}
 )
-for _, case in
-	Serde.decode("json", Fs.readFile("source/packaging/tests/resource-cases.json")) :: { { name: string, files: { string }, defaults: { [string]: string } } }
-do
 
+local decodeCases: (Serde.Format, string) -> { ResourceCase } = Serde.decode
+local resourceCases = decodeCases("json", Fs.readFile("source/packaging/tests/resource-cases.json"))
+
+for _, case in resourceCases do
 	table.insert(cases, { Name = case.name, Input = { files = case.files, defaults = case.defaults }, Expected = true })
 end
 

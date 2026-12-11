@@ -11,6 +11,7 @@ local Shape = require("@registry/shape")
 
 --# Helpers
 
+--- Translate a checked repository asset path to its package-relative path.
 local function resourcePath(relative: string): string
 
 	Shape.Relative(relative)
@@ -18,14 +19,17 @@ local function resourcePath(relative: string): string
 	return relative:sub(8)
 end
 
+--- Read an asset only after rejecting symlinks along its path.
 local function regularInput(root: string, relative: string): string
 
 	local path = root
+
 	for _, part in relative:split("/") do
 		path ..= "/" .. part
 		local metadata = Fs.metadata(path)
 		assert(metadata.kind ~= "symlink", "resource input cannot traverse a symbolic link: " .. relative)
 	end
+
 	assert(Fs.metadata(path).kind == "file", "resource must be a regular file: " .. relative)
 	return Fs.readFile(path)
 end
@@ -34,6 +38,7 @@ end
 
 -- Validate and collect every input before replacing a previous packaged baseline.
 -- Outputs are disposable build artifacts, never a user's Workshop directory.
+--- Verify factory inputs and stage a new package with rollback on replacement failure.
 function Resources.Stage(root: string, destination: string)
 
 	Shape.Relative(destination)
@@ -42,15 +47,18 @@ function Resources.Stage(root: string, destination: string)
 	local declaration = Shape.Object(document.resources, { "files", "defaults" })
 	local files: { [string]: { sha256: string } } = {}
 	local payloads: { [string]: string } = {}
+
 	for _, relative in Shape.Strings(declaration.files, "resource input") do
 		local target = resourcePath(relative)
 		local content = regularInput(root, relative)
 		payloads[target] = content
 		files[target] = { sha256 = Serde.hash("sha256", content) }
 	end
+
 	local defaults: { [string]: string } = {}
 	local selected = declaration.defaults or {}
 	assert(type(selected) == "table", "resource defaults must be an object")
+
 	for key, value in selected do
 		local name = Shape.Text(key, "resource category")
 		local target = resourcePath(Shape.Text(value, "resource default"))
@@ -68,11 +76,13 @@ function Resources.Stage(root: string, destination: string)
 			Fs.writeDir(assert(path:match("^(.*)/[^/]+$")))
 			Fs.writeFile(path, content)
 		end
+
 		Fs.writeFile(prepared .. "/manifest.json", Serde.encode("json", { defaults = defaults, files = files }, true) .. "\n")
 		if Fs.isDir(destination) then
 			Fs.move(destination, previous)
 		end
 		local committed, errorMessage = pcall(Fs.move, prepared, destination, false)
+
 		if not committed then
 			if Fs.isDir(previous) then
 				Fs.move(previous, destination)

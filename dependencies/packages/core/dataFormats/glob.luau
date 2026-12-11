@@ -44,7 +44,7 @@ local function matchSegment(name: string, pattern: string): boolean
 		expression = table.concat(fragments)
 		expressions[pattern] = expression
 	end
-	
+
 	return name:match(expression) ~= nil
 end
 

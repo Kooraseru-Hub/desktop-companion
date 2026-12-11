@@ -12,9 +12,11 @@ local Registrations = require("../libraries/testing/registrations")
 
 --# Helpers
 
+--- Resolve a target to its discovered host implementation.
 local function resolve(target: string): (Hosts.Module, Hosts.Target)
 	local hosts, matrix = Hosts.Read()
 	local architecture = Process.arch
+
 	if target == "native" then
 		for _, hostDeclaration in hosts do
 			if hostDeclaration.os == Process.os then
@@ -25,12 +27,14 @@ local function resolve(target: string): (Hosts.Module, Hosts.Target)
 			end
 		end
 	end
+
 	local host, specification = Hosts.Resolve(hosts, matrix, target, Process.os, architecture)
 	return Hosts.Load(host.entry), specification
 end
 
 --# Functions
 
+--- Publish native and packaging checks for the current host.
 function Build.Checks(): { PreflightChecks.Check }
 	local host, target = resolve("native")
 	local checks = host.Checks(target)
@@ -49,6 +53,7 @@ function Build.Checks(): { PreflightChecks.Check }
 end
 
 -- CI owns invocation and evidence. Discovered target paths select an entry implementing the host shape.
+--- Run one selected CI build or prepare its toolchain.
 function Build.Run(arguments: { string }?)
 	assert(Process.env.GITHUB_ACTIONS == "true", "Use GitHub Local Actions for application integration builds")
 	local target = assert(Process.env.CI_BUILD_TARGET, "workflow did not select a build target")
@@ -59,12 +64,14 @@ function Build.Run(arguments: { string }?)
 		"native builds require a local development run"
 	)
 	local host, specification = resolve(target)
+
 	if arguments and #arguments > 0 then
 		assert(#arguments == 1 and arguments[1] == "--toolchain", "unexpected project build arguments")
 		local prepare = assert(host.Toolchain, "selected host does not expose toolchain preparation")
 		prepare(specification)
 		return
 	end
+
 	for _, check in Registrations.Read("source/packaging/tests") do
 		check.Run()
 	end

@@ -1,12 +1,14 @@
+-- source/packaging/windows-ci.luau
 --!strict
 
 local Fs = require("@lune/fs")
 local Process = require("@lune/process")
 local Build = require("../build")
 local host = assert(Process.env.CI_HOST_TARGET, "select a Windows package")
-local targets = { ["windows-arm64"] = "windows-aarch64", ["windows-x64"] = "windows-x86_64" }
-local target = assert(targets[host], "unknown Windows package")
-assert(Process.env.CI_BUILD_TARGET == target, "Windows package target mismatch")
+local architecture = Process.arch
+local suffix = if architecture == "aarch64" then "arm64" else "x64"
+assert(host == "windows-" .. suffix, "Windows package needs a matching native runner")
+assert(Process.env.CI_BUILD_TARGET == "windows-" .. architecture, "Windows package target mismatch")
 
 Build.Run()
 
