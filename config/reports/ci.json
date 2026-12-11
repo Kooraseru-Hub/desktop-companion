@@ -1,0 +1,38 @@
+{
+  "title": "Action summary",
+  "subtitle": "Validation",
+  "quality": true,
+  "jobs": {
+    "validate": {
+      "label": "Validation and code review",
+      "jobName": "Validate"
+    },
+    "build": {
+      "label": "Build and tests",
+      "jobName": "Build"
+    }
+  },
+  "repairs": {
+    "Validate": {
+      "failure": "Inspect failed validation, lint or configuration checks and push the correction."
+    },
+    "Test matrix": {
+      "failure": "Inspect platform and test-discovery configuration."
+    },
+    "Build": {
+      "failure": "Inspect the failing build, host test, documentation or release rehearsal job."
+    },
+    "Tests": {
+      "failure": "Inspect failing test suites and their build artifacts."
+    },
+    "Documentation build": {
+      "failure": "Inspect authored documents and renderer errors."
+    },
+    "Release rehearsal": {
+      "failure": "Inspect release definitions, tags and generated artifacts."
+    },
+    "Branch rehearsal": {
+      "failure": "Inspect generated branch files and publication configuration."
+    }
+  }
+}

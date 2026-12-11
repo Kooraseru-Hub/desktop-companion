@@ -1,8 +1,0 @@
-name = "Publication Protection"
-enforcement = "disabled"
-include = ["refs/heads/main"]
-exclude = []
-
-[rules]
-deletion = true
-non_fast_forward = true

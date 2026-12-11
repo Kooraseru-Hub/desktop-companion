@@ -1,0 +1,82 @@
+{
+  "title": "Action summary",
+  "subtitle": "Publication",
+  "quality": true,
+  "jobs": {
+    "validate": {
+      "label": "Validate",
+      "jobName": "Validate"
+    },
+    "build": {
+      "label": "Build and validation",
+      "jobName": "Build"
+    },
+    "required": {
+      "label": "ci required",
+      "jobName": "CI Required"
+    },
+    "github": {
+      "label": "GitHub publication",
+      "jobName": "GitHub"
+    },
+    "storage": {
+      "label": "Persistent storage",
+      "jobName": "archive persistent artifacts"
+    },
+    "external-rehearsal": {
+      "label": "External publication rehearsal",
+      "jobName": "rehearse external publication"
+    },
+    "roblox": {
+      "label": "Roblox model",
+      "jobName": "publish adopted Roblox model"
+    },
+    "devforum": {
+      "label": "DevForum first post",
+      "jobName": "publish existing DevForum first post"
+    },
+    "authorize": {
+      "label": "Publication authorization",
+      "jobName": "authorize publication"
+    },
+    "publication-required": {
+      "label": "Publication Required",
+      "jobName": "Publication Required"
+    }
+  },
+  "repairs": {
+    "Build": {
+      "failure": "Inspect the failing build or validation step, correct the source, and rerun CI."
+    },
+    "GitHub releases": {
+      "failure": "Inspect release definitions, tags and generated assets. Correct the release source and dispatch Manual with target releases."
+    },
+    "Generated branches": {
+      "failure": "Inspect the generated branch artifact, current destination branch and expected heads. Reconcile conflicting updates before dispatching target branches."
+    },
+    "Pages artifact": {
+      "failure": "Inspect the documentation build artifact and correct missing or invalid files."
+    },
+    "GitHub Pages": {
+      "failure": "Inspect the deployment step and repository Pages settings. Correct configuration and dispatch target pages."
+    },
+    "GitHub": {
+      "failure": "Inspect the release, generated branch or Pages job logs. Correct the specific failure before retrying the selected operation."
+    },
+    "Validate": {
+      "failure": "Inspect configuration and review failures."
+    },
+    "archive persistent artifacts": {
+      "failure": "Verify repository access to the organization storage secrets, storage policy and immutable receipt. No automatic deletion is performed."
+    },
+    "publish adopted Roblox model": {
+      "failure": "Inspect the durable model reservation and Roblox operation; reconcile uncertain writes before retrying."
+    },
+    "publish existing DevForum first post": {
+      "failure": "Check the approved post snapshot, native image references and protected credentials; rehearse again after edits."
+    },
+    "authorize publication": {
+      "failure": "Check the exact reviewed source SHA and the selected live-publication confirmation. Never retry a stale authorization."
+    }
+  }
+}

@@ -1,3 +1,0 @@
-event = "pull_request.opened"
-action = "add_item"
-labels = []

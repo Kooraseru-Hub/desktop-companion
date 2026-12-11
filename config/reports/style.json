@@ -1,0 +1,29 @@
+{
+  "labels": {
+    "success": "passed",
+    "failure": "failed",
+    "warning": "setup required",
+    "skipped": "not requested",
+    "cancelled": "cancelled",
+    "info": "info"
+  },
+  "icons": {
+    "success": "lu:Check",
+    "failure": "lu:X",
+    "warning": "lu:TriangleAlert",
+    "skipped": "lu:Minus",
+    "cancelled": "lu:Ban",
+    "info": "lu:Info"
+  },
+  "slots": {
+    "success": "success.1",
+    "failure": "failure.1",
+    "warning": "warning.2",
+    "skipped": "warning.4",
+    "cancelled": "failure.4",
+    "info": "workflow.1",
+    "artifacts": "workflow.2",
+    "logs": "failure.3"
+  },
+  "targets": {}
+}

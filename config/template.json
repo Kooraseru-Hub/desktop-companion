@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "upstream": "Kooraseru-Hub/Template",
+  "installed": "0.0.0",
+  "revision": "55630e0fd23fa9d6d197f22855302fd3109672c3",
+  "channel": "stable",
+  "managed": [
+    ".github/**",
+    "dependencies/packages/**",
+    ".vscode/**",
+    "schemas/**"
+  ]
+}

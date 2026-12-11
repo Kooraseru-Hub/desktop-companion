@@ -14,6 +14,7 @@ local Hosts = require("@registry/hosts")
 
 --# Helpers
 
+--- Exercise the compiler contract and compare its structured result.
 local function execute(kind: string): boolean
 	if kind == "diagnostics" then
 		local diagnostic = {

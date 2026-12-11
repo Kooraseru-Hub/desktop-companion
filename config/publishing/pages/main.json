@@ -1,0 +1,12 @@
+{
+  "$schema": "../../../schemas/publishing/pages.schema.json",
+  "directory": "content/docs",
+  "images": "content/images",
+  "theme": "content/theme.css",
+  "navigation": "config/publishing/pages/navigation.json",
+  "title": "Desktop Companion",
+  "locales": [
+    "en"
+  ],
+  "autoTranslate": false
+}

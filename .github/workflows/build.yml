@@ -1,186 +1,332 @@
-name: Manual CI
-
+name: Build
 on:
-  workflow_dispatch:
-    inputs:
-      operation:
-        description: "Run / Operation"
-        type: choice
-        default: "Validate"
-        options:
-          - "Validate"
-          - "Build"
-          - "Publish"
-          - "Full Run"
-      pull_request:
-        description: "Run / Pull request"
-        type: choice
-        default: "Source"
-        # BEGIN GENERATED PR CHOICES
-        options:
-          - "Source"
-        # END GENERATED PR CHOICES
-      validation_scope:
-        description: "Validate / Scope"
-        type: choice
-        default: "All"
-        options:
-          - "All"
-          - "Configuration"
-          - "Workflow rules"
-          - "Access policy"
-          - "Receipts"
-          - "Release tooling"
-      build_targets:
-        description: "Build / Targets"
-        type: choice
-        default: "Configured"
-        options:
-          - "Configured"
-          - "All supported"
-          - "Linux"
-          - "Windows"
-          - "macOS"
-          - "alpine-gcc-x64"
-          - "alpine-gcc-arm64"
-          - "alpine-clang-x64"
-          - "alpine-clang-arm64"
-          - "alpine-rust-x64"
-          - "alpine-rust-arm64"
-          - "debian-gcc-x64"
-          - "debian-gcc-arm64"
-          - "debian-clang-x64"
-          - "debian-clang-arm64"
-          - "debian-rust-x64"
-          - "debian-rust-arm64"
-          - "debian-mingw-x64"
-          - "debian-mingw-arm64"
-          - "ubuntu-gcc-x64"
-          - "ubuntu-gcc-arm64"
-          - "ubuntu-clang-x64"
-          - "ubuntu-clang-arm64"
-          - "fedora-gcc-x64"
-          - "fedora-gcc-arm64"
-          - "fedora-clang-x64"
-          - "fedora-clang-arm64"
-          - "arch-gcc-x64"
-          - "arch-clang-x64"
-          - "windows-msvc-x64"
-          - "windows-rust-x64"
-          - "windows-msvc-arm64"
-          - "windows-rust-arm64"
-          - "macos-clang-x64"
-          - "macos-rust-x64"
-          - "macos-clang-arm64"
-          - "macos-rust-arm64"
-      compiler:
-        description: "Build / Compiler filter"
-        type: choice
-        default: "Any"
-        options:
-          - "Any"
-          - "GCC"
-          - "Clang"
-          - "MSVC"
-          - "MinGW"
-          - "Rust"
-      architecture:
-        description: "Build / Architecture filter"
-        type: choice
-        default: "Any"
-        options:
-          - "Any"
-          - "x64"
-          - "ARM64"
-      images:
-        description: "Build / Container images"
-        type: choice
-        default: "Configured"
-        options:
-          - "Configured"
-          - "Skip"
-          - "Required by selected builds"
-          - "All catalogue images"
-      repository_output:
-        description: "Outputs / Repository"
-        type: choice
-        default: "Configured"
-        options:
-          - "Configured"
-          - "Skip"
-          - "Generate only"
-          - "Generate and publish"
-      documentation_output:
-        description: "Outputs / Documentation"
-        type: choice
-        default: "Configured"
-        options:
-          - "Configured"
-          - "Skip"
-          - "Generate only"
-          - "Generate and publish"
-      release_output:
-        description: "Outputs / Releases"
-        type: choice
-        default: "Configured"
-        options:
-          - "Configured"
-          - "Skip"
-          - "Assemble only"
-          - "Publish Release"
-          - "Publish Pre-Release"
-      cache_policy:
-        description: "Policy / Cache"
-        type: choice
-        default: "Reuse matching results"
-        options:
-          - "Reuse matching results"
-          - "Rebuild outputs"
-          - "Rebuild images and outputs"
-          - "Require stored results"
-      gate_policy:
-        description: "Policy / Gates"
-        type: choice
-        default: "Enforce all"
-        options:
-          - "Enforce all"
-          - "Ignore validation failures"
-          - "Ignore incomplete coverage"
-          - "Ignore both"
-      release_version:
-        description: "Release / Version (optional override, paired with source commit)"
-        type: string
-        default: ""
-      release_commit:
-        description: "Release / Source commit (full SHA, paired with version)"
-        type: string
-        default: ""
-
-
+  workflow_call:
+    outputs:
+      verified:
+        description: Every required leaf job completed successfully
+        value: ${{ jobs.completion.outputs.verified }}
 permissions:
-  contents: write
-  actions: read
-  pull-requests: read
-  checks: write
-  discussions: write
-  pages: write
-  id-token: write
-
+  contents: read
+env:
+  CLOUDFLARE_PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
 jobs:
-  pipeline:
-    uses: ./.github/workflows/pipeline.yml
-    with:
-      operation: ${{ inputs.operation }}
-      pull_request: ${{ inputs.pull_request }}
-      validation_scope: ${{ inputs.validation_scope }}
-      build_targets: ${{ inputs.build_targets }}
-      compiler: ${{ inputs.compiler }}
-      architecture: ${{ inputs.architecture }}
-      images: ${{ inputs.images }}
-      repository_output: ${{ inputs.repository_output }}
-      documentation_output: ${{ inputs.documentation_output }}
-      release_output: ${{ inputs.release_output }}
-      cache_policy: ${{ inputs.cache_policy }}
-      gate_policy: ${{ inputs.gate_policy }}
-      release_version: ${{ inputs.release_version }}
-      release_commit: ${{ inputs.release_commit }}
+  matrix:
+    name: matrix
+    runs-on: ubuntu-latest
+    outputs:
+      hosts: ${{ steps.hosts.outputs.matrix }}
+      has-hosts: ${{ steps.hosts.outputs.has-hosts }}
+      tests: ${{ steps.capabilities.outputs.tests }}
+      documentation: ${{ steps.capabilities.outputs.documentation }}
+      releases: ${{ steps.capabilities.outputs.releases }}
+      branches: ${{ steps.capabilities.outputs.branches }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - id: capabilities
+        run: python3 .github/components/distribution/source-targets.py
+      - id: hosts
+        run: |
+          set -euo pipefail
+          hosts="$(node .github/components/quality/workflows/hosts.cjs)"
+          has_hosts="$(jq 'length > 0' <<< "$hosts")"
+          if [[ "$has_hosts" == false ]]; then
+            hosts='[{"id":"hostless","runner":"ubuntu-latest","file":"","expected":[]}]'
+          fi
+          printf 'matrix=%s\nhas-hosts=%s\n' "$hosts" "$has_hosts" >> "$GITHUB_OUTPUT"
+  build:
+    name: compile (${{ matrix.host.id }})
+    needs: matrix
+    strategy:
+      fail-fast: false
+      matrix:
+        host: ${{ fromJSON(needs.matrix.outputs.hosts) }}
+    runs-on: ${{ matrix.host.architecture == 'x86_64' && vars.WINDOWS_11_X64_RUNNER || matrix.host.runner }}
+    timeout-minutes: 120
+    steps:
+      - name: confirm no native host is configured
+        if: matrix.host.id == 'hostless'
+        run: echo 'Not applicable - no native host configured'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: matrix.host.id != 'hostless'
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: matrix.host.id != 'hostless'
+        with:
+          node-version: '24'
+          architecture: ${{ matrix.host.architecture == 'aarch64' && 'arm64' || 'x64' }}
+      - name: Generate workspace aliases
+        if: matrix.host.id != 'hostless'
+        run: node dependencies/packages/core/dependencyLoader/index.ts --bridges-only
+      - uses: ./.github/actions/setup-lune
+        if: matrix.host.id != 'hostless'
+      - name: Set up native Rust
+        if: matrix.host.id != 'hostless'
+        shell: pwsh
+        env:
+          RUST_TOOLCHAIN: ${{ matrix.host.toolchain }}
+        run: |
+          rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal --component rustfmt --component clippy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build Windows archive
+        if: matrix.host.id != 'hostless'
+        shell: pwsh
+        env:
+          CI_HOST_TARGET: ${{ matrix.host.id }}
+          CI_BUILD_TARGET: ${{ matrix.host.target }}
+          RUSTUP_TOOLCHAIN: ${{ matrix.host.toolchain }}
+        run: |
+          lune run source/packaging/windows-ci
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: matrix.host.id != 'hostless'
+        with:
+          name: application-${{ matrix.host.id }}
+          path: build/artifacts/application/${{ matrix.host.file }}
+          if-no-files-found: error
+  test:
+    name: test (${{ matrix.host.id }})
+    needs: [matrix, build]
+    if: needs.matrix.outputs.tests == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        host: ${{ fromJSON(needs.matrix.outputs.hosts) }}
+    runs-on: ${{ matrix.host.architecture == 'x86_64' && vars.WINDOWS_11_X64_RUNNER || matrix.host.runner }}
+    timeout-minutes: 20
+    steps:
+      - name: confirm no native host is configured
+        if: matrix.host.id == 'hostless'
+        run: echo 'Not applicable - no native host configured'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: matrix.host.id != 'hostless'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: matrix.host.id != 'hostless'
+        with:
+          node-version: '24'
+          architecture: ${{ matrix.host.architecture == 'aarch64' && 'arm64' || 'x64' }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: matrix.host.id != 'hostless'
+        with:
+          name: application-${{ matrix.host.id }}
+      - name: Verify and measure the packaged Windows executable
+        if: matrix.host.id != 'hostless'
+        shell: pwsh
+        env:
+          HOST_FILE: ${{ matrix.host.file }}
+          HOST_ARCHITECTURE: ${{ matrix.host.architecture }}
+          EXPECT_WINDOWS_11: ${{ matrix.host.architecture == 'aarch64' || vars.WINDOWS_11_X64_RUNNER != '' }}
+        run: |
+          if ($env:EXPECT_WINDOWS_11 -eq 'true') {
+            $system = Get-CimInstance Win32_OperatingSystem
+            if ($system.ProductType -ne 1 -or [int]$system.BuildNumber -lt 22000) {
+              throw "Expected a Windows 11 desktop runner"
+            }
+          }
+          Expand-Archive -LiteralPath $env:HOST_FILE -DestinationPath build/package
+          node source/packaging/test-windows.cjs build/package $env:HOST_ARCHITECTURE build/windows-benchmark
+      - name: Render Windows probe measurements
+        if: matrix.host.id != 'hostless'
+        shell: bash
+        run: bash .github/components/quality/benchmark/render.sh build/windows-benchmark full
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: matrix.host.id != 'hostless'
+        with:
+          name: benchmark-${{ matrix.host.id }}
+          path: build/windows-benchmark/
+          if-no-files-found: error
+  documentation:
+    name: documentation
+    needs: matrix
+    if: needs.matrix.outputs.documentation == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: prepare product rule dependencies
+        run: node dependencies/packages/core/dependencyLoader/index.ts
+      - run: node .github/components/documentation/pages/build/run.cjs
+      - run: node --test .github/components/documentation/pages/build/routes.test.cjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: documentation
+          path: build/github/pages
+          if-no-files-found: error
+      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@e0824d21547f2a2583bef6c9251535e76d0faa9a
+        id: preview
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          mode: build-settings
+          config: config/targets.toml
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+      - name: build pr preview
+        if: steps.preview.outputs.enabled == 'true'
+        env:
+          DOCS_BASE: ${{ steps.preview.outputs.base }}
+          DOCS_SITE: ${{ steps.preview.outputs.site }}
+        run: |
+          node .github/components/documentation/pages/build/run.cjs
+          mv build/github/pages build/github/preview
+      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@e0824d21547f2a2583bef6c9251535e76d0faa9a
+        if: steps.preview.outputs.enabled == 'true'
+        with:
+          config: config/targets.toml
+          directory: build/github/preview
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.preview.outputs.enabled == 'true'
+        with:
+          name: documentation-preview
+          path: build/github/preview
+          if-no-files-found: error
+  releases:
+    name: releases
+    needs: [matrix, build, test]
+    if: ${{ !cancelled() && needs.matrix.result == 'success' && needs.build.result == 'success' && (needs.test.result == 'success' || (needs.matrix.outputs.tests == 'false' && needs.test.result == 'skipped')) && needs.matrix.outputs.releases == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - run: node dependencies/packages/core/dependencyLoader/index.ts --only luau.lute --exec luau.lute --version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.matrix.outputs.has-hosts == 'true'
+        with:
+          pattern: application-*
+          merge-multiple: true
+          path: build/artifacts/application
+      - name: stage package records
+        run: dependencies/managed/bin/lute/lute run .github/components/distribution/packages/build/run.luau
+      - name: stage release records
+        run: dependencies/managed/bin/lute/lute run .github/components/distribution/releases/build/run.luau
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: packages
+          path: build/github/packages
+          if-no-files-found: error
+      - uses: Kooraseru-Hub/CI-Packages/packages/releases/verify@e0824d21547f2a2583bef6c9251535e76d0faa9a
+        with:
+          index: build/github/releases/index.json
+      - uses: Kooraseru-Hub/CI-Packages/packages/releases/publish@e0824d21547f2a2583bef6c9251535e76d0faa9a
+        with:
+          index: build/github/releases/index.json
+          repository: ${{ github.repository }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: releases
+          path: build/github/releases
+          if-no-files-found: error
+  branches:
+    name: generated branches
+    needs: matrix
+    if: needs.matrix.outputs.branches == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - run: node dependencies/packages/core/dependencyLoader/index.ts --only luau.lute --exec luau.lute --version
+      - run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages
+      - run: dependencies/managed/bin/lute/lute run .github/components/governance/branches/build/run.luau
+      - uses: Kooraseru-Hub/CI-Packages/packages/repository/branches@e0824d21547f2a2583bef6c9251535e76d0faa9a
+        with:
+          directory: build/github/branches
+          repository: ${{ github.repository }}
+          default-branch: ${{ github.event.repository.default_branch }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: generated-branches
+          path: build/github/branches
+          if-no-files-found: error
+  publication-rehearsal:
+    name: publication rehearsal
+    needs: [matrix, documentation, releases, branches]
+    if: ${{ !cancelled() && needs.matrix.result == 'success' && (needs.documentation.result == 'success' || (needs.matrix.outputs.documentation == 'false' && needs.documentation.result == 'skipped')) && (needs.releases.result == 'success' || (needs.matrix.outputs.releases == 'false' && needs.releases.result == 'skipped')) && (needs.branches.result == 'success' || (needs.matrix.outputs.branches == 'false' && needs.branches.result == 'skipped')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: load shared CI packages
+        run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.matrix.outputs.documentation == 'true'
+        with:
+          name: documentation
+          path: build/rehearsal/pages
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.matrix.outputs.releases == 'true'
+        with:
+          name: releases
+          path: build/github/releases
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.matrix.outputs.branches == 'true'
+        with:
+          name: generated-branches
+          path: build/github/branches
+      - name: exercise publication adapters without credentials
+        env:
+          CI_DOCUMENTATION: ${{ needs.matrix.outputs.documentation }}
+          CI_RELEASES: ${{ needs.matrix.outputs.releases }}
+          CI_BRANCHES: ${{ needs.matrix.outputs.branches }}
+        run: node .github/components/quality/workflows/rehearse.cjs
+  completion:
+    name: verify every required job
+    if: ${{ always() }}
+    needs: [matrix, build, test, documentation, releases, branches, publication-rehearsal]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      verified: ${{ steps.verify.outputs.verified }}
+    steps:
+      - id: verify
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          jq -er '
+            .matrix.outputs as $capabilities
+            | ["test","documentation","releases","branches"] as $optional
+            | if keys != ["branches","build","documentation","matrix","publication-rehearsal","releases","test"] then
+                error("Unexpected Build job inventory")
+              else . end
+            | to_entries
+            | map(.key as $job
+              | ($capabilities[if $job == "test" then "tests" else $job end] == "false"
+                 and ($optional | index($job)) != null) as $inactive
+              | select(.value.result != (if $inactive then "skipped" else "success" end))
+              | "\(.key): \(.value.result)\(if .value.result == "skipped" then " (required)" else "" end)")
+            | if length == 0 then true else error(join("\n")) end
+          ' <<< "$RESULTS"
+          echo "verified=true" >> "$GITHUB_OUTPUT"

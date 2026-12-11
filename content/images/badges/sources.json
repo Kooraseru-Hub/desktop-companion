@@ -1,0 +1,26 @@
+{
+  "stars": {
+    "label": "stars",
+    "icon": "lu:Star",
+    "slot": "community.2",
+    "github": {
+      "label": "stars",
+      "metric": "stars"
+    }
+  },
+  "forks": {
+    "label": "forks",
+    "icon": "ri:PiGitFork",
+    "slot": "community.3",
+    "github": {
+      "label": "forks",
+      "metric": "forks"
+    }
+  },
+  "documentation": {
+    "label": "documentation",
+    "value": "source",
+    "icon": "outline",
+    "slot": "documentation.1"
+  }
+}

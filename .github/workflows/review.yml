@@ -1,0 +1,313 @@
+name: PR Follow-up
+run-name: "PR feedback · ${{ github.event.workflow_run.display_title || format('PR #{0}', inputs.pr) }}"
+on:
+  workflow_run:
+    workflows: [CI, PR-Update, Pull Request]
+    types: [in_progress, completed]
+  workflow_call:
+    inputs:
+      pr:
+        description: Open PR number to repair
+        type: string
+        required: true
+      ci_run:
+        description: Completed CI run ID for the current PR head
+        type: string
+        required: true
+    secrets:
+      APP_PRIVATE_KEY:
+        required: false
+      CLOUDFLARE_PAGES_API_TOKEN:
+        required: false
+permissions: {}
+env:
+  CLOUDFLARE_PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+jobs:
+  resolve:
+    name: resolve pull request
+    if: github.ref_name == github.event.repository.default_branch && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'pull_request' && !endsWith(github.event.workflow_run.display_title, ' · closed') && (github.event.action != 'completed' || contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion))))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      pr: ${{ steps.resolve.outputs.pr || steps.recover.outputs.pr }}
+      sha: ${{ steps.resolve.outputs.sha || steps.recover.outputs.sha }}
+      status: ${{ steps.recover.outputs.status || (github.event.action == 'completed' && github.event.workflow_run.conclusion) || 'pending' }}
+      run: ${{ steps.recover.outputs.run || github.event.workflow_run.id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: resolve
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/components/quality/code-review/resolve.cjs open
+      - id: recover
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_PR: ${{ inputs.pr }}
+          RECOVERY_RUN: ${{ inputs.ci_run }}
+        run: node .github/components/quality/code-review/recover-summary.cjs
+  benchmark-access:
+    name: Benchmark Access
+    needs: resolve
+    if: github.event_name == 'workflow_run' && github.event.action == 'completed' && github.event.workflow_run.conclusion == 'success' && needs.resolve.outputs.pr != ''
+    uses: ./.github/workflows/benchmark-access.yml
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    with:
+      pr: ${{ needs.resolve.outputs.pr }}
+      head: ${{ needs.resolve.outputs.sha }}
+      ci_run: ${{ needs.resolve.outputs.run }}
+  preview:
+    name: deploy preview
+    needs: resolve
+    if: needs.resolve.outputs.pr != '' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: ci-preview-cloudflare
+      deployment: false
+    concurrency:
+      group: ci-pr-${{ needs.resolve.outputs.pr }}
+      queue: max
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@e0824d21547f2a2583bef6c9251535e76d0faa9a
+        id: preview-settings
+        with:
+          mode: build-settings
+          config: config/targets.toml
+        env:
+          PR_NUMBER: ${{ needs.resolve.outputs.pr }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: steps.preview-settings.outputs.enabled == 'true'
+        with:
+          name: documentation-preview
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: build/preview-candidate
+      - name: create repository-scoped feedback App token
+        id: app
+        if: steps.preview-settings.outputs.enabled == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID || vars.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-pull-requests: write
+      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@e0824d21547f2a2583bef6c9251535e76d0faa9a
+        if: steps.preview-settings.outputs.enabled == 'true'
+        with:
+          mode: native
+          config: config/targets.toml
+          directory: build/preview-candidate
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PREVIEW_APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          GH_LEGACY_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.resolve.outputs.pr }}
+          REQUEST_SHA: ${{ needs.resolve.outputs.sha }}
+          CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+  feedback:
+    name: publish PR feedback
+    needs: [resolve, preview]
+    if: always() && !cancelled() && needs.resolve.outputs.pr != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency:
+      group: ci-pr-${{ needs.resolve.outputs.pr }}
+      queue: max
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages
+      - name: inspect app installation
+        id: installation
+        env:
+          APP_IDENTITY: ${{ vars.APP_CLIENT_ID || vars.APP_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+        run: node .github/components/quality/code-review/app-installation.cjs
+      - name: require App review permission
+        if: steps.installation.outputs.can-review != 'true'
+        run: exit 1
+      - name: create repository-scoped feedback App token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ steps.installation.outputs.client-id }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-pull-requests: write
+      - name: update pull request summary
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SUMMARY_APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          GH_LEGACY_TOKEN: ${{ github.token }}
+          GH_READ_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.resolve.outputs.pr }}
+          REQUEST_SHA: ${{ needs.resolve.outputs.sha }}
+          CI_STATUS: ${{ needs.resolve.outputs.status }}
+          CI_RUN_ID: ${{ needs.resolve.outputs.run }}
+          PREVIEW_RESULT: ${{ needs.resolve.outputs.status != 'pending' && needs.preview.result || '' }}
+        run: node .github/components/quality/code-review/summary.cjs
+      - name: replace native review comments
+        if: needs.resolve.outputs.status != 'pending'
+        id: publish
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_READ_TOKEN: ${{ github.token }}
+          REVIEW_APP_SLUG: ${{ steps.installation.outputs.slug }}
+          PR_NUMBER: ${{ needs.resolve.outputs.pr }}
+          REQUEST_SHA: ${{ needs.resolve.outputs.sha }}
+          CI_RUN_ID: ${{ needs.resolve.outputs.run }}
+        run: node .github/components/quality/code-review/publish.cjs
+      - name: record publication failure in the same summary
+        if: failure() && steps.publish.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SUMMARY_APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          GH_LEGACY_TOKEN: ${{ github.token }}
+          GH_READ_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.resolve.outputs.pr }}
+          REQUEST_SHA: ${{ needs.resolve.outputs.sha }}
+          CI_STATUS: ${{ needs.resolve.outputs.status }}
+          CI_RUN_ID: ${{ needs.resolve.outputs.run }}
+          REVIEW_RESULT: failure
+          PREVIEW_RESULT: ${{ needs.preview.result }}
+        run: node .github/components/quality/code-review/summary.cjs
+  resolve-closure:
+    name: Verify closed pull request
+    if: github.event_name == 'workflow_run' && github.event.action == 'completed' && github.event.workflow_run.conclusion == 'success' && endsWith(github.event.workflow_run.display_title, ' · closed')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      pr: ${{ steps.target.outputs.pr }}
+      sha: ${{ steps.target.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Resolve closure from GitHub
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/components/quality/code-review/resolve.cjs closed
+  retire:
+    name: retire preview
+    needs: resolve-closure
+    concurrency:
+      group: ci-pr-${{ needs.resolve-closure.outputs.pr || github.run_id }}
+      queue: max
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+    environment:
+      name: ci-preview-cloudflare
+      deployment: false
+    steps:
+      - name: Record closure decision
+        env:
+          PR_NUMBER: ${{ needs.resolve-closure.outputs.pr }}
+        run: |
+          if [[ -n "$PR_NUMBER" ]]; then
+            printf 'Verified closure of PR #%s.\n' "$PR_NUMBER"
+          else
+            echo 'No current same-repository PR closure. Preview state needs no update.'
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: needs.resolve-closure.outputs.pr != ''
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: needs.resolve-closure.outputs.pr != ''
+        with:
+          node-version: '24'
+      - name: create repository-scoped feedback App token
+        if: needs.resolve-closure.outputs.pr != ''
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID || vars.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-pull-requests: write
+      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@e0824d21547f2a2583bef6c9251535e76d0faa9a
+        if: needs.resolve-closure.outputs.pr != ''
+        with:
+          mode: retire
+          config: config/targets.toml
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PREVIEW_APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          GH_LEGACY_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.resolve-closure.outputs.pr }}
+          REQUEST_SHA: ${{ needs.resolve-closure.outputs.sha }}
+          CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+  report:
+    name: execution report
+    if: ${{ always() && !cancelled() }}
+    needs: [resolve, preview, feedback, resolve-closure, retire]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: load shared reporting package
+        run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages
+      - name: render execution report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT_RESULTS: ${{ toJSON(needs) }}
+          REPORT_CONFIG: config/reports/review.json
+        run: node .github/components/quality/reporting/execution.cjs

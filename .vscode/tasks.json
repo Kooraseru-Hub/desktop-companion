@@ -1,0 +1,19 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "CI: Run locally",
+      "type": "process",
+      "command": "act",
+      "args": [
+        "-W",
+        ".github/workflows/ci.yml",
+        "push"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    }
+  ]
+}

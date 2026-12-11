@@ -1,0 +1,154 @@
+name: Preview
+on:
+  workflow_call:
+    inputs:
+      preview_kind:
+        type: string
+        description: Preview or retire a target
+        default: pr
+      preview_pr:
+        type: number
+        description: PR number (for PR targets)
+        default: 0
+      preview_branch:
+        type: string
+        description: Branch name (for branch targets)
+        default: ''
+    secrets:
+      APP_PRIVATE_KEY:
+        required: false
+      CLOUDFLARE_PAGES_API_TOKEN:
+        required: false
+permissions: {}
+env:
+  CLOUDFLARE_PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+jobs:
+  resolve:
+    name: resolve target
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      requested: ${{ steps.target.outputs.requested }}
+      sha: ${{ steps.target.outputs.sha }}
+      alias: ${{ steps.target.outputs.alias }}
+      remove: ${{ steps.target.outputs.remove }}
+      base: ${{ steps.target.outputs.base }}
+      site: ${{ steps.target.outputs.site }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@e0824d21547f2a2583bef6c9251535e76d0faa9a
+        id: target
+        with:
+          mode: manual-resolve
+          config: config/targets.toml
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PREVIEW_INPUTS: ${{ toJSON(inputs) }}
+  build:
+    name: build preview
+    needs: resolve
+    if: needs.resolve.outputs.remove == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: prepare product rule dependencies
+        run: node dependencies/packages/core/dependencyLoader/index.ts
+      - env:
+          DOCS_BASE: ${{ needs.resolve.outputs.base }}
+          DOCS_SITE: ${{ needs.resolve.outputs.site }}
+        run: node .github/components/documentation/pages/build/run.cjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: documentation-preview
+          path: build/github/pages
+          if-no-files-found: error
+  publish:
+    name: publish preview
+    needs: [resolve, build]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.resolve.outputs.remove == 'true')) }}
+    runs-on: ubuntu-latest
+    environment:
+      name: ci-preview-cloudflare
+      deployment: false
+    concurrency:
+      group: ${{ (inputs.preview_kind == 'pr' || inputs.preview_kind == 'delete-pr') && format('ci-pr-{0}', inputs.preview_pr) || format('ci-{0}', needs.resolve.outputs.alias) }}
+      queue: max
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.resolve.outputs.remove == 'false'
+        with:
+          name: documentation-preview
+          path: build/preview-candidate
+      - name: create repository-scoped feedback App token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID || vars.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-pull-requests: write
+      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@e0824d21547f2a2583bef6c9251535e76d0faa9a
+        with:
+          mode: manual
+          config: config/targets.toml
+          directory: build/preview-candidate
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PREVIEW_APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          GH_LEGACY_TOKEN: ${{ github.token }}
+          CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PREVIEW_INPUTS: ${{ toJSON(inputs) }}
+          PREVIEW_TARGET: ${{ needs.resolve.outputs.requested }}
+          PREVIEW_ALIAS: ${{ needs.resolve.outputs.alias }}
+          REQUEST_SHA: ${{ needs.resolve.outputs.sha }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+  report:
+    name: execution report
+    if: ${{ always() && !cancelled() }}
+    needs: [resolve, build, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: load shared reporting package
+        run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages
+      - name: render execution report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT_RESULTS: ${{ toJSON(needs) }}
+          REPORT_CONFIG: config/reports/preview.json
+        run: node .github/components/quality/reporting/execution.cjs
