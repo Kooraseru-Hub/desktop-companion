@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { performance } = require("node:perf_hooks");
 const { matrix } = require("./hosts.cjs");
 
 function run(operation, root = path.resolve(__dirname, "../../../.."), environment = process.env) {
@@ -27,7 +28,20 @@ function run(operation, root = path.resolve(__dirname, "../../../.."), environme
   if (operation === "build" && host.diagnostics)
     fs.rmSync(path.join(root, host.diagnostics), { recursive: true, force: true });
   const [program, ...arguments_] = host[operation];
+  const started = new Date().toISOString();
+  const start = performance.now();
   const result = spawnSync(program, arguments_, { cwd: root, env, stdio: "inherit", shell: false });
+  if (operation === "build" && host.diagnostics) {
+    const output = path.join(root, host.diagnostics);
+    fs.mkdirSync(output, { recursive: true });
+    fs.writeFileSync(path.join(output, "native-build.json"), JSON.stringify({
+      version: 1, target: host.id, started, elapsedMs: performance.now() - start,
+      cacheHit: environment.CI_NATIVE_CACHE_HIT === "true",
+      runnerImage: environment.NATIVE_RUNNER_IMAGE || null,
+      revision: environment.GITHUB_SHA || null, status: result.status, signal: result.signal,
+      workers: environment.CARGO_BUILD_JOBS ? Number(environment.CARGO_BUILD_JOBS) : null,
+    }, null, 2) + "\n");
+  }
   if (result.error) throw result.error;
   assert.equal(result.status, 0, operation + " failed: " + host.id);
   if (operation === "build")

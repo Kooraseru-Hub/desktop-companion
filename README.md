@@ -39,4 +39,9 @@ The CI run uploads Cargo timing HTML separately from the Windows host-probe
 benchmark. A cold cache still requires compilation; a cancelled run does not
 establish a valid build or publish a package.
 
+See [Windows acceptance and profiling](source/packaging/WINDOWS-ACCEPTANCE.md)
+for the desktop test matrix, real rendering and process measurements, and
+compilation cache evidence. The automated package job also verifies factory
+model discovery and preference persistence from an isolated working directory.
+
 Linux code and assets are tracked for the later Linux build pass.

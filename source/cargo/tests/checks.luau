@@ -105,9 +105,11 @@ local function execute(kind: string): boolean
 			if operation == "format" then
 				assert(not release)
 				formatting = true
-				while not compiled do
+				local deadline = os.clock() + 2
+				while not compiled and os.clock() < deadline do
 					Task.wait(0.001)
 				end
+				assert(compiled, "compiled lane did not complete concurrently")
 			else
 				assert(release, "compiled CI operations must share the release profile")
 				assert(formatting, "formatting must execute concurrently")
@@ -144,7 +146,8 @@ local function execute(kind: string): boolean
 		local build = CargoChecks.Arguments("build", "aarch64-pc-windows-msvc")
 		assert(table.find(build, "--release") and table.find(build, "aarch64-pc-windows-msvc"))
 		assert(not table.find(CargoChecks.Arguments("test"), "--release"))
-		for _, operation in { "test", "clippy" } do
+		local operations: { CargoChecks.Operation } = { "test", "clippy" }
+		for _, operation in operations do
 			local arguments = CargoChecks.Arguments(operation, "aarch64-pc-windows-msvc", nil, true)
 			assert(table.find(arguments, "--release") and table.find(arguments, "aarch64-pc-windows-msvc"))
 		end

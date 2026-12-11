@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { verifyMachine, verifyResources } = require("../../source/packaging/test-windows.cjs");
+const { verifyMachine, verifyResources, packageBytes } = require("../../source/packaging/test-windows.cjs");
 
 function temporary(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "desktop-package-test-"));
@@ -39,4 +39,27 @@ test("package resource validation catches a corrupt factory payload", t => {
   verifyResources(directory);
   fs.writeFileSync(payload, "changed");
   assert.throws(() => verifyResources(directory), /asset/);
+});
+
+test("package byte inventory measures nested regular files without following links", t => {
+  const root = temporary(t);
+  fs.mkdirSync(path.join(root, "share"));
+  fs.writeFileSync(path.join(root, "bin"), "123");
+  fs.writeFileSync(path.join(root, "share", "asset"), "4567");
+  assert.equal(packageBytes(root), 7);
+});
+
+test("desktop metrics reject fake or incomplete render samples", () => {
+  const { metrics } = require("../../source/packaging/benchmark-windows.cjs");
+  const profile = {
+    startup_first_capture_ms: 100, model_load_ms: 20, capture_fps: 60,
+    capture_interval_p95_ms: 17, capture_interval_p99_ms: 18,
+    render_ms_per_update: 2, render_p95_ms: 3, render_p99_ms: 4,
+    presentation_ms_per_upload: 1, captures: 100, presents: 99,
+    capture_interval_samples: 99, render_samples: 100,
+  };
+  const process = { cpu_one_core_percent: 20, sampled_peak_working_set_bytes: 1024, sampled_peak_private_bytes: 512, samples: 10 };
+  assert.equal(metrics(profile, process)["windows.capture.fps"], 60);
+  assert.throws(() => metrics({ ...profile, captures: 1 }, process), /insufficient actual/);
+  assert.throws(() => metrics({ ...profile, capture_fps: NaN }, process), /invalid desktop metrics/);
 });

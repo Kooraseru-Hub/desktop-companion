@@ -187,9 +187,25 @@ struct Metrics {
     presentation: Duration,
     first_capture: Option<Instant>,
     last_capture: Option<Instant>,
+    model_load: Duration,
+    capture_intervals: Vec<f64>,
+    render_samples: Vec<f64>,
+    profiling: bool,
 }
 
 impl Metrics {
+    fn percentile(samples: &[f64], quantile: f64) -> f64 {
+        if samples.is_empty() {
+            return 0.0;
+        }
+        let mut sorted = samples.to_vec();
+        sorted.sort_by(f64::total_cmp);
+        let index = ((sorted.len() as f64 * quantile).ceil() as usize)
+            .saturating_sub(1)
+            .min(sorted.len() - 1);
+        sorted[index]
+    }
+
     fn report(&self) -> serde_json::Value {
         let seconds = self
             .first_capture
@@ -199,6 +215,13 @@ impl Metrics {
             "updates": self.updates, "captures": self.captures, "presents": self.presents,
             "capture_fps": if seconds > 0.0 { self.captures.saturating_sub(1) as f64 / seconds } else { 0.0 },
             "render_ms_per_update": self.render.as_secs_f64() * 1000.0 / self.updates.max(1) as f64,
+            "model_load_ms": self.model_load.as_secs_f64() * 1000.0,
+            "capture_interval_p95_ms": Self::percentile(&self.capture_intervals, 0.95),
+            "capture_interval_p99_ms": Self::percentile(&self.capture_intervals, 0.99),
+            "render_p95_ms": Self::percentile(&self.render_samples, 0.95),
+            "render_p99_ms": Self::percentile(&self.render_samples, 0.99),
+            "capture_interval_samples": self.capture_intervals.len(),
+            "render_samples": self.render_samples.len(),
             "presentation_ms_per_upload": self.presentation.as_secs_f64() * 1000.0 / self.presents.max(1) as f64,
         })
     }
@@ -206,6 +229,7 @@ impl Metrics {
 
 impl Avatar {
     fn load(path: &Path, options: &Options, settings: &Settings) -> Result<Self> {
+        let load_started = Instant::now();
         if let Some(failure) =
             packages::model_requirement(path, &crate::app::preferences::Store::user()?)?
         {
@@ -278,7 +302,11 @@ impl Avatar {
             walk,
             pixels: None,
             last_phase: "idle",
-            metrics: Metrics::default(),
+            metrics: Metrics {
+                model_load: load_started.elapsed(),
+                profiling: std::env::var_os("DESKTOP_COMPANION_PROFILE").is_some(),
+                ..Metrics::default()
+            },
             upload: None,
         })
     }
@@ -343,8 +371,14 @@ impl Avatar {
         });
         let render_start = Instant::now();
         self.renderer.update(self.started.elapsed().as_secs_f32())?;
-        self.metrics.render += render_start.elapsed();
+        let render_duration = render_start.elapsed();
+        self.metrics.render += render_duration;
         self.metrics.updates += 1;
+        if self.metrics.profiling && self.metrics.render_samples.len() < 100_000 {
+            self.metrics
+                .render_samples
+                .push(render_duration.as_secs_f64() * 1000.0);
+        }
         let mut received = false;
         if let Some(pixels) = self.renderer.take_capture() {
             let pixels = pixels.map_err(anyhow::Error::msg)?;
@@ -365,6 +399,14 @@ impl Avatar {
             self.pixels = Some(pixels);
             let now = Instant::now();
             self.metrics.first_capture.get_or_insert(now);
+            if self.metrics.profiling
+                && self.metrics.capture_intervals.len() < 100_000
+                && let Some(previous) = self.metrics.last_capture
+            {
+                self.metrics
+                    .capture_intervals
+                    .push((now - previous).as_secs_f64() * 1000.0);
+            }
             self.metrics.last_capture = Some(now);
             self.metrics.captures += 1;
             received = true;
@@ -772,6 +814,11 @@ pub fn run(mut options: Options) -> Result<()> {
             }
             let mut report = avatar.metrics.report();
             report["frame_limit"] = settings.frame_limit.into();
+            if let Some(first) = avatar.metrics.first_capture {
+                report["startup_first_capture_ms"] = serde_json::json!(
+                    first.duration_since(start).as_secs_f64() * 1000.0
+                );
+            }
             if let Some(rect) = avatar.upload {
                 report["viewport"] = serde_json::json!([rect.width, rect.height]);
             }
@@ -796,6 +843,14 @@ pub fn run(mut options: Options) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_percentiles_are_nearest_rank() {
+        let samples = (1..=100).map(f64::from).collect::<Vec<_>>();
+        assert_eq!(Metrics::percentile(&samples, 0.95), 95.0);
+        assert_eq!(Metrics::percentile(&samples, 0.99), 99.0);
+        assert_eq!(Metrics::percentile(&[], 0.99), 0.0);
+    }
 
     #[test]
     fn windows_alpha_is_premultiplied_bgra() {

@@ -47,7 +47,41 @@ function probe(executable, cwd, env) {
   return elapsed;
 }
 
-function run(packageRoot, architecture, output) {
+function execute(executable, args, cwd, env) {
+  const start = performance.now();
+  const result = spawnSync(executable, args, { cwd, env, windowsHide: true, encoding: "utf8", timeout: 90000 });
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, String(result.stderr || result.stdout || result.signal));
+  return { elapsed: performance.now() - start, stdout: result.stdout };
+}
+
+function verifyState(executable, packageRoot, cwd, env) {
+  const model = fs.realpathSync(path.join(packageRoot, "share/desktop-companion/resources"));
+  const result = execute(executable, ["--library-state"], cwd, env);
+  const { selection } = JSON.parse(result.stdout);
+  assert.equal(selection.failure, null, "packaged factory model is not loadable");
+  assert.ok(selection.factory_default?.path && selection.desired?.path, "factory model was not discovered from the executable");
+  const expected = fs.realpathSync(selection.factory_default.path);
+  assert.ok(expected.startsWith(model + path.sep), "factory model resolved outside the package");
+  assert.equal(fs.realpathSync(selection.desired.path), expected);
+  return result.elapsed;
+}
+
+function packageBytes(directory) {
+  let bytes = 0;
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const file = path.join(directory, entry.name);
+    assert.ok(!entry.isSymbolicLink(), "unexpected package symlink");
+    if (entry.isDirectory()) bytes += packageBytes(file);
+    else {
+      assert.ok(entry.isFile(), "unexpected package entry");
+      bytes += fs.statSync(file).size;
+    }
+  }
+  return bytes;
+}
+
+function run(packageRoot, architecture, output, archive) {
   assert.equal(process.platform, "win32");
   assert.ok(Object.hasOwn(MACHINE, architecture));
   assert.equal(process.arch, architecture === "aarch64" ? "arm64" : "x64");
@@ -55,13 +89,27 @@ function run(packageRoot, architecture, output) {
   verifyMachine(executable, architecture);
   verifyResources(packageRoot);
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "companion-package-"));
-  const env = { ...process.env };
+  const env = { ...process.env, DESKTOP_COMPANION_DATA: path.join(cwd, "data"), XDG_RUNTIME_DIR: path.join(cwd, "runtime") };
   delete env.DESKTOP_COMPANION_RESOURCES;
+  delete env.DESKTOP_COMPANION_PROFILE;
   try {
     probe(executable, cwd, env);
+    verifyState(executable, packageRoot, cwd, env);
+    execute(executable, ["--preference-set", "mouse_tracking", "false"], cwd, env);
+    const persisted = execute(executable, ["--preference-get", "mouse_tracking"], cwd, env);
+    assert.deepEqual(JSON.parse(persisted.stdout), { value: false }, "preference did not survive process restart");
+    const sizes = {
+      "windows.executable.bytes": fs.statSync(executable).size,
+      "windows.package.extracted.bytes": packageBytes(packageRoot),
+      ...(archive ? { "windows.package.archive.bytes": fs.statSync(archive).size } : {}),
+    };
     const trials = Array.from({ length: 5 }, (_, index) => ({
       trial: index + 1,
-      samples: [{ side: "head", metrics: { "windows.host-probe.ms": probe(executable, cwd, env) } }],
+      samples: [{ side: "head", metrics: {
+        "windows.host-probe.ms": probe(executable, cwd, env),
+        "windows.factory-model-check.ms": verifyState(executable, packageRoot, cwd, env),
+        ...sizes,
+      } }],
     }));
     fs.mkdirSync(output, { recursive: true });
     fs.writeFileSync(path.join(output, "result.json"), JSON.stringify({
@@ -81,4 +129,4 @@ function run(packageRoot, architecture, output) {
 }
 
 if (require.main === module) run(...process.argv.slice(2));
-module.exports = { verifyMachine, verifyResources };
+module.exports = { verifyMachine, verifyResources, packageBytes };
