@@ -13,8 +13,12 @@ test("Windows package contracts select the matching native runner and toolchain"
     ["windows-arm64", "windows-11-arm", "windows-aarch64", "windows-arm64.zip"],
     ["windows-x64", "windows-2025", "windows-x86_64", "windows-x64.zip"],
   ]);
-  for (const entry of entries)
-    assert.equal(entry.toolchain, entry.rust + "-" + entry.architecture + "-pc-windows-msvc");
+  for (const entry of entries) {
+    assert.match(entry.cache_key, /^[a-f0-9]{64}$/);
+    assert.ok(entry.cache_paths.includes("build/temp/cargo"));
+    assert.deepEqual(entry.build, ["lune", "run", "source/packaging/windows-ci"]);
+  }
+  assert.notEqual(entries[0].cache_key, entries[1].cache_key);
 });
 
 test("a hostless consumer needs no Windows runner, and partial contracts fail", t => {
@@ -24,4 +28,27 @@ test("a hostless consumer needs no Windows runner, and partial contracts fail", 
   const directory = path.join(root, "source/hosts/windows-arm64");
   fs.mkdirSync(directory, { recursive: true });
   assert.throws(() => matrix(root), /Incomplete host contract/);
+});
+
+test("a non-Windows host can declare its own commands without Rust or ZIP conventions", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "native-hosts-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const directory = path.join(root, "source/hosts/linux-demo");
+  fs.mkdirSync(directory, { recursive: true });
+  fs.writeFileSync(path.join(directory, "host.toml"), 'architecture = "x86_64"\nartifacts = ["build/artifacts/application/demo.tar"]\n');
+  fs.writeFileSync(path.join(directory, "init.luau"), "return {}\n");
+  fs.writeFileSync(path.join(directory, "policy.toml"), 'runner = "ubuntu-latest"\n');
+  const contract = {
+    version: 1, policy: "source/hosts/linux-demo/policy.toml", target: "linux-x86_64",
+    requiresLune: false, benchmark: false, prepare: ["node", "-v"], build: ["node", "-v"], test: ["node", "-v"],
+  };
+  const declaration = path.join(directory, "ci.json");
+  fs.writeFileSync(declaration, JSON.stringify(contract));
+  const [host] = matrix(root);
+  assert.equal(host.runner, "ubuntu-latest");
+  assert.equal(host.file, "demo.tar");
+  assert.equal(host.cache_paths, "");
+  assert.equal(host.benchmark, false);
+  fs.writeFileSync(declaration, JSON.stringify({ ...contract, policy: "../outside.toml" }));
+  assert.throws(() => matrix(root), /Unsafe native host path/);
 });

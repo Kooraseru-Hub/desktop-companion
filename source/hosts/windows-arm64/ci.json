@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "policy": "hosts/windows/targets/aarch64/build.toml",
+  "target": "windows-aarch64",
+  "requiresLune": true,
+  "prepare": [
+    "node",
+    "source/packaging/windows-prepare.cjs"
+  ],
+  "build": [
+    "lune",
+    "run",
+    "source/packaging/windows-ci"
+  ],
+  "test": [
+    "node",
+    "source/packaging/windows-test-ci.cjs"
+  ],
+  "benchmark": true,
+  "diagnostics": "build/temp/cargo/cargo-timings",
+  "cache": {
+    "paths": [
+      "~/.cargo/registry/index",
+      "~/.cargo/registry/cache",
+      "~/.cargo/git/db",
+      "build/temp/cargo"
+    ],
+    "inputs": [
+      "**/Cargo.lock",
+      "**/Cargo.toml",
+      "source/cargo/config.toml"
+    ]
+  }
+}

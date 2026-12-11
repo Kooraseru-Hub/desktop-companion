@@ -46,7 +46,7 @@ jobs:
       fail-fast: false
       matrix:
         host: ${{ fromJSON(needs.matrix.outputs.hosts) }}
-    runs-on: ${{ matrix.host.architecture == 'x86_64' && vars.WINDOWS_11_X64_RUNNER || matrix.host.runner }}
+    runs-on: ${{ matrix.host.runner_variable != '' && vars[matrix.host.runner_variable] || matrix.host.runner }}
     timeout-minutes: 120
     steps:
       - name: confirm no native host is configured
@@ -61,75 +61,49 @@ jobs:
         if: matrix.host.id != 'hostless'
         with:
           node-version: '24'
-          architecture: ${{ matrix.host.architecture == 'aarch64' && 'arm64' || 'x64' }}
+          architecture: ${{ matrix.host.node_arch }}
       - name: Generate workspace aliases
-        if: matrix.host.id != 'hostless'
+        if: matrix.host.id != 'hostless' && matrix.host.requires_lune
         run: node dependencies/packages/core/dependencyLoader/index.ts --bridges-only
       - uses: ./.github/actions/setup-lune
+        if: matrix.host.id != 'hostless' && matrix.host.requires_lune
+      - name: Prepare declared native host
         if: matrix.host.id != 'hostless'
-      - name: Set up native Rust
-        if: matrix.host.id != 'hostless'
-        shell: pwsh
-        env:
-          RUST_TOOLCHAIN: ${{ matrix.host.toolchain }}
-        run: |
-          rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal --component rustfmt --component clippy
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Select native compilation resources
-        if: matrix.host.id != 'hostless'
-        shell: pwsh
-        run: |
-          $computer = Get-CimInstance Win32_ComputerSystem
-          $memoryGiB = $computer.TotalPhysicalMemory / 1GB
-          $jobs = [Math]::Max(1, [Math]::Min([int]$computer.NumberOfLogicalProcessors, [int][Math]::Floor(($memoryGiB - 2) / 2)))
-          "CARGO_BUILD_JOBS=$jobs" >> $env:GITHUB_ENV
-          $image = if ($env:ImageVersion) { $env:ImageVersion } else { 'unversioned' }
-          "CARGO_RUNNER_IMAGE=$image" >> $env:GITHUB_ENV
-          Write-Host "Cargo workers: $jobs"
-      - name: Restore native Cargo cache
-        if: matrix.host.id != 'hostless'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        id: cargo-cache
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            build/temp/cargo
-          key: cargo-v1-${{ matrix.host.toolchain }}-${{ env.CARGO_RUNNER_IMAGE }}-release-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', 'source/cargo/config.toml', 'hosts/**/build.toml') }}-${{ github.sha }}
-          restore-keys: |
-            cargo-v1-${{ matrix.host.toolchain }}-${{ env.CARGO_RUNNER_IMAGE }}-release-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', 'source/cargo/config.toml', 'hosts/**/build.toml') }}-
-      - name: Build Windows archive
-        if: matrix.host.id != 'hostless'
-        shell: pwsh
         env:
           CI_HOST_TARGET: ${{ matrix.host.id }}
-          CI_BUILD_TARGET: ${{ matrix.host.target }}
-          RUSTUP_TOOLCHAIN: ${{ matrix.host.toolchain }}
-        run: |
-          lune run source/packaging/windows-ci
-      - name: Save native Cargo cache
-        if: matrix.host.id != 'hostless' && steps.cargo-cache.outputs.cache-hit != 'true'
+        run: node .github/components/quality/workflows/native-host.cjs prepare
+      - name: Restore native compilation cache
+        if: matrix.host.id != 'hostless' && matrix.host.cache_paths != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: native-cache
+        with:
+          path: ${{ matrix.host.cache_paths }}
+          key: native-v2-${{ matrix.host.id }}-${{ matrix.host.cache_key }}-${{ env.NATIVE_RUNNER_IMAGE }}-${{ github.sha }}
+          restore-keys: |
+            native-v2-${{ matrix.host.id }}-${{ matrix.host.cache_key }}-${{ env.NATIVE_RUNNER_IMAGE }}-
+      - name: Build declared native host
+        if: matrix.host.id != 'hostless'
+        env:
+          CI_HOST_TARGET: ${{ matrix.host.id }}
+        run: node .github/components/quality/workflows/native-host.cjs build
+      - name: Save native compilation cache
+        if: matrix.host.id != 'hostless' && matrix.host.cache_paths != '' && steps.native-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            build/temp/cargo
-          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
-      - name: Upload Cargo timing diagnostics
-        if: ${{ !cancelled() && matrix.host.id != 'hostless' }}
+          path: ${{ matrix.host.cache_paths }}
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
+      - name: Upload native compilation diagnostics
+        if: ${{ !cancelled() && matrix.host.id != 'hostless' && matrix.host.diagnostics != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: cargo-timings-${{ matrix.host.id }}
-          path: build/temp/cargo/cargo-timings/
+          name: native-diagnostics-${{ matrix.host.id }}
+          path: ${{ matrix.host.diagnostics }}
           if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: matrix.host.id != 'hostless'
         with:
           name: application-${{ matrix.host.id }}
-          path: build/artifacts/application/${{ matrix.host.file }}
+          path: ${{ matrix.host.artifact }}
           if-no-files-found: error
   test:
     name: test (${{ matrix.host.id }})
@@ -139,7 +113,7 @@ jobs:
       fail-fast: false
       matrix:
         host: ${{ fromJSON(needs.matrix.outputs.hosts) }}
-    runs-on: ${{ matrix.host.architecture == 'x86_64' && vars.WINDOWS_11_X64_RUNNER || matrix.host.runner }}
+    runs-on: ${{ matrix.host.runner_variable != '' && vars[matrix.host.runner_variable] || matrix.host.runner }}
     timeout-minutes: 20
     steps:
       - name: confirm no native host is configured
@@ -153,36 +127,27 @@ jobs:
         if: matrix.host.id != 'hostless'
         with:
           node-version: '24'
-          architecture: ${{ matrix.host.architecture == 'aarch64' && 'arm64' || 'x64' }}
+          architecture: ${{ matrix.host.node_arch }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         if: matrix.host.id != 'hostless'
         with:
           name: application-${{ matrix.host.id }}
-      - name: Verify and measure the packaged Windows executable
+          path: build/downloaded-native
+      - name: Verify declared native artifact
         if: matrix.host.id != 'hostless'
-        shell: pwsh
         env:
-          HOST_FILE: ${{ matrix.host.file }}
-          HOST_ARCHITECTURE: ${{ matrix.host.architecture }}
-          EXPECT_WINDOWS_11: ${{ matrix.host.architecture == 'aarch64' || vars.WINDOWS_11_X64_RUNNER != '' }}
-        run: |
-          if ($env:EXPECT_WINDOWS_11 -eq 'true') {
-            $system = Get-CimInstance Win32_OperatingSystem
-            if ($system.ProductType -ne 1 -or [int]$system.BuildNumber -lt 22000) {
-              throw "Expected a Windows 11 desktop runner"
-            }
-          }
-          Expand-Archive -LiteralPath $env:HOST_FILE -DestinationPath build/package
-          node source/packaging/test-windows.cjs build/package $env:HOST_ARCHITECTURE build/windows-benchmark
-      - name: Render Windows probe measurements
-        if: matrix.host.id != 'hostless'
+          CI_HOST_TARGET: ${{ matrix.host.id }}
+          CI_HOST_RUNNER_OVERRIDE: ${{ matrix.host.runner_variable != '' && vars[matrix.host.runner_variable] || '' }}
+        run: node .github/components/quality/workflows/native-host.cjs test
+      - name: Render declared native measurements
+        if: matrix.host.id != 'hostless' && matrix.host.benchmark
         shell: bash
-        run: bash .github/components/quality/benchmark/render.sh build/windows-benchmark full
+        run: bash .github/components/quality/benchmark/render.sh build/native-benchmark full
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: matrix.host.id != 'hostless'
+        if: matrix.host.id != 'hostless' && matrix.host.benchmark
         with:
           name: benchmark-${{ matrix.host.id }}
-          path: build/windows-benchmark/
+          path: build/native-benchmark/
           if-no-files-found: error
   documentation:
     name: documentation

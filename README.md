@@ -24,6 +24,13 @@ uploads the renderer's HTML, SVG, and raw JSON. The report measures the elapsed
 time of the host-check process, including launch and teardown. Interactive
 rendering and tray behavior require a Windows desktop test.
 
+The native matrix discovers `source/hosts/<id>/ci.json` and its existing
+`host.toml` artifact contract. Host declarations select their GitHub-managed
+runner, preparation/build/test commands and optional cache and benchmark
+outputs. Windows-specific commands live in `source/packaging/`, not the
+matrix workflow. These contracts are the consumer-side candidate for a
+reusable Template native-host interface.
+
 Native CI runs formatting concurrently with one Cargo compilation lane per
 architecture. Tests, Clippy and distribution compilation share the release
 profile and target directory; Cargo schedules parallel compiler jobs internally.
