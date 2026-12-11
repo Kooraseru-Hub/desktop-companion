@@ -75,6 +75,30 @@ jobs:
         run: |
           rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal --component rustfmt --component clippy
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Select native compilation resources
+        if: matrix.host.id != 'hostless'
+        shell: pwsh
+        run: |
+          $computer = Get-CimInstance Win32_ComputerSystem
+          $memoryGiB = $computer.TotalPhysicalMemory / 1GB
+          $jobs = [Math]::Max(1, [Math]::Min([int]$computer.NumberOfLogicalProcessors, [int][Math]::Floor(($memoryGiB - 2) / 2)))
+          "CARGO_BUILD_JOBS=$jobs" >> $env:GITHUB_ENV
+          $image = if ($env:ImageVersion) { $env:ImageVersion } else { 'unversioned' }
+          "CARGO_RUNNER_IMAGE=$image" >> $env:GITHUB_ENV
+          Write-Host "Cargo workers: $jobs"
+      - name: Restore native Cargo cache
+        if: matrix.host.id != 'hostless'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: cargo-cache
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            build/temp/cargo
+          key: cargo-v1-${{ matrix.host.toolchain }}-${{ env.CARGO_RUNNER_IMAGE }}-release-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', 'source/cargo/config.toml', 'hosts/**/build.toml') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-v1-${{ matrix.host.toolchain }}-${{ env.CARGO_RUNNER_IMAGE }}-release-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', 'source/cargo/config.toml', 'hosts/**/build.toml') }}-
       - name: Build Windows archive
         if: matrix.host.id != 'hostless'
         shell: pwsh
@@ -84,6 +108,23 @@ jobs:
           RUSTUP_TOOLCHAIN: ${{ matrix.host.toolchain }}
         run: |
           lune run source/packaging/windows-ci
+      - name: Save native Cargo cache
+        if: matrix.host.id != 'hostless' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            build/temp/cargo
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+      - name: Upload Cargo timing diagnostics
+        if: ${{ !cancelled() && matrix.host.id != 'hostless' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cargo-timings-${{ matrix.host.id }}
+          path: build/temp/cargo/cargo-timings/
+          if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: matrix.host.id != 'hostless'
         with:

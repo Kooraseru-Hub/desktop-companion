@@ -121,7 +121,9 @@ function Windows.Toolchain(target: Hosts.Target): { [string]: string }
 	end
 	assert(Fs.isFile(linker), "missing MSVC linker: " .. linker)
 	environment.CARGO_TARGET_DIR = Process.cwd:gsub("\\", "/") .. "/build/temp/cargo"
-	environment.CARGO_BUILD_JOBS = Process.env.CARGO_BUILD_JOBS or "2"
+	if Process.env.CARGO_BUILD_JOBS then
+		environment.CARGO_BUILD_JOBS = Process.env.CARGO_BUILD_JOBS
+	end
 	environment["CARGO_TARGET_" .. triple:upper():gsub("-", "_") .. "_LINKER"] = linker
 	return environment
 end
@@ -147,14 +149,14 @@ function Windows.Run(target: Hosts.Target, development: boolean?)
 
 	local environment = Windows.Toolchain(target)
 	local triple = Shape.Text(target.configuration.target, "compiler target")
-	local distribution = table.clone(environment)
-	distribution.CARGO_TARGET_DIR = environment.CARGO_TARGET_DIR .. "/distribution"
 	local executable: string? = nil
 	CargoChecks.Pipeline(development, function(operation, release)
 		local result = CargoChecks.Execute(
 			operation,
-			if release then distribution else environment,
-			if development then nil else triple
+			environment,
+			if development then nil else triple,
+			nil,
+			release
 		)
 		assert(result.ok, `Windows Rust operation failed: {operation}`)
 		if operation == "build" then

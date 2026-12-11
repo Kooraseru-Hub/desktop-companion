@@ -24,4 +24,12 @@ uploads the renderer's HTML, SVG, and raw JSON. The report measures the elapsed
 time of the host-check process, including launch and teardown. Interactive
 rendering and tray behavior require a Windows desktop test.
 
+Native CI runs formatting concurrently with one Cargo compilation lane per
+architecture. Tests, Clippy and distribution compilation share the release
+profile and target directory; Cargo schedules parallel compiler jobs internally.
+Cache keys isolate the native toolchain, runner image and dependency inputs.
+The CI run uploads Cargo timing HTML separately from the Windows host-probe
+benchmark. A cold cache still requires compilation; a cancelled run does not
+establish a valid build or publish a package.
+
 Linux code and assets are tracked for the later Linux build pass.
