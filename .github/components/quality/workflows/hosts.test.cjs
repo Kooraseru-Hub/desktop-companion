@@ -50,5 +50,5 @@ test("a non-Windows host can declare its own commands without Rust or ZIP conven
   assert.equal(host.cache_paths, "");
   assert.equal(host.benchmark, false);
   fs.writeFileSync(declaration, JSON.stringify({ ...contract, policy: "../outside.toml" }));
-  assert.throws(() => matrix(root), /Unsafe native host path/);
+  assert.throws(() => matrix(root), /Unsafe native input/);
 });
