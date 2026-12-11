@@ -86,6 +86,7 @@ jobs:
         env:
           CI_HOST_TARGET: ${{ matrix.host.id }}
           CI_NATIVE_CACHE_HIT: ${{ steps.native-cache.outputs.cache-hit }}
+          CI_NATIVE_CACHE_MATCHED_KEY: ${{ steps.native-cache.outputs.cache-matched-key }}
         run: node .github/components/quality/workflows/native-host.cjs build
       - name: Save native compilation cache
         if: matrix.host.id != 'hostless' && matrix.host.cache_paths != '' && steps.native-cache.outputs.cache-hit != 'true'

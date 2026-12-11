@@ -67,6 +67,18 @@ function verifyState(executable, packageRoot, cwd, env) {
   return result.elapsed;
 }
 
+function verifyProvenance(packageRoot, architecture, revision) {
+  const metadata = JSON.parse(fs.readFileSync(path.join(packageRoot, "share/desktop-companion/build.json"), "utf8"));
+  assert.equal(metadata.version, 1);
+  assert.match(metadata.revision, /^[a-f0-9]{40}$/);
+  assert.equal(metadata.revision, revision, "package revision does not match the measured checkout");
+  assert.equal(metadata.host, "windows-" + (architecture === "aarch64" ? "arm64" : "x64"));
+  assert.equal(metadata.target, "windows-" + architecture);
+  assert.equal(metadata.profile, "release", "benchmark must use a release package");
+  assert.match(metadata.toolchain, new RegExp("^\\d+\\.\\d+\\.\\d+-" + architecture + "-pc-windows-msvc$"));
+  return metadata;
+}
+
 function packageBytes(directory) {
   let bytes = 0;
   for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
@@ -88,6 +100,7 @@ function run(packageRoot, architecture, output, archive) {
   const executable = path.resolve(packageRoot, "bin/desktop-companion.exe");
   verifyMachine(executable, architecture);
   verifyResources(packageRoot);
+  verifyProvenance(packageRoot, architecture, process.env.MEASURED_SHA || process.env.GITHUB_SHA);
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "companion-package-"));
   const env = { ...process.env, DESKTOP_COMPANION_DATA: path.join(cwd, "data"), XDG_RUNTIME_DIR: path.join(cwd, "runtime") };
   delete env.DESKTOP_COMPANION_RESOURCES;
@@ -129,4 +142,4 @@ function run(packageRoot, architecture, output, archive) {
 }
 
 if (require.main === module) run(...process.argv.slice(2));
-module.exports = { verifyMachine, verifyResources, packageBytes };
+module.exports = { verifyMachine, verifyResources, verifyProvenance, packageBytes };

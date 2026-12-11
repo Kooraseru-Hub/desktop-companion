@@ -8,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
-const { verifyMachine, verifyResources, packageBytes } = require("./test-windows.cjs");
+const { verifyMachine, verifyResources, verifyProvenance, packageBytes } = require("./test-windows.cjs");
 
 const ROOT = path.resolve(__dirname, "../..");
 const SCENARIOS = new Set(["static", "idle", "roaming"]);
@@ -57,6 +57,7 @@ function run(packageRoot, output, revision, scenario = "idle", count = "5", dura
   const executable = path.join(packageRoot, "bin/desktop-companion.exe");
   verifyMachine(executable, process.arch === "arm64" ? "aarch64" : "x86_64");
   verifyResources(packageRoot);
+  const provenance = verifyProvenance(packageRoot, process.arch === "arm64" ? "aarch64" : "x86_64", revision);
   fs.mkdirSync(output, { recursive: true });
   const executableSha256 = createHash("sha256").update(fs.readFileSync(executable)).digest("hex");
   const resourcesSha256 = createHash("sha256").update(fs.readFileSync(path.join(packageRoot, "share/desktop-companion/resources/manifest.json"))).digest("hex");
@@ -64,7 +65,7 @@ function run(packageRoot, output, revision, scenario = "idle", count = "5", dura
     version: 1, kind: "local-desktop", runId, revision, scenario, seconds, started,
     architecture: process.arch, windowsBuild: system, cpu: os.cpus()[0]?.model,
     logicalProcessors: os.availableParallelism(), ramBytes: os.totalmem(), executableSha256, resourcesSha256,
-    packageBytes: packageBytes(packageRoot), frameLimit: 60, trials: [],
+    packageBytes: packageBytes(packageRoot), toolchain: provenance.toolchain, frameLimit: 60, trials: [],
   };
   function trial(index, warmup) {
     const work = fs.mkdtempSync(path.join(os.tmpdir(), "desktop-companion-profile-"));

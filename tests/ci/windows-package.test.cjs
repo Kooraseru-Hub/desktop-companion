@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { verifyMachine, verifyResources, packageBytes } = require("../../source/packaging/test-windows.cjs");
+const { verifyMachine, verifyResources, verifyProvenance, packageBytes } = require("../../source/packaging/test-windows.cjs");
 
 function temporary(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "desktop-package-test-"));
@@ -62,4 +62,18 @@ test("desktop metrics reject fake or incomplete render samples", () => {
   assert.equal(metrics(profile, process)["windows.capture.fps"], 60);
   assert.throws(() => metrics({ ...profile, captures: 1 }, process), /insufficient actual/);
   assert.throws(() => metrics({ ...profile, capture_fps: NaN }, process), /invalid desktop metrics/);
+});
+
+test("package provenance binds the release to its exact source revision and native target", t => {
+  const directory = temporary(t);
+  const share = path.join(directory, "share/desktop-companion");
+  fs.mkdirSync(share, { recursive: true });
+  const revision = "a".repeat(40);
+  fs.writeFileSync(path.join(share, "build.json"), JSON.stringify({
+    version: 1, revision, host: "windows-arm64", target: "windows-aarch64",
+    toolchain: "1.98.0-aarch64-pc-windows-msvc", profile: "release",
+  }));
+  assert.equal(verifyProvenance(directory, "aarch64", revision).revision, revision);
+  assert.throws(() => verifyProvenance(directory, "aarch64", "b".repeat(40)), /revision does not match/);
+  assert.throws(() => verifyProvenance(directory, "x86_64", revision), /windows-arm64/);
 });

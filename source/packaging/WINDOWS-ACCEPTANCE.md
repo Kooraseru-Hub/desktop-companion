@@ -21,7 +21,9 @@ interactive Windows 11 compatibility.
 ## Local desktop profile
 
 Extract the native ZIP to a directory, use native Node.js, and supply the exact
-source commit of the package. Run from the repository root on an interactive
+source commit recorded in the package's `share/desktop-companion/build.json`.
+The harness rejects a mismatched revision, toolchain, target or non-release
+profile. Run from the repository root on an interactive
 Windows 11 desktop. Keep the display configuration and GPU driver fixed during
 comparisons. Do not compare different physical machines as a performance regression.
 
@@ -46,7 +48,8 @@ renderer. It is not an Actions run or a trusted paired comparison. Keep
 
 The native CI diagnostics contain Cargo timing HTML and `native-build.json`
 with elapsed build time, cache state, revision and runner image. A first run
-with no cache is cold; a later same-toolchain run must show a restored cache
-before calling it warm. To assess incremental performance, compare the same
+with no cache is cold; a later same-toolchain run must show `cacheRestored`
+before calling it warm. `cacheExactHit` distinguishes an exact revision hit
+from a prefix restore after a source-only change. To assess incremental performance, compare the same
 runner class after a small source-only change, not after changing Cargo.lock
 or the native toolchain. No speedup is claimed until these runs exist.
