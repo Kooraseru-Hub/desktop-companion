@@ -222,6 +222,7 @@ function CargoChecks.Arguments(
 	-- Treat a stale lockfile as a verification failure instead of letting Cargo rewrite it.
 	table.insert(arguments, "--locked")
 
+	-- Package only the application binary. Workspace checks cover support crates too.
 	if operation == "build" then
 		table.insert(arguments, "--bin")
 		table.insert(arguments, CargoChecks.Application())
@@ -229,6 +230,7 @@ function CargoChecks.Arguments(
 		table.insert(arguments, "--workspace")
 	end
 
+	-- Include test-only targets in lint coverage.
 	if operation == "clippy" then
 		table.insert(arguments, "--all-targets")
 	end
