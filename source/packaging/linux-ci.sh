@@ -37,7 +37,7 @@ case "${1:?Select prepare, build or test}" in
         (cd "$destination/share/desktop-companion/resources" && sha256sum -c "$destination/factory.sha256")
         image=$(awk 'NR==2 && $1=="FROM" {print $2}' hosts/linux/Dockerfile)
         docker run --rm -v "$destination:/package:ro" "$image" bash -euc '
-            dnf -qy install qt6-qtdeclarative kf6-kconfig libwayland-client mesa-libEGL libxkbcommon
+            dnf -qy install qt6-qtdeclarative kf6-kconfig libwayland-client mesa-libEGL libxkbcommon jq
             for file in /package/bin/desktop-companion /package/bin/companion-cursor \
                 /package/plasma/package/contents/backend/libcompanionbackend.so; do
                 dependencies=$(ldd "$file")
@@ -49,15 +49,17 @@ case "${1:?Select prepare, build or test}" in
             mkdir -m 700 -p "$XDG_RUNTIME_DIR"
             /package/bin/desktop-companion --library-state > /tmp/state.json
             cat /tmp/state.json
+            resources=/package/share/desktop-companion/resources
+            model=$(jq -er ".defaults.model" "$resources/manifest.json")
+            factory=$(jq -er ".selection | select(.failure == null and .factory_default.path == .desired.path) | .factory_default.path" /tmp/state.json)
+            test "$(realpath -e -- "$factory")" = "$(realpath -e -- "$resources/$model")"
             /package/bin/desktop-companion --preference-set mouse_tracking false
-            /package/bin/desktop-companion --preference-get mouse_tracking
+            /package/bin/desktop-companion --preference-get mouse_tracking | jq -e ".value == false"
         ' > "$destination/verification.log" 2>&1 || {
             cat "$destination/verification.log"
             exit 1
         }
         cat "$destination/verification.log"
-        grep -Fq '/package/share/desktop-companion/resources/workshop/characters/demo.vrm' "$destination/verification.log"
-        grep -Eq '"value"[[:space:]]*:[[:space:]]*false' "$destination/verification.log"
         ;;
     *) exit 2 ;;
 esac
