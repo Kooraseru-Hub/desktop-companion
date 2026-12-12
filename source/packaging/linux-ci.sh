@@ -37,7 +37,7 @@ case "${1:?Select prepare, build or test}" in
         (cd "$destination/share/desktop-companion/resources" && sha256sum -c "$destination/factory.sha256")
         image=$(awk 'NR==2 && $1=="FROM" {print $2}' hosts/linux/Dockerfile)
         docker run --rm -v "$destination:/package:ro" "$image" bash -euc '
-            dnf -qy install qt6-qtdeclarative kf6-kconfig wayland-libs mesa-libEGL libxkbcommon
+            dnf -qy install qt6-qtdeclarative kf6-kconfig libwayland-client mesa-libEGL libxkbcommon
             for file in /package/bin/desktop-companion /package/bin/companion-cursor \
                 /package/plasma/package/contents/backend/libcompanionbackend.so; do
                 dependencies=$(ldd "$file")

@@ -19,6 +19,12 @@ for tool in kpackagetool6 spectacle; do
     command -v "$tool" >/dev/null || { echo "Install $tool first." >&2; exit 1; }
 done
 
+data="${XDG_DATA_HOME:-$HOME/.local/share}/desktop-companion"
+destination="$data/installation"
+mkdir -p -- "$data"
+exec 8>"$data/.install.lock"
+flock 8
+
 native_stage=
 pending=
 previous=
@@ -52,9 +58,6 @@ for file in bin/desktop-companion bin/companion-cursor bin/desktop-companion-con
     plasma/package/metadata.json share/desktop-companion/resources/manifest.json; do
     [[ -f "$package/$file" ]] || { echo "Missing package file: $file" >&2; exit 1; }
 done
-data="${XDG_DATA_HOME:-$HOME/.local/share}/desktop-companion"
-destination="$data/installation"
-mkdir -p -- "$data"
 pending=$(mktemp -d "$data/.installation.XXXXXX")
 cp -a -- "$package/bin" "$package/share" "$pending/"
 if [[ -x "$destination/bin/desktop-companion-control" ]]; then
