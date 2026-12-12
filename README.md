@@ -15,7 +15,8 @@ variable `WINDOWS_11_X64_RUNNER` to an available GitHub-managed **Base Windows 1
 Desktop** x64 larger runner to exercise the x64 package on desktop Windows in CI.
 
 Extract the archive and run `bin/desktop-companion.exe`. Keep `bin` and `share`
-together so the executable can find the factory model and animations. The tray
+together so the executable can find the factory model and animations. The ZIP
+includes the matching Visual C++ runtime DLLs beside the executable. The tray
 menu opens the controls and provides **Exit**.
 
 CI verifies the archive's PE architecture and factory resource hashes, then runs
@@ -27,17 +28,19 @@ rendering and tray behavior require a Windows desktop test.
 The native matrix discovers `source/hosts/<id>/ci.json` and its existing
 `host.toml` artifact contract. Host declarations select their GitHub-managed
 runner, preparation/build/test commands and optional cache and benchmark
-outputs. Windows-specific commands live in `source/packaging/`, not the
-matrix workflow. These contracts are the consumer-side candidate for a
-reusable Template native-host interface.
+outputs. The shared Template native host contract uses the canonical
+`tools.ciPackages` dependency. Application-specific commands live in
+`source/packaging/`.
 
 Native CI runs formatting concurrently with one Cargo compilation lane per
 architecture. Tests, Clippy and distribution compilation share the release
 profile and target directory; Cargo schedules parallel compiler jobs internally.
 Cache keys isolate the native toolchain, runner image and dependency inputs.
-The CI run uploads Cargo timing HTML separately from the Windows host-probe
-benchmark. A cold cache still requires compilation; a cancelled run does not
-establish a valid build or publish a package.
+Each CI run retains Cargo timing HTML, per-operation measurements and cache
+transport timings alongside its compilation report. The Windows package-probe
+report records executable and ZIP sizes and measures process launch and
+teardown. Publication rehearsal requires successful native packages and
+verification for both architectures.
 
 See [Windows acceptance and profiling](source/packaging/WINDOWS-ACCEPTANCE.md)
 for the desktop test matrix, real rendering and process measurements, and

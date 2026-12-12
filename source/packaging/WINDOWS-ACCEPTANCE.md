@@ -10,10 +10,11 @@ interactive Windows 11 compatibility.
 | Correct PE machine type and package resource hashes | Pending | Pending | Native package job |
 | Packaged factory model loads from a different working directory | Pending | Pending | Native package job |
 | Preferences persist across process restarts | Pending | Pending | Native package job |
-| Portable ZIP runs without development tools | Pending | Pending | Clean Windows 11 desktop |
+| Portable ZIP runs without development tools or a preinstalled VC redistributable | Pending | Pending | Clean Windows 11 desktop |
 | Factory model first transparent frame and idle animation | Pending | Pending | Bounded desktop benchmark, capture PNG |
 | Walking/roaming, position and bounds | Pending | Pending | Desktop observation, roaming benchmark |
 | Tray controls, visibility, exit and settings | Pending | Pending | Desktop observation |
+| Mouse tracking on and off | Pending | Pending | Desktop observation |
 | Multiple monitors, mixed DPI and negative monitor coordinates | Pending | Pending | Desktop observation |
 | Repeated model loading and long-running resource stability | Pending | Pending | Desktop soak test |
 | Equivalent ARM64/x64 behavior | Pending | Pending | Both native Windows 11 sessions |
@@ -37,6 +38,7 @@ git switch --detach $revision
 $env:MEASURED_SHA = $revision
 $architecture = if ($hostId -eq 'windows-arm64') { 'aarch64' } else { 'x86_64' }
 node source/packaging/test-windows.cjs $package $architecture "build/acceptance-$hostId/probe" $zip
+if ($LASTEXITCODE -ne 0) { throw "Package verification failed" }
 foreach ($scenario in @('static', 'idle', 'roaming', 'gpu')) {
     node source/packaging/benchmark-windows.cjs $package "build/acceptance-$hostId/$scenario" $revision $scenario 5 30
     if ($LASTEXITCODE -ne 0) { throw "$scenario benchmark failed" }
@@ -74,9 +76,26 @@ warmup and 120–1800 second measured sessions. The normal five-trial harness
 covers repeated fresh model loads. Repeated replacement in a single running
 desktop session is still a separate interactive acceptance check.
 
-The local result uses a numeric **local** run identifier solely for the existing
-renderer. It is not an Actions run or a trusted paired comparison. Keep
-`local-evidence.json`, the per-trial logs and package hashes with each report.
+A reviewer can validate a copied evidence directory against the matching
+extracted package and regenerate the report without running the application.
+The report includes trial summaries and a capture-interval distribution when
+the run has multiple trials. Startup timing covers entry into the native
+Windows controller through the first capture or completed window upload.
+Render durations describe time spent in the CPU render update. Presentation
+durations cover premultiplication and the native upload call.
+
+```bash
+node source/packaging/benchmark-windows.cjs --ingest "$evidence_directory" "$package_directory" "$packaged_revision"
+bash .github/components/quality/benchmark/render.sh "$evidence_directory" full
+```
+
+Keep the package hashes, raw per-trial profiles and process telemetry, and
+`statistics.json` with the report. The ingest command binds the evidence to the
+native executable and factory manifest hashes and recomputes the renderer
+input from raw samples. These checks validate bundle consistency. The evidence
+is supplied by the physical machine's operator. The local run identifier is
+separate from Actions and the PR pair authorization policy still applies to
+reports published through the paired benchmark workflow.
 
 ## Compilation measurements
 

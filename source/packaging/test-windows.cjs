@@ -7,23 +7,9 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { performance } = require("node:perf_hooks");
+const { verifyMachine, verify: verifyRuntime } = require("./windows-runtime.cjs");
 
 const MACHINE = { aarch64: 0xaa64, x86_64: 0x8664 };
-
-function verifyMachine(executable, architecture) {
-  const descriptor = fs.openSync(executable, "r");
-  try {
-    const dos = Buffer.alloc(64);
-    assert.equal(fs.readSync(descriptor, dos, 0, dos.length, 0), dos.length);
-    assert.equal(dos.subarray(0, 2).toString(), "MZ");
-    const pe = Buffer.alloc(6);
-    assert.equal(fs.readSync(descriptor, pe, 0, pe.length, dos.readUInt32LE(60)), pe.length);
-    assert.equal(pe.subarray(0, 4).toString(), "PE\0\0");
-    assert.equal(pe.readUInt16LE(4), MACHINE[architecture], "Incorrect executable architecture");
-  } finally {
-    fs.closeSync(descriptor);
-  }
-}
 
 function verifyResources(packageRoot) {
   const resources = path.join(packageRoot, "share/desktop-companion/resources");
@@ -106,7 +92,7 @@ function run(packageRoot, architecture, output, archive) {
   assert.equal(process.arch, architecture === "aarch64" ? "arm64" : "x64");
   const executable = path.resolve(packageRoot, "bin/desktop-companion.exe");
   assert.deepEqual(fs.readdirSync(packageRoot).sort(), ["bin", "share"]);
-  assert.deepEqual(fs.readdirSync(path.join(packageRoot, "bin")), ["desktop-companion.exe"]);
+  verifyRuntime(packageRoot, architecture);
   assert.deepEqual(fs.readdirSync(path.join(packageRoot, "share")), ["desktop-companion"]);
   assert.deepEqual(fs.readdirSync(path.join(packageRoot, "share/desktop-companion")).sort(), ["build.json", "resources"]);
   verifyMachine(executable, architecture);

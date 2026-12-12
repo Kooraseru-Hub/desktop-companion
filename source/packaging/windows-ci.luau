@@ -27,6 +27,13 @@ local provenance = {
 }
 Fs.writeFile("build/results/builds/local/share/desktop-companion/build.json", Serde.encode("json", provenance, true) .. "\n")
 
+local runtime = Process.exec(
+	"node",
+	{ "source/packaging/windows-runtime.cjs", "build/results/builds/local", architecture },
+	{ stdio = "inherit" }
+)
+assert(runtime.ok, "Windows runtime staging failed")
+
 local destination = "build/artifacts/application"
 Fs.writeDir(destination)
 local archive = `{destination}/{host}.zip`

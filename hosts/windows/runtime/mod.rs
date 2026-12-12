@@ -186,8 +186,10 @@ struct Metrics {
     render: Duration,
     presentation: Duration,
     first_capture: Option<Instant>,
+    first_present: Option<Instant>,
     last_capture: Option<Instant>,
     model_load: Duration,
+    animation_load: Duration,
     capture_intervals: Vec<f64>,
     render_samples: Vec<f64>,
     profiling: bool,
@@ -216,6 +218,7 @@ impl Metrics {
             "capture_fps": if seconds > 0.0 { self.captures.saturating_sub(1) as f64 / seconds } else { 0.0 },
             "render_ms_per_update": self.render.as_secs_f64() * 1000.0 / self.updates.max(1) as f64,
             "model_load_ms": self.model_load.as_secs_f64() * 1000.0,
+            "animation_load_ms": self.animation_load.as_secs_f64() * 1000.0,
             "capture_interval_p95_ms": Self::percentile(&self.capture_intervals, 0.95),
             "capture_interval_p99_ms": Self::percentile(&self.capture_intervals, 0.99),
             "render_p95_ms": Self::percentile(&self.render_samples, 0.95),
@@ -242,6 +245,7 @@ impl Avatar {
             .clone()
             .map(Ok)
             .unwrap_or_else(motions::selection)?;
+        let idle_started = Instant::now();
         let idle_path = options
             .animation
             .clone()
@@ -269,7 +273,13 @@ impl Avatar {
                     })
                     .transpose()?
             };
+        let idle_load = if options.tpose {
+            Duration::ZERO
+        } else {
+            idle_started.elapsed()
+        };
         let mut renderer = Renderer::with_reference(model, idle, settings.foot_ik, reference)?;
+        let mut animation_load = idle_load;
         let walk = options
             .walk_animation
             .clone()
@@ -285,7 +295,9 @@ impl Avatar {
                 .resource_mut::<animation::Playback>();
             if playback.reference.is_none() {
                 playback.live = None;
+                let walk_started = Instant::now();
                 playback.walk_clip = motions::load(&path)?;
+                animation_load += walk_started.elapsed();
             }
         }
         renderer.stream_frames();
@@ -304,6 +316,7 @@ impl Avatar {
             last_phase: "idle",
             metrics: Metrics {
                 model_load: load_started.elapsed(),
+                animation_load,
                 profiling: std::env::var_os("DESKTOP_COMPANION_PROFILE").is_some(),
                 ..Metrics::default()
             },
@@ -428,7 +441,9 @@ impl Avatar {
                 let pixels = premultiplied(pixels);
                 host.present(rect, pixels.as_raw())?;
                 self.upload = Some(rect);
-                self.metrics.presentation += presentation_start.elapsed();
+                let presented = Instant::now();
+                self.metrics.first_present.get_or_insert(presented);
+                self.metrics.presentation += presented - presentation_start;
                 self.metrics.presents += 1;
             } else if let Some(previous) = self.upload.as_mut()
                 && *previous != rect
@@ -818,6 +833,12 @@ pub fn run(mut options: Options) -> Result<()> {
                 report["startup_first_capture_ms"] =
                     serde_json::json!(first.duration_since(start).as_secs_f64() * 1000.0);
             }
+            if let Some(first) = avatar.metrics.first_present {
+                report["startup_first_present_ms"] =
+                    serde_json::json!(first.duration_since(start).as_secs_f64() * 1000.0);
+            }
+            report["capture_intervals_ms"] = serde_json::json!(avatar.metrics.capture_intervals);
+            report["render_durations_ms"] = serde_json::json!(avatar.metrics.render_samples);
             if let Some(rect) = avatar.upload {
                 report["viewport"] = serde_json::json!([rect.width, rect.height]);
             }
