@@ -1,0 +1,19 @@
+# Shared application commands, outputs and factory resources.
+# Host and architecture folders supply build targets.
+[build]
+runner = "ubuntu-24.04"
+commands = [["lune", "run", "ci/main.luau", "project-build"]]
+package_paths = ["build/results/builds/local"]
+
+[images]
+enabled = false
+names = []
+
+# Factory resources are build inputs, independent of user preferences and Workshop.
+[resources]
+files = ["assets/workshop/characters/demo.vrm", "assets/workshop/animations/idle.vrma", "assets/workshop/animations/walk.vrma", "assets/workshop/animations/walk.LICENSE.md"]
+
+[resources.defaults]
+idle = "assets/workshop/animations/idle.vrma"
+walk = "assets/workshop/animations/walk.vrma"
+model = "assets/workshop/characters/demo.vrm"

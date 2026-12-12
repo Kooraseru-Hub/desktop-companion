@@ -1,0 +1,16 @@
+{
+  "title": "Action summary",
+  "subtitle": "Preview retirement",
+  "quality": false,
+  "jobs": {
+    "retire": {
+      "label": "Retire preview",
+      "jobName": "retire preview"
+    }
+  },
+  "repairs": {
+    "retire preview": {
+      "failure": "Inspect preview deployment logs and reconcile the closed pull request using the manual Preview workflow."
+    }
+  }
+}

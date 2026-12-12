@@ -1,0 +1,28 @@
+{
+  "title": "Action summary",
+  "quality": false,
+  "subtitle": "Repository maintenance",
+  "jobs": {
+    "validate": {
+      "label": "Validate records",
+      "jobName": "validate"
+    },
+    "apply": {
+      "label": "Apply maintenance",
+      "jobName": "apply"
+    }
+  },
+  "repairs": {
+    "apply": {
+      "failure": "Inspect the repository records, permissions and protected publication environment.",
+      "links": [
+        {
+          "target": "maintenance",
+          "label": "maintenance",
+          "detail": "inspect",
+          "logo": "githubactions"
+        }
+      ]
+    }
+  }
+}

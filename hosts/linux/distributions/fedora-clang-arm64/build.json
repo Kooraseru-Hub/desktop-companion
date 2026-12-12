@@ -1,0 +1,90 @@
+{
+  "build": {
+    "runner": "ubuntu-24.04-arm",
+    "platform": "linux/arm64",
+    "target": "aarch64-unknown-linux-gnu",
+    "profile": "clang",
+    "environment": {
+      "CC": "clang",
+      "CXX": "clang++"
+    },
+    "probes": [
+      {
+        "argv": [
+          "clang",
+          "--version"
+        ],
+        "code": 0
+      },
+      {
+        "argv": [
+          "clang++",
+          "--version"
+        ],
+        "code": 0
+      },
+      {
+        "argv": [
+          "clang++",
+          "hosts/linux/distributions/smoke.cpp",
+          "-o",
+          "build/temp/toolchain-smoke"
+        ],
+        "code": 0
+      },
+      {
+        "argv": [
+          "build/temp/toolchain-smoke"
+        ],
+        "code": 0,
+        "stdout_contains": "toolchain ready"
+      }
+    ],
+    "reuse_identity": "source_tree"
+  },
+  "image": {
+    "runner": "ubuntu-24.04-arm",
+    "platform": "linux/arm64",
+    "distro": "fedora",
+    "version": "44",
+    "base": "fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80",
+    "recipe": "Dockerfile",
+    "profile": "clang",
+    "common_packages": [
+      "bash",
+      "ca-certificates",
+      "git",
+      "cmake",
+      "ninja-build",
+      "pkgconf-pkg-config",
+      "python3"
+    ],
+    "packages": [
+      "clang",
+      "lld",
+      "gcc",
+      "gcc-c++",
+      "make"
+    ],
+    "inventory": [
+      "rpm",
+      "-qa"
+    ],
+    "probes": [
+      {
+        "argv": [
+          "clang",
+          "--version"
+        ],
+        "code": 0
+      },
+      {
+        "argv": [
+          "clang++",
+          "--version"
+        ],
+        "code": 0
+      }
+    ]
+  }
+}

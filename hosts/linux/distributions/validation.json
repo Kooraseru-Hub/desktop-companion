@@ -1,0 +1,64 @@
+{
+  "rules": [
+    {
+      "path": "images.*.platform",
+      "kind": "string",
+      "enum": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    {
+      "path": "images.*.profile",
+      "kind": "string",
+      "enum": [
+        "gcc",
+        "clang",
+        "rust",
+        "mingw"
+      ]
+    },
+    {
+      "path": "images.*.distro",
+      "kind": "string",
+      "enum": [
+        "alpine",
+        "debian",
+        "ubuntu",
+        "fedora",
+        "arch"
+      ]
+    }
+  ],
+  "collections": [
+    {
+      "path": "images",
+      "rules": [
+        {
+          "path": "platform",
+          "equals": "linux/amd64",
+          "when": {
+            "path": "distro",
+            "equals": "arch"
+          }
+        },
+        {
+          "path": "runner",
+          "equals": "ubuntu-24.04",
+          "when": {
+            "path": "platform",
+            "equals": "linux/amd64"
+          }
+        },
+        {
+          "path": "runner",
+          "equals": "ubuntu-24.04-arm",
+          "when": {
+            "path": "platform",
+            "equals": "linux/arm64"
+          }
+        }
+      ]
+    }
+  ]
+}

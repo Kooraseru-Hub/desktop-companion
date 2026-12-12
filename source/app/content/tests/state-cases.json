@@ -1,0 +1,7 @@
+{
+  "primary": "workshop/models/preferred.vrm",
+  "newer_speed": {"speed": 150},
+  "legacy_speed": {"speed": 200},
+  "malformed_content": "not a model",
+  "corrupt_database": "not a SQLite database"
+}

@@ -1,0 +1,23 @@
+"use strict";
+const fs=require("node:fs"),path=require("node:path"),{spawnSync}=require("node:child_process");
+const root=path.resolve(__dirname,"../../../../..");
+const config=require(path.join(root,"config/publishing/pages/main.json"));
+const staged=path.join(root,"build/documentation/content"),source=path.resolve(root,config.directory);
+fs.rmSync(staged,{recursive:true,force:true});
+fs.mkdirSync(path.dirname(staged),{recursive:true});
+fs.cpSync(source,staged,{recursive:true,filter:p=>p!==path.join(source,"repository")});
+const releaseDirectory=path.join(root,"releases"),releasePage=path.join(staged,"release-notes");
+if(fs.existsSync(releasePage))throw Error("release-notes is generated from releases/");
+fs.mkdirSync(releasePage,{recursive:true});
+const releases=fs.existsSync(releaseDirectory)?fs.readdirSync(releaseDirectory,{withFileTypes:true}).filter(e=>e.isDirectory()).map(e=>{
+ const record=JSON.parse(fs.readFileSync(path.join(releaseDirectory,e.name,"release.json"),"utf8"));
+ if(record.version!==e.name||!/^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$/.test(record.version)||record.notes!=="notes.md"||!Number.isSafeInteger(record.sequence))throw Error("Invalid release record");
+ return record;
+}).sort((a,b)=>b.sequence-a.sequence):[];
+const notes=releases.map(r=>"## "+r.version+"\n\n"+fs.readFileSync(path.join(releaseDirectory,r.version,r.notes),"utf8").replace(/^(#{1,5}) /gm,"$1# ")).join("\n\n");
+fs.writeFileSync(path.join(releasePage,"index.md"),"---\ntitle: Release notes\ndescription: Authored release history.\n---\n\n"+(notes||"No releases have been authored yet.")+"\n");
+const env={...process.env,DOCS_ROOT:root,DOCS_DIRECTORY:path.relative(root,staged),DOCS_IMAGES:config.images,DOCS_THEME:config.theme,DOCS_NAVIGATION:config.navigation,DOCS_TITLE:config.title,DOCS_LOCALES:config.locales.join(","),DOCS_AUTO_TRANSLATE:String(config.autoTranslate===true),DOCS_OUTPUT:"build/github/pages"};
+const loader=path.join(root,"dependencies/packages/core/dependencyLoader/index.ts");
+const result=spawnSync(process.execPath,[loader,"--only","tools.documentation","--exec","tools.documentation",...process.argv.slice(2)],{cwd:root,env,stdio:"inherit",windowsHide:true});
+if(result.error)throw result.error;
+process.exitCode=result.status??1;
