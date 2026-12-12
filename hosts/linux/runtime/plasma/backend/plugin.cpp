@@ -144,19 +144,21 @@ public:
         }
         return {};
     }
-    Q_INVOKABLE void setArea(QRectF rect) {
-        QScreen *screen = QGuiApplication::screenAt(rect.center().toPoint());
-        if (!screen || !QRectF(screen->geometry()).contains(rect) || rect.width()<160 || rect.height()<180) {
-            setError(tr("Choose an area at least 160 × 180 that fits on one screen.")); return;
+    Q_INVOKABLE bool setArea(QRectF selection) {
+        const QRect rect = selection.toAlignedRect();
+        QScreen *screen = QGuiApplication::screenAt(rect.center());
+        if (!screen || !screen->geometry().contains(rect) || rect.width()<160 || rect.height()<180) {
+            setError(tr("Choose an area at least 160 × 180 that fits on one screen.")); return false;
         }
-        const QRectF local=rect.translated(-screen->geometry().topLeft());
+        const QRect local=rect.translated(-screen->geometry().topLeft());
         const QJsonObject frame{{"x",local.x()},{"y",local.y()},{"width",local.width()},{"height",local.height()},{"output",screen->name()}};
-        if (!writePreference("platform.linux.frame",frame)) return;
+        if (!writePreference("platform.linux.frame",frame)) return false;
         setError({}); publish(); Q_EMIT areaChanged();
+        return true;
     }
     Q_INVOKABLE void setRunning(bool enabled) {
         if (busy()) return;
-        auto helper = QStandardPaths::findExecutable("desktop-companion-control");
+        const auto helper = installedExecutable("desktop-companion-control");
         if (helper.isEmpty() || !QFile::exists(helper)) { setError(tr("The renderer helper is unavailable. Repair the Desktop Companion installation.")); return; }
         m_control = new QProcess(this);
         connect(m_control, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
@@ -224,9 +226,15 @@ private:
     QJsonObject m_preferences;
     QString m_notice;
     QString m_selectionError;
+    QString installedExecutable(const QString &name) const {
+        const auto data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+        const auto packaged = data + "/desktop-companion/installation/bin/" + name;
+        if (QFileInfo(packaged).isExecutable()) return packaged;
+        return QStandardPaths::findExecutable(name);
+    }
     QString executable() const {
-        const auto installed=QStandardPaths::findExecutable("desktop-companion");
-        return installed.isEmpty()?runtime()+"/desktop-companion":installed;
+        const auto installed = installedExecutable("desktop-companion");
+        return installed.isEmpty() ? runtime() + "/desktop-companion" : installed;
     }
     bool bridge(const QStringList &arguments, QJsonObject *reply=nullptr) {
         QProcess process; process.start(executable(),arguments);
@@ -308,7 +316,7 @@ private:
         m_selection->deleteLater(); m_selection = nullptr;
         m_temp.reset(); // Delete both the capture and isolated settings.
         Q_EMIT selectingChanged();
-        if (rect.isValid()) setArea(rect); else publish(); // Escape keeps the previous area.
+        if (!rect.isValid() || !setArea(rect)) publish(); // Keep the previous area and restore visibility.
     }
     bool m_running = false;
     QString m_error;

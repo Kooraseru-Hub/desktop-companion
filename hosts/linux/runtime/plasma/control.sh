@@ -10,7 +10,10 @@ mkdir -p -- "$runtime_dir"
 exec 9>"$runtime_dir/control.lock"
 flock 9
 binary=${DESKTOP_COMPANION_EXECUTABLE:-}
-if [[ -z "$binary" ]]; then binary=$(command -v desktop-companion || true); fi
+if [[ -z "$binary" ]]; then
+    sibling="$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")/desktop-companion"
+    if [[ -x "$sibling" ]]; then binary=$sibling; else binary=$(command -v desktop-companion || true); fi
+fi
 if [[ -z "$binary" && -x "$runtime_dir/desktop-companion" ]]; then binary="$runtime_dir/desktop-companion"; fi
 if [[ -n "$binary" ]]; then binary=$(realpath -- "$binary"); fi
 pid_file="$runtime_dir/process.pid"

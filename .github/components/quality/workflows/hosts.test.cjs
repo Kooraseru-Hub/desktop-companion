@@ -8,7 +8,7 @@ const path = require("node:path");
 const { matrix } = require("./hosts.cjs");
 
 test("Windows package contracts select the matching native runner and toolchain", () => {
-  const entries = matrix();
+  const entries = matrix().filter(entry => entry.id.startsWith("windows-"));
   assert.deepEqual(entries.map(entry => [entry.id, entry.runner, entry.target, entry.file]), [
     ["windows-arm64", "windows-11-arm", "windows-aarch64", "windows-arm64.zip"],
     ["windows-x64", "windows-2025", "windows-x86_64", "windows-x64.zip"],
@@ -19,6 +19,15 @@ test("Windows package contracts select the matching native runner and toolchain"
     assert.deepEqual(entry.build, ["lune", "run", "source/packaging/windows-ci"]);
   }
   assert.notEqual(entries[0].cache_key, entries[1].cache_key);
+});
+
+test("Plasma is a native x64 package on Linux", () => {
+  const entry = matrix().find(host => host.id === "linux-x64");
+  assert.equal(entry.runner, "ubuntu-24.04");
+  assert.equal(entry.target, "linux-x86_64");
+  assert.equal(entry.file, "linux-x64.tar.gz");
+  assert.equal(entry.benchmark, false);
+  assert.deepEqual(entry.build, ["bash", "source/packaging/linux-ci.sh", "build"]);
 });
 
 test("a hostless consumer needs no Windows runner, and partial contracts fail", t => {

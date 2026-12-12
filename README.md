@@ -1,7 +1,51 @@
 # Desktop Companion
 
-Desktop Companion renders an animated VRM character on the Windows desktop.
+Desktop Companion renders an animated VRM character on KDE Plasma and Windows.
 It uses the Kooraseru-Hub Template for CI, package staging, docs, and benchmark reports.
+
+## KDE Plasma 6 on Wayland
+
+KDE Plasma is the primary development desktop. The tray applet uses Spectacle
+to select the roaming area. Open **Choose roaming area…**, drag a rectangle on
+one monitor, then press Enter. Esc keeps the previous area. The companion hides
+while Spectacle captures the selection and resumes in the selected area.
+
+### Build and install on your desktop
+
+On Arch, use the Plasma 6 Wayland session, a working Vulkan driver, and the native
+build tools. Install the prerequisites you are missing. Lune 0.10.5 and Node.js
+24 should be on your PATH.
+
+```bash
+sudo pacman -S --needed base-devel cmake ninja pkgconf qt6-base qt6-declarative kconfig kpackage spectacle wayland libxkbcommon vulkan-icd-loader
+rustup toolchain install 1.98.0 --profile minimal
+bash hosts/linux/runtime/plasma/install.sh
+```
+
+Open **System Tray Settings → Entries**, enable **Desktop Companion**, choose an
+area, and start the companion. If the tray entry does not appear after an
+install or upgrade, log out and back in to reload Plasma.
+
+The installer writes the renderer and its helpers to the user's data directory
+under `desktop-companion/installation`. It reuses saved preferences and models,
+including the roaming area, and keeps the compiled objects in `build/temp` for
+subsequent builds. The running applet uses that installation even if
+`~/.local/bin` is absent from Plasma's PATH.
+
+### Use the x64 Linux build
+
+Extract `linux-x64.tar.gz` from the latest successful **application-linux-x64**
+CI artifact, then run this from the extracted directory.
+
+```bash
+bash install.sh --package .
+```
+
+The CI archive uses the Fedora build environment. Build locally when your
+distribution's Qt, KDE Frameworks, or system libraries differ. CI checks the
+ELF files, dependencies, resources, and preference persistence in Fedora.
+Interactive acceptance on Plasma covers tray controls, Spectacle selection
+and cancellation, click-through rendering, and roaming on the selected monitor.
 
 ## Windows 11
 
@@ -40,11 +84,10 @@ Each CI run retains Cargo timing HTML, per-operation measurements and cache
 transport timings alongside its compilation report. The Windows package-probe
 report records executable and ZIP sizes and measures process launch and
 teardown. Publication rehearsal requires successful native packages and
-verification for both architectures.
+verification for the configured hosts.
 
 See [Windows acceptance and profiling](source/packaging/WINDOWS-ACCEPTANCE.md)
 for the desktop test matrix, real rendering and process measurements, and
 compilation cache evidence. The automated package job also verifies factory
 model discovery and preference persistence from an isolated working directory.
 
-Linux code and assets are tracked for the later Linux build pass.
