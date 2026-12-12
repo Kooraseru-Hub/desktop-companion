@@ -90,4 +90,3 @@ See [Windows acceptance and profiling](source/packaging/WINDOWS-ACCEPTANCE.md)
 for the desktop test matrix, real rendering and process measurements, and
 compilation cache evidence. The automated package job also verifies factory
 model discovery and preference persistence from an isolated working directory.
-
