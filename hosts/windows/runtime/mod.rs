@@ -815,9 +815,8 @@ pub fn run(mut options: Options) -> Result<()> {
             let mut report = avatar.metrics.report();
             report["frame_limit"] = settings.frame_limit.into();
             if let Some(first) = avatar.metrics.first_capture {
-                report["startup_first_capture_ms"] = serde_json::json!(
-                    first.duration_since(start).as_secs_f64() * 1000.0
-                );
+                report["startup_first_capture_ms"] =
+                    serde_json::json!(first.duration_since(start).as_secs_f64() * 1000.0);
             }
             if let Some(rect) = avatar.upload {
                 report["viewport"] = serde_json::json!([rect.width, rect.height]);

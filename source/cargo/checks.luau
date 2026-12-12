@@ -65,12 +65,15 @@ end
 --- Run independent formatting and native work asynchronously, then join both lanes.
 function CargoChecks.Pipeline(development: boolean?, execute: (Operation, boolean) -> ())
 	local pending = 2
+	local timings: { [string]: { elapsedMs: number, ok: boolean } } = {}
 	local errors: { string } = {}
 	local release = not development
 
 	local function attempt(operation: Operation, optimized: boolean)
 		print(`Rust / {operation} started`)
+		local started = os.clock()
 		local ok, message = pcall(execute, operation, optimized)
+		timings[operation] = { elapsedMs = (os.clock() - started) * 1000, ok = ok }
 		if not ok then
 			table.insert(errors, `{operation}: {message}`)
 		end
@@ -99,6 +102,11 @@ function CargoChecks.Pipeline(development: boolean?, execute: (Operation, boolea
 	end)
 	while pending > 0 do
 		Task.wait(0.01)
+	end
+	local diagnostics = Process.env.CI_HOST_DIAGNOSTICS
+	if diagnostics and diagnostics ~= "" then
+		Fs.writeDir(diagnostics)
+		Fs.writeFile(diagnostics .. "/cargo-operations.json", Serde.encode("json", timings, true) .. "\n")
 	end
 	assert(#errors == 0, table.concat(errors, "\n"))
 end

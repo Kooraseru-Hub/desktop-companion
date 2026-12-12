@@ -1,2 +1,0 @@
-architecture = "x86_64"
-artifacts = ["build/artifacts/application/windows-x64.zip"]

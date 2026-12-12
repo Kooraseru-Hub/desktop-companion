@@ -34,7 +34,7 @@ jobs:
         run: |
           set -euo pipefail
           if compgen -G 'source/hosts/*/ci.json' > /dev/null; then
-            node dependencies/packages/core/dependencyLoader/index.ts --only tools.nativeCi >&2
+            node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages >&2
           fi
           hosts="$(node .github/components/quality/workflows/hosts.cjs)"
           has_hosts="$(jq 'length > 0' <<< "$hosts")"
@@ -67,34 +67,52 @@ jobs:
           architecture: ${{ matrix.host.node_arch }}
       - name: Load native compilation primitives
         if: matrix.host.id != 'hostless'
-        run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.nativeCi
+        run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages
       - name: Prepare declared native host
         if: matrix.host.id != 'hostless'
         env:
           CI_HOST_TARGET: ${{ matrix.host.id }}
         run: node .github/components/quality/workflows/native-host.cjs prepare
+      - name: Start cache restore timer
+        if: matrix.host.id != 'hostless' && matrix.host.cache_paths != ''
+        run: node -e "require('node:fs').appendFileSync(process.env.GITHUB_ENV, 'RESTORE_STARTED_MS=' + Date.now() + '\n')"
       - name: Restore native compilation cache
         if: matrix.host.id != 'hostless' && matrix.host.cache_paths != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: native-cache
         with:
           path: ${{ matrix.host.cache_paths }}
-          key: native-v2-${{ matrix.host.id }}-${{ matrix.host.cache_key }}-${{ env.NATIVE_RUNNER_IMAGE }}-${{ github.sha }}
+          key: native-v2-release-${{ runner.environment }}-${{ matrix.host.id }}-${{ matrix.host.cache_key }}-${{ env.NATIVE_RUNNER_IMAGE }}-${{ github.sha }}
           restore-keys: |
-            native-v2-${{ matrix.host.id }}-${{ matrix.host.cache_key }}-${{ env.NATIVE_RUNNER_IMAGE }}-
+            native-v2-release-${{ runner.environment }}-${{ matrix.host.id }}-${{ matrix.host.cache_key }}-${{ env.NATIVE_RUNNER_IMAGE }}-
+      - name: Record cache restore duration
+        if: matrix.host.id != 'hostless' && matrix.host.cache_paths != ''
+        run: node -e "require('node:fs').appendFileSync(process.env.GITHUB_ENV, 'RESTORE_ELAPSED_MS=' + (Date.now() - Number(process.env.RESTORE_STARTED_MS)) + '\n')"
       - name: Build declared native host
         if: matrix.host.id != 'hostless'
         env:
           CI_HOST_TARGET: ${{ matrix.host.id }}
+          CI_HOST_DIAGNOSTICS: ${{ matrix.host.diagnostics }}
+          CI_BUILD_PROFILE: release
           CI_NATIVE_CACHE_HIT: ${{ steps.native-cache.outputs.cache-hit }}
           CI_NATIVE_CACHE_MATCHED_KEY: ${{ steps.native-cache.outputs.cache-matched-key }}
         run: node .github/components/quality/workflows/native-host.cjs build
+      - name: Start cache save timer
+        if: matrix.host.id != 'hostless' && matrix.host.cache_paths != '' && steps.native-cache.outputs.cache-hit != 'true'
+        run: node -e "require('node:fs').appendFileSync(process.env.GITHUB_ENV, 'SAVE_STARTED_MS=' + Date.now() + '\n')"
       - name: Save native compilation cache
+        id: save-native-cache
         if: matrix.host.id != 'hostless' && matrix.host.cache_paths != '' && steps.native-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ matrix.host.cache_paths }}
           key: ${{ steps.native-cache.outputs.cache-primary-key }}
+      - name: Prepare compilation benchmark data
+        if: ${{ !cancelled() && matrix.host.id != 'hostless' && matrix.host.diagnostics != '' }}
+        env:
+          CI_HOST_DIAGNOSTICS: ${{ matrix.host.diagnostics }}
+          CACHE_SAVE_OUTCOME: ${{ steps.save-native-cache.outcome }}
+        run: node source/packaging/compilation-benchmark.cjs
       - name: Upload native compilation diagnostics
         if: ${{ !cancelled() && matrix.host.id != 'hostless' && matrix.host.diagnostics != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -111,7 +129,7 @@ jobs:
   test:
     name: test (${{ matrix.host.id }})
     needs: [matrix, build]
-    if: needs.matrix.outputs.tests == 'true'
+    if: ${{ !cancelled() && needs.matrix.result == 'success' && needs.matrix.outputs.tests == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -133,24 +151,41 @@ jobs:
           architecture: ${{ matrix.host.node_arch }}
       - name: Load native compilation primitives
         if: matrix.host.id != 'hostless'
-        run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.nativeCi
+        run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        id: download-package
         if: matrix.host.id != 'hostless'
         with:
           name: application-${{ matrix.host.id }}
           path: build/downloaded-native
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: ${{ !cancelled() && matrix.host.id != 'hostless' && matrix.host.diagnostics != '' }}
+        with:
+          name: native-diagnostics-${{ matrix.host.id }}
+          path: build/native-compilation
+      - name: Render compilation measurements
+        if: ${{ !cancelled() && hashFiles('build/native-compilation/result.json') != '' }}
+        shell: bash
+        run: bash .github/components/quality/benchmark/render.sh build/native-compilation full
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() && hashFiles('build/native-compilation/report.html') != '' }}
+        with:
+          name: compilation-benchmark-${{ matrix.host.id }}
+          path: build/native-compilation/
+          if-no-files-found: error
       - name: Verify declared native artifact
-        if: matrix.host.id != 'hostless'
+        id: verify-package
+        if: ${{ !cancelled() && steps.download-package.outcome == 'success' }}
         env:
           CI_HOST_TARGET: ${{ matrix.host.id }}
           CI_HOST_RUNNER_OVERRIDE: ${{ matrix.host.runner_variable != '' && vars[matrix.host.runner_variable] || '' }}
         run: node .github/components/quality/workflows/native-host.cjs test
       - name: Render declared native measurements
-        if: matrix.host.id != 'hostless' && matrix.host.benchmark
+        if: ${{ !cancelled() && steps.verify-package.outcome == 'success' && matrix.host.benchmark }}
         shell: bash
         run: bash .github/components/quality/benchmark/render.sh build/native-benchmark full
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: matrix.host.id != 'hostless' && matrix.host.benchmark
+        if: ${{ !cancelled() && steps.verify-package.outcome == 'success' && matrix.host.benchmark }}
         with:
           name: benchmark-${{ matrix.host.id }}
           path: build/native-benchmark/
@@ -179,7 +214,7 @@ jobs:
           name: documentation
           path: build/github/pages
           if-no-files-found: error
-      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@e0824d21547f2a2583bef6c9251535e76d0faa9a
+      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@732a8a3732fb1489add2818f8dd72fa80207e888
         id: preview
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         with:
@@ -195,7 +230,7 @@ jobs:
         run: |
           node .github/components/documentation/pages/build/run.cjs
           mv build/github/pages build/github/preview
-      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@e0824d21547f2a2583bef6c9251535e76d0faa9a
+      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@732a8a3732fb1489add2818f8dd72fa80207e888
         if: steps.preview.outputs.enabled == 'true'
         with:
           config: config/targets.toml
@@ -236,10 +271,10 @@ jobs:
           name: packages
           path: build/github/packages
           if-no-files-found: error
-      - uses: Kooraseru-Hub/CI-Packages/packages/releases/verify@e0824d21547f2a2583bef6c9251535e76d0faa9a
+      - uses: Kooraseru-Hub/CI-Packages/packages/releases/verify@732a8a3732fb1489add2818f8dd72fa80207e888
         with:
           index: build/github/releases/index.json
-      - uses: Kooraseru-Hub/CI-Packages/packages/releases/publish@e0824d21547f2a2583bef6c9251535e76d0faa9a
+      - uses: Kooraseru-Hub/CI-Packages/packages/releases/publish@732a8a3732fb1489add2818f8dd72fa80207e888
         with:
           index: build/github/releases/index.json
           repository: ${{ github.repository }}
@@ -264,7 +299,7 @@ jobs:
       - run: node dependencies/packages/core/dependencyLoader/index.ts --only luau.lute --exec luau.lute --version
       - run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages
       - run: dependencies/managed/bin/lute/lute run .github/components/governance/branches/build/run.luau
-      - uses: Kooraseru-Hub/CI-Packages/packages/repository/branches@e0824d21547f2a2583bef6c9251535e76d0faa9a
+      - uses: Kooraseru-Hub/CI-Packages/packages/repository/branches@732a8a3732fb1489add2818f8dd72fa80207e888
         with:
           directory: build/github/branches
           repository: ${{ github.repository }}

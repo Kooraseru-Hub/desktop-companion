@@ -32,7 +32,7 @@ function matrix(root = ROOT) {
     if (!/^[a-z][a-z0-9-]*$/.test(id) || id === "hostless") throw Error("Invalid native host identity: " + id);
     const prefix = "source/hosts/" + id + "/";
     if (!fs.existsSync(path.join(root, prefix, "ci.json"))) continue;
-    primitives ||= require(path.join(ROOT, "dependencies/managed/packages/native-ci/cache.cjs"));
+    primitives ||= require(path.join(ROOT, "dependencies/managed/packages/ci-packages/native/cache.cjs"));
     const { cachePlan, regular } = primitives;
     for (const name of ["host.toml", "init.luau", "ci.json"]) {
       if (!fs.existsSync(path.join(root, prefix, name))) throw Error("Incomplete host contract: " + id + " (" + name + ")");

@@ -1,6 +1,0 @@
-# Keep CI scripts consistent with the formatter across Windows/Linux checkouts.
-*.luau text eol=lf
-*.sh text eol=lf
-*.toml text eol=lf
-*.rs text eol=lf
-*.ps1 text eol=lf

@@ -30,6 +30,12 @@ function verifyResources(packageRoot) {
   const manifest = JSON.parse(fs.readFileSync(path.join(resources, "manifest.json"), "utf8"));
   for (const category of ["model", "idle", "walk"])
     assert.ok(Object.hasOwn(manifest.files, manifest.defaults[category]), "Missing factory default " + category);
+  const expectedFiles = ["manifest.json", ...Object.keys(manifest.files)].sort();
+  const actualFiles = fs.readdirSync(resources, { recursive: true, withFileTypes: true })
+    .filter(entry => !entry.isDirectory())
+    .map(entry => path.relative(resources, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"))
+    .sort();
+  assert.deepEqual(actualFiles, expectedFiles, "Unexpected packaged resource inventory");
   for (const [relative, entry] of Object.entries(manifest.files)) {
     assert.ok(relative.split("/").every(part => /^[\w.-]+$/.test(part) && part !== "." && part !== ".."));
     const file = fs.realpathSync(path.join(resources, relative));
@@ -67,7 +73,7 @@ function verifyState(executable, packageRoot, cwd, env) {
   return result.elapsed;
 }
 
-function verifyProvenance(packageRoot, architecture, revision) {
+function verifyProvenance(packageRoot, architecture, revision, expectedToolchain) {
   const metadata = JSON.parse(fs.readFileSync(path.join(packageRoot, "share/desktop-companion/build.json"), "utf8"));
   assert.equal(metadata.version, 1);
   assert.match(metadata.revision, /^[a-f0-9]{40}$/);
@@ -76,6 +82,7 @@ function verifyProvenance(packageRoot, architecture, revision) {
   assert.equal(metadata.target, "windows-" + architecture);
   assert.equal(metadata.profile, "release", "benchmark must use a release package");
   assert.match(metadata.toolchain, new RegExp("^\\d+\\.\\d+\\.\\d+-" + architecture + "-pc-windows-msvc$"));
+  if (expectedToolchain) assert.equal(metadata.toolchain, expectedToolchain, "package toolchain does not match host policy");
   return metadata;
 }
 
@@ -98,9 +105,13 @@ function run(packageRoot, architecture, output, archive) {
   assert.ok(Object.hasOwn(MACHINE, architecture));
   assert.equal(process.arch, architecture === "aarch64" ? "arm64" : "x64");
   const executable = path.resolve(packageRoot, "bin/desktop-companion.exe");
+  assert.deepEqual(fs.readdirSync(packageRoot).sort(), ["bin", "share"]);
+  assert.deepEqual(fs.readdirSync(path.join(packageRoot, "bin")), ["desktop-companion.exe"]);
+  assert.deepEqual(fs.readdirSync(path.join(packageRoot, "share")), ["desktop-companion"]);
+  assert.deepEqual(fs.readdirSync(path.join(packageRoot, "share/desktop-companion")).sort(), ["build.json", "resources"]);
   verifyMachine(executable, architecture);
   verifyResources(packageRoot);
-  verifyProvenance(packageRoot, architecture, process.env.MEASURED_SHA || process.env.GITHUB_SHA);
+  verifyProvenance(packageRoot, architecture, process.env.MEASURED_SHA || process.env.GITHUB_SHA, process.env.CI_EXPECTED_RUST_TOOLCHAIN);
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "companion-package-"));
   const env = { ...process.env, DESKTOP_COMPANION_DATA: path.join(cwd, "data"), XDG_RUNTIME_DIR: path.join(cwd, "runtime") };
   delete env.DESKTOP_COMPANION_RESOURCES;
@@ -128,11 +139,11 @@ function run(packageRoot, architecture, output, archive) {
     fs.writeFileSync(path.join(output, "result.json"), JSON.stringify({
       version: 1,
       scope: "source",
-      repository: env.GITHUB_REPOSITORY,
+      repository: env.GITHUB_REPOSITORY || "Kooraseru-Hub/desktop-companion",
       head: env.MEASURED_SHA || env.GITHUB_SHA,
-      run: env.GITHUB_RUN_ID,
-      attempt: env.GITHUB_RUN_ATTEMPT,
-      engine: "Windows " + architecture + " " + os.release(),
+      run: env.GITHUB_RUN_ID || String(Date.now()),
+      attempt: env.GITHUB_RUN_ATTEMPT || "1",
+      engine: (env.GITHUB_ACTIONS === "true" ? "Windows hosted CI " : "Windows local package ") + architecture + " " + os.release(),
       started: new Date(performance.timeOrigin).toISOString(),
       trials,
     }, null, 2) + "\n");

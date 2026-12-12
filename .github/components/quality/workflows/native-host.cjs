@@ -36,7 +36,7 @@ function run(operation, root = path.resolve(__dirname, "../../../.."), environme
     fs.mkdirSync(output, { recursive: true });
     fs.writeFileSync(path.join(output, "native-build.json"), JSON.stringify({
       version: 1, target: host.id, started, elapsedMs: performance.now() - start,
-      ...require(path.join(root, "dependencies/managed/packages/native-ci/cache.cjs")).cacheState(environment.CI_NATIVE_CACHE_HIT, environment.CI_NATIVE_CACHE_MATCHED_KEY),
+      ...require(path.join(root, "dependencies/managed/packages/ci-packages/native/cache.cjs")).cacheState(environment.CI_NATIVE_CACHE_HIT, environment.CI_NATIVE_CACHE_MATCHED_KEY),
       runnerImage: environment.NATIVE_RUNNER_IMAGE || null,
       revision: environment.GITHUB_SHA || null, status: result.status, signal: result.signal,
       workers: environment.CARGO_BUILD_JOBS ? Number(environment.CARGO_BUILD_JOBS) : null,

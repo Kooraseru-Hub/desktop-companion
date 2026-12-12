@@ -92,7 +92,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
-      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@e0824d21547f2a2583bef6c9251535e76d0faa9a
+      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@732a8a3732fb1489add2818f8dd72fa80207e888
         id: preview-settings
         with:
           mode: build-settings
@@ -114,7 +114,7 @@ jobs:
           client-id: ${{ vars.APP_CLIENT_ID || vars.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
           permission-pull-requests: write
-      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@e0824d21547f2a2583bef6c9251535e76d0faa9a
+      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@732a8a3732fb1489add2818f8dd72fa80207e888
         if: steps.preview-settings.outputs.enabled == 'true'
         with:
           mode: native
@@ -272,7 +272,7 @@ jobs:
           client-id: ${{ vars.APP_CLIENT_ID || vars.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
           permission-pull-requests: write
-      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@e0824d21547f2a2583bef6c9251535e76d0faa9a
+      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@732a8a3732fb1489add2818f8dd72fa80207e888
         if: needs.resolve-closure.outputs.pr != ''
         with:
           mode: retire

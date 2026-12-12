@@ -20,36 +20,54 @@ interactive Windows 11 compatibility.
 
 ## Local desktop profile
 
-Extract the native ZIP to a directory, use native Node.js, and supply the exact
-source commit recorded in the package's `share/desktop-companion/build.json`.
-The harness rejects a mismatched revision, toolchain, target or non-release
-profile. Run from the repository root on an interactive
-Windows 11 desktop. Keep the display configuration and GPU driver fixed during
-comparisons. Do not compare different physical machines as a performance regression.
+Use a native Node.js 24 installation, PowerShell 7 and Git on each physical
+Windows 11 desktop. Download the matching ZIP from a passing #17 workflow run.
+Run these commands from the repository root in PowerShell, with the ZIP in
+the Downloads folder. The package may record the PR merge commit that Actions
+built. Check out that revision for the test harness.
 
-```bash
-node source/packaging/benchmark-windows.cjs build/native-package build/desktop-profile-idle "$(git rev-parse HEAD)" idle 5 30
-bash .github/components/quality/benchmark/render.sh build/desktop-profile-idle full
+```powershell
+$hostId = if ((node -p process.arch) -eq 'arm64') { 'windows-arm64' } else { 'windows-x64' }
+$zip = Join-Path $HOME "Downloads/$hostId.zip"
+$package = "build/acceptance-$hostId/package"
+Expand-Archive -LiteralPath $zip -DestinationPath $package
+$revision = (Get-Content "$package/share/desktop-companion/build.json" -Raw | ConvertFrom-Json).revision
+git fetch origin refs/pull/17/merge
+git switch --detach $revision
+$env:MEASURED_SHA = $revision
+$architecture = if ($hostId -eq 'windows-arm64') { 'aarch64' } else { 'x86_64' }
+node source/packaging/test-windows.cjs $package $architecture "build/acceptance-$hostId/probe" $zip
+foreach ($scenario in @('static', 'idle', 'roaming', 'gpu')) {
+    node source/packaging/benchmark-windows.cjs $package "build/acceptance-$hostId/$scenario" $revision $scenario 5 30
+    if ($LASTEXITCODE -ne 0) { throw "$scenario benchmark failed" }
+}
+node source/packaging/benchmark-windows.cjs $package "build/acceptance-$hostId/soak" $revision soak 1 900
 ```
 
-Repeat with fresh output directories for `static` and `roaming`. The harness
-uses temporary preference data, verifies package integrity, warms up once,
-captures actual rendered frames, collects process telemetry, and saves raw
-profiles and screenshots. It rejects missing frames and insufficient samples.
-CPU percentage is measured in one-core equivalents; memory peaks are sampled,
-not OS-wide or guaranteed absolute peaks. Capture FPS and intervals are not GPU
-hardware timing; GPU hardware execution time is not inferred from capture intervals.
-Use the separate GPU counter scenario to sample the busiest per-process
-Windows GPU engine, and the soak scenario to compare early and late memory
-medians. Unsupported GPU counters fail explicitly; zero counters are retained
-in raw evidence rather than invented. These samples are not a whole-device
-GPU percentage, and memory growth alone is not a leak verdict.
+After each automatic run, open the packaged executable normally and test the
+manual acceptance rows above. Verify that enabling mouse tracking follows the
+pointer, changing monitors or display scaling preserves the selected region,
+and exiting from the tray ends the process. Alternate between two known-good
+VRM models, then try an invalid file. Check that every successful replacement
+renders and that the invalid selection leaves the previous avatar visible.
+Record the monitor layout, Windows build, GPU driver and the corresponding
+logs or captures with each architecture's results.
+
+From Git Bash, render the collected results with the existing ECharts renderer.
 
 ```bash
-node source/packaging/benchmark-windows.cjs build/native-package build/desktop-profile-gpu "$(git rev-parse HEAD)" gpu 5 30
-node source/packaging/benchmark-windows.cjs build/native-package build/desktop-profile-soak "$(git rev-parse HEAD)" soak 1 900
-bash .github/components/quality/benchmark/render.sh build/desktop-profile-soak full
+host_id=windows-arm64 # use windows-x64 on x64
+for scenario in static idle roaming gpu soak; do
+  bash .github/components/quality/benchmark/render.sh "build/acceptance-$host_id/$scenario" full || exit
+done
 ```
+
+The harness uses temporary preference data, verifies the ZIP's factory
+resources and revision, warms up once, captures rendered frames, and records
+process telemetry. CPU percentages use one-core equivalents. Memory peaks are
+sampled. GPU samples describe the busiest per-process Windows GPU engine.
+Unsupported GPU counters fail explicitly and valid zeroes are retained in raw
+evidence. Compare measurements on the same hardware and driver configuration.
 
 Soak runs retain the full timestamped process series; they use a 30-second
 warmup and 120–1800 second measured sessions. The normal five-trial harness
@@ -62,10 +80,22 @@ renderer. It is not an Actions run or a trusted paired comparison. Keep
 
 ## Compilation measurements
 
-The native CI diagnostics contain Cargo timing HTML and `native-build.json`
-with elapsed build time, cache state, revision and runner image. A first run
+The `native-diagnostics-<host>` artifacts contain Cargo timing HTML,
+`cargo-operations.json`, `cache-transport.json` and `native-build.json`.
+The `compilation-benchmark-<host>` artifacts render the successful build using
+the shared ECharts renderer. Restore and save measurements include the action
+boundary overhead. A first run
 with no cache is cold; a later same-toolchain run must show `cacheRestored`
 before calling it warm. `cacheExactHit` distinguishes an exact revision hit
 from a prefix restore after a source-only change. To assess incremental performance, compare the same
 runner class after a small source-only change, not after changing Cargo.lock
 or the native toolchain. No speedup is claimed until these runs exist.
+
+
+For a warm result, rerun the same successful Actions revision once on the same
+runner image and check `cacheExactHit`. For source-only incremental timing,
+compare a subsequent application commit with unchanged Cargo manifests, lockfile,
+target policy and toolchain. Confirm that the prefix restore used the intended
+parent build and retain both runs' diagnostics. Cargo may still relink binaries
+when a dependency cache is warm. The hosted release profile leaves Cargo's
+incremental code generation settings unchanged.

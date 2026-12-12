@@ -1,3 +1,0 @@
-[build]
-# Cargo resolves this explicit config relative to source/, not the repository root.
-target-dir = "../build/temp/cargo"

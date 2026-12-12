@@ -1,2 +1,0 @@
-architecture = "aarch64"
-artifacts = ["build/artifacts/application/windows-arm64.zip"]
