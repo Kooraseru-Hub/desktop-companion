@@ -69,6 +69,7 @@ local function execute(kind: string): boolean
 			local host = Hosts.Load(declaration.entry)
 			local environment = if host.Toolchain then host.Toolchain(target) else {}
 			local prior: string? = nil
+			-- Build into two different directories to exercise Cargo's reported path after an output move.
 			for _, directory in { "first-output", "moved-output" } do
 				environment.CARGO_TARGET_DIR = `{Process.cwd:gsub("[/\\]+$", "")}/{root}/{directory}`
 				local execution = Process.exec(
@@ -102,6 +103,7 @@ local function execute(kind: string): boolean
 		local sequence = {}
 		CargoChecks.Pipeline(false, function(operation, release)
 			assert(operation ~= "check", "Clippy and tests already check the compiler")
+			-- Hold formatting open until the compile lane finishes to prove the two lanes overlap.
 			if operation == "format" then
 				assert(not release)
 				formatting = true

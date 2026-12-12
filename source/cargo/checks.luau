@@ -117,6 +117,7 @@ function CargoChecks.Findings(stdout: string, stderr: string): { Report.Finding 
 	local findings: { Report.Finding } = {}
 	local seen: { [string]: boolean } = {}
 
+	-- Read compiler messages one record at a time so ordinary Cargo output can be ignored.
 	for line in stdout:gmatch("[^\r\n]+") do
 		local ok, event = pcall(decodeEvent, line)
 		if ok and type(event) == "table" and event.reason == "compiler-message" then
@@ -150,6 +151,7 @@ function CargoChecks.Findings(stdout: string, stderr: string): { Report.Finding 
 		end
 	end
 
+	-- Rustfmt emits plain-text file locations, so recover those separately from Cargo diagnostics.
 	for path, line in (stdout .. "\n" .. stderr):gmatch("Diff in ([^\r\n]-):(%d+):") do
 		table.insert(findings, {
 			severity = "error",
@@ -172,6 +174,7 @@ function CargoChecks.Executable(stdout: string, application: string): string
 	local selected: string? = nil
 	local decode: (Serde.Format, string) -> Artifact = Serde.decode
 
+	-- Use the reported executable path so custom Cargo target directories work.
 	for line in stdout:gmatch("[^\r\n]+") do
 		local ok, raw = pcall(decode, "json", line)
 		if not ok or type(raw) ~= "table" then
@@ -208,6 +211,7 @@ function CargoChecks.Arguments(
 	table.insert(arguments, "--manifest-path")
 	table.insert(arguments, "source/cargo/Cargo.toml")
 
+	-- Formatting checks the whole workspace without compiling or resolving dependencies.
 	if operation == "format" then
 		for _, argument in { "--all", "--check" } do
 			table.insert(arguments, argument)
@@ -215,6 +219,7 @@ function CargoChecks.Arguments(
 		return arguments
 	end
 
+	-- Treat a stale lockfile as a verification failure instead of letting Cargo rewrite it.
 	table.insert(arguments, "--locked")
 
 	if operation == "build" then
