@@ -32,7 +32,7 @@ trap '[[ -z "$native_stage" ]] || rm -rf -- "$native_stage"; [[ -z "$pending" ]]
 if [[ -z "$package" ]]; then
     root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../.." && pwd)
     cd -- "$root"
-    for tool in cargo cmake ninja node lune; do
+    for tool in cargo cmake ninja node; do
         command -v "$tool" >/dev/null || { echo "Install $tool first." >&2; exit 1; }
     done
     mkdir -p build/results
@@ -41,7 +41,7 @@ if [[ -z "$package" ]]; then
     rust_target="$root/build/temp/cargo"
     cmake_target="$root/build/temp/cmake/plasma"
     export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
-    node dependencies/packages/core/dependencyLoader/index.ts --bridges-only
+    node dependencies/packages/core/dependencyLoader/index.ts --only luau.lune
     cargo +1.98.0 build --locked --manifest-path source/cargo/Cargo.toml --target-dir "$rust_target" --release --bin desktop-companion
     cmake -S hosts/linux/runtime/plasma -B "$cmake_target" -G Ninja -DCMAKE_BUILD_TYPE=Release
     cmake --build "$cmake_target" --parallel "$CARGO_BUILD_JOBS"
@@ -50,7 +50,7 @@ if [[ -z "$package" ]]; then
     install -Dm755 hosts/linux/runtime/plasma/control.sh "$package/bin/desktop-companion-control"
     mkdir -p "$package/plasma"
     cp -a -- "$cmake_target/package" "$package/plasma/package"
-    lune run source/packaging/linux-resources "$package"
+    dependencies/managed/bin/lune/lune run source/packaging/linux-resources "$package"
 fi
 
 for file in bin/desktop-companion bin/companion-cursor bin/desktop-companion-control \

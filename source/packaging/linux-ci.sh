@@ -3,16 +3,8 @@ set -euo pipefail
 case "${1:?Select prepare, build or test}" in
     prepare)
         [[ $(uname -m) == x86_64 ]]
-        node dependencies/packages/core/dependencyLoader/index.ts --bridges-only
-        destination="$RUNNER_TEMP/lune"
-        mkdir -p -- "$destination"
-        curl --fail --location --retry 3 \
-            https://github.com/lune-org/lune/releases/download/v0.10.5/lune-0.10.5-linux-x86_64.zip \
-            -o "$destination/lune.zip"
-        printf '%s  %s\n' 1fb5dee6a1afa1d300092805c6e660fe06144d29dd68c45cf6956f040667f791 \
-            "$destination/lune.zip" | sha256sum -c -
-        unzip -oq "$destination/lune.zip" -d "$destination"
-        printf '%s\n' "$destination" >> "$GITHUB_PATH"
+        node dependencies/packages/core/dependencyLoader/index.ts --only luau.lune --exec luau.lune --version
+        printf '%s\n' "$PWD/dependencies/managed/bin/lune" >> "$GITHUB_PATH"
         ;;
     build)
         lune run source/packaging/linux-ci

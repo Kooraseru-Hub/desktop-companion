@@ -1,16 +1,16 @@
 -- source/cargo/tests/checks.luau
 --!strict
 
-local Test = require("../../../libraries/testing/test")
+const Test = require("../../../libraries/testing/test")
 
 --# Modules
 
-local CargoChecks = require("../checks")
-local Serde = require("@lune/serde")
-local Task = require("@lune/task")
-local Fs = require("@lune/fs")
-local Process = require("@lune/process")
-local Hosts = require("@registry/hosts")
+const CargoChecks = require("../checks")
+const Serde = require("@lune/serde")
+const Task = require("@lune/task")
+const Fs = require("@lune/fs")
+const Process = require("@lune/process")
+const Hosts = require("@registry/hosts")
 
 --# Helpers
 

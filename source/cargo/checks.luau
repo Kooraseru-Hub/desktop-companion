@@ -5,15 +5,15 @@ local CargoChecks = {}
 
 --# Modules
 
-local Process = require("@lune/process")
-local Fs = require("@lune/fs")
-local Shape = require("@registry/shape")
-local Task = require("@lune/task")
-local Inputs = require("../../libraries/bootstrap/inputs")
-local Serde = require("@lune/serde")
-local Report = require("../../libraries/testing/preflight-report")
-local PreflightChecks = require("../../libraries/testing/preflight-checks")
-local Registrations = require("../../libraries/testing/registrations")
+const Process = require("@lune/process")
+const Fs = require("@lune/fs")
+const Shape = require("@registry/shape")
+const Task = require("@lune/task")
+const Inputs = require("../../libraries/bootstrap/inputs")
+const Serde = require("@lune/serde")
+const Report = require("../../libraries/testing/preflight-report")
+const PreflightChecks = require("../../libraries/testing/preflight-checks")
+const Registrations = require("../../libraries/testing/registrations")
 
 --# Types
 
@@ -245,6 +245,7 @@ function CargoChecks.Arguments(
 		table.insert(arguments, "--timings")
 	end
 
+	-- Keep machine-readable diagnostics for tooling and rendered output for release builds.
 	if diagnostics then
 		table.insert(
 			arguments,
@@ -252,6 +253,7 @@ function CargoChecks.Arguments(
 		)
 	end
 
+	-- Treat lint warnings as a failed verification.
 	if operation == "clippy" then
 		for _, argument in { "--", "-D", "warnings" } do
 			table.insert(arguments, argument)

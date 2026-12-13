@@ -28,10 +28,12 @@ async function prepare(env = process.env) {
   const toolchain = policy.rust_version + "-" + policy.target;
   const results = await Promise.allSettled([
     execute("rustup", ["toolchain", "install", toolchain, "--profile", "minimal", "--component", "rustfmt", "--component", "clippy"]),
-    execute("pwsh", ["-NoProfile", "-File", path.resolve("source/packaging/setup-lune.ps1")]),
+    execute(process.execPath, ["dependencies/packages/core/dependencyLoader/index.ts", "--only", "luau.lune", "--exec", "luau.lune", "--version"]),
   ]);
   const errors = results.filter(result => result.status === "rejected").map(result => result.reason);
   if (errors.length) throw new AggregateError(errors, "Native preparation failed");
+  assert.ok(env.GITHUB_PATH, "native preparation needs GITHUB_PATH");
+  fs.appendFileSync(env.GITHUB_PATH, path.resolve("dependencies/managed/bin/lune") + "\n");
   const jobs = workers(os.availableParallelism(), os.totalmem());
   console.log("Cargo workers: " + jobs);
   assert.ok(env.GITHUB_ENV, "native preparation must run in a CI job");

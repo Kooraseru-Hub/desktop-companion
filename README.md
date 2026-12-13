@@ -13,8 +13,8 @@ while Spectacle captures the selection and resumes in the selected area.
 ### Build and install on your desktop
 
 On Arch, use the Plasma 6 Wayland session, a working Vulkan driver, and the native
-build tools. Install the prerequisites you are missing. Lune 0.10.5 and Node.js
-24 should be on your PATH.
+build tools. Install the prerequisites you are missing. Node.js 24 should be on your PATH.
+The installer provisions the pinned Lune release through the workspace dependency loader.
 
 ```bash
 sudo pacman -S --needed base-devel cmake ninja pkgconf qt6-base qt6-declarative kconfig kpackage spectacle wayland libxkbcommon vulkan-icd-loader
