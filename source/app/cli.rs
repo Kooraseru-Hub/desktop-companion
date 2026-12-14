@@ -17,6 +17,7 @@ pub(crate) struct Options {
     pub(crate) walk_animation: Option<PathBuf>,
     pub(crate) tpose: bool,
     pub(crate) preview_walk: bool,
+    pub(crate) preview_direction: Option<f32>,
     pub(crate) record_motion: Option<PathBuf>,
     pub(crate) foot_ik: bool,
     #[cfg(target_os = "windows")]
@@ -40,6 +41,7 @@ pub(crate) fn parse() -> Result<Options> {
         walk_animation: None,
         tpose: false,
         preview_walk: false,
+        preview_direction: None,
         record_motion: None,
         foot_ik: false,
         #[cfg(target_os = "windows")]
@@ -75,6 +77,16 @@ pub(crate) fn parse() -> Result<Options> {
             }
             Some("--tpose") => options.tpose = true,
             Some("--preview-walk") => options.preview_walk = true,
+            Some("--preview-direction") => {
+                options.preview_walk = true;
+                options.preview_direction = Some(
+                    match args.next().as_deref().and_then(|value| value.to_str()) {
+                        Some("left") => -1.0,
+                        Some("right") => 1.0,
+                        _ => anyhow::bail!("--preview-direction requires left or right"),
+                    },
+                );
+            }
             Some("--record-motion") => {
                 options.record_motion = Some(
                     args.next()

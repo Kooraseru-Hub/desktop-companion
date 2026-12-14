@@ -1813,6 +1813,7 @@ dependencies = [
  "companion-windows-host",
  "gltf",
  "image",
+ "nix",
  "rusqlite",
  "serde",
  "serde_json",

@@ -1,0 +1,1 @@
+{"management":{"identifier":"management","description":"","local":true,"windows":["management"],"permissions":["allow-management-request","allow-management-palette","dialog:allow-open"]}}

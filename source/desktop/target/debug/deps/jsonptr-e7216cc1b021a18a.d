@@ -1,0 +1,17 @@
+/mnt/data/documents/development/github/desktop-companion/source/desktop/target/debug/deps/jsonptr-e7216cc1b021a18a.d: /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/lib.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/assign.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/delete.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/resolve.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/diagnostic.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/pointer.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/pointer/slice.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/token.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/index.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/component.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/../README.md
+
+/mnt/data/documents/development/github/desktop-companion/source/desktop/target/debug/deps/libjsonptr-e7216cc1b021a18a.rmeta: /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/lib.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/assign.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/delete.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/resolve.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/diagnostic.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/pointer.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/pointer/slice.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/token.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/index.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/component.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/../README.md
+
+/home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/lib.rs:
+/home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/assign.rs:
+/home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/delete.rs:
+/home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/resolve.rs:
+/home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/diagnostic.rs:
+/home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/pointer.rs:
+/home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/pointer/slice.rs:
+/home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/token.rs:
+/home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/index.rs:
+/home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/component.rs:
+/home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jsonptr-0.8.2/src/../README.md:
+
+# env-dep:CARGO_PKG_VERSION=0.8.2

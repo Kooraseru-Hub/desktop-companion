@@ -3,6 +3,7 @@
 pub(crate) mod animation;
 pub(crate) mod cli;
 pub(crate) mod content;
+pub(crate) mod management;
 pub(crate) mod navigation;
 pub(crate) mod preferences;
 pub(crate) mod rendering;
@@ -45,12 +46,19 @@ pub(crate) fn run<H: crate::host_api::DesktopHost>() -> Result<()> {
         return rendering::record_motion(model, clip, &directory);
     }
 
+    let walk_clip = options
+        .walk_animation
+        .as_deref()
+        .map(motions::load)
+        .transpose()?;
     let pixels = rendering::avatar(
         model,
         clip,
         options.foot_ik,
         options.seconds,
         options.preview_walk,
+        options.preview_direction,
+        walk_clip,
     )?;
     if let Some(path) = options.capture {
         pixels

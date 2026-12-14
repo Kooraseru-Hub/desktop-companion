@@ -3,6 +3,11 @@
 Desktop Companion renders an animated VRM character on KDE Plasma and Windows.
 It uses the Kooraseru-Hub Template for CI, package staging, docs, and benchmark reports.
 
+## Frontend development
+
+Use the [frontend workbench](content/docs/repository/frontend-workbench.md) to edit the
+management interface in the browser or Storybook and try it inside Tauri.
+
 ## KDE Plasma 6 on Wayland
 
 KDE Plasma is the primary development desktop. The tray applet uses Spectacle

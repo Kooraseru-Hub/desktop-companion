@@ -1,0 +1,87 @@
+import { bundledClips } from "./client";
+import type { Language, ManagedCharacter, ManagementClient, ManagementSnapshot, ModelProvider, RuntimeSnapshot, CharacterSettings, SharedSettings } from "./client";
+
+export const demoModel = "demo.vrm";
+const vrm: ModelProvider = { id: "org.desktop-companion.vrm", name: "VRM", extensions: ["vrm"] };
+
+const empty = { clips: [] };
+const sharedDefaults: SharedSettings = {
+  behaviorProfile: "interactive",
+  behavior: "roam",
+  roamingSpeed: 50,
+  followCursor: false,
+  lookTransition: 0.2,
+  idlePlaylist: { clips: [bundledClips.idle.id], weights: [1] },
+  walkPlaylist: { clips: [bundledClips.walk.id], weights: [1] },
+  reactionPlaylist: empty,
+  gesturePlaylist: empty,
+  dancePlaylist: empty,
+};
+
+const defaultSettings: CharacterSettings = {
+  ...sharedDefaults,
+  size: 100,
+  roamingWidth: 1920,
+  roamingHeight: 1080,
+  footIk: false,
+  debugIk: false,
+  debugSkeleton: false,
+  debugGaze: false,
+};
+
+export function createMockClient(
+  initial: RuntimeSnapshot = { companions: [], runtime: { status: "mock" } },
+  initialLanguage: Language | null = "system",
+): ManagementClient {
+  const characters = new Map<string, ManagedCharacter>(initial.companions.map(({ id, name }) => [
+    id, { id, name, model: demoModel, provider: vrm.id, enabled: true, overrides: {}, settings: { ...defaultSettings } },
+  ]));
+  let nextId = 0;
+  let language = initialLanguage;
+  let defaults = sharedDefaults;
+  const snapshot = (): ManagementSnapshot => ({
+    language,
+    providers: [vrm],
+    motionProviders: [{ ...vrm, extensions: ["vrma", "dcmotion"] }],
+    defaults,
+    companions: Array.from(characters.values(), (item) => ({
+      ...item,
+      settings: { ...item.settings, ...defaults, ...item.overrides },
+    })),
+    runtime: initial.runtime,
+  });
+
+  return {
+    pickWanderArea: async () => ({ x: 80, y: 120, width: 960, height: 540 }),
+    getSnapshot: async () => snapshot(),
+    setLanguage(value) {
+      language = value;
+      return snapshot();
+    },
+    save(identity, id) {
+      if (id === undefined) {
+        do {
+          id = `demo-${++nextId}`;
+        } while (characters.has(id));
+        characters.set(id, { ...identity, id, enabled: true, overrides: {}, settings: { ...defaultSettings } });
+      } else {
+        const existing = characters.get(id);
+        if (existing) characters.set(id, { ...existing, ...identity });
+      }
+      return snapshot();
+    },
+    setDefaults(value) {
+      defaults = value;
+      return snapshot();
+    },
+    update(id, changes) {
+      const existing = characters.get(id);
+      if (existing) characters.set(id, { ...existing, ...changes });
+      return snapshot();
+    },
+    remove(id) {
+      characters.delete(id);
+      return snapshot();
+    },
+  };
+}

@@ -1,9 +1,9 @@
 use anyhow::{Context, Result, bail, ensure};
 use bevy::math::{Mat4, Quat, Vec3, Vec4};
 use gltf::animation::{Interpolation, util::ReadOutputs};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_vrm::vrm1::vrmc_vrm::humanoid::HumanBoneName;
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 /// Holds validated humanoid animation tracks and rest-pose retargeting metadata.
 pub struct Clip {
@@ -17,13 +17,26 @@ pub struct Clip {
 /// Keyframe storage is private so imported tracks retain validated sample counts.
 pub struct Track {
     pub bone: HumanBoneName,
-    times: Vec<f32>,
+    times: Arc<[f32]>,
     values: Values,
     interpolation: Interpolation,
     rest_local: Quat,
     rest_world: Quat,
     parent_world: Mat4,
 }
+/// Runtime samples are already expressed in the canonical humanoid basis.
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "channel", rename_all = "camelCase", deny_unknown_fields)]
+pub enum SampledTrack {
+    Rotation {
+        bone: HumanBoneName,
+        rotations: Vec<[f32; 4]>,
+    },
+    Hips {
+        offsets: Vec<[f32; 3]>,
+    },
+}
+
 enum Values {
     Rotation(Vec<Vec4>),
     Translation(Vec<Vec3>),
@@ -50,6 +63,42 @@ struct NodeBinding {
 }
 
 impl Clip {
+    /// Constructs a playable clip from app-validated samples with a shared timeline.
+    pub fn from_sampled_tracks(duration: f32, times: Vec<f32>, tracks: Vec<SampledTrack>) -> Self {
+        let times: Arc<[f32]> = times.into();
+        let tracks = tracks
+            .into_iter()
+            .map(|track| {
+                let (bone, values) = match track {
+                    SampledTrack::Rotation { bone, rotations } => (
+                        bone,
+                        Values::Rotation(rotations.into_iter().map(Vec4::from_array).collect()),
+                    ),
+                    SampledTrack::Hips { offsets } => (
+                        HumanBoneName::Hips,
+                        Values::Translation(offsets.into_iter().map(Vec3::from_array).collect()),
+                    ),
+                };
+                Track {
+                    bone,
+                    values,
+                    times: Arc::clone(&times),
+                    interpolation: Interpolation::Linear,
+                    rest_local: Quat::IDENTITY,
+                    rest_world: Quat::IDENTITY,
+                    parent_world: Mat4::IDENTITY,
+                }
+            })
+            .collect();
+        Self {
+            demo: false,
+            tracks,
+            duration,
+            hips_height: 1.0,
+            rest_hips: Vec3::ZERO,
+        }
+    }
+
     /// Loads the bundled idle animation and marks it as the demonstration clip.
     ///
     /// # Errors
@@ -197,7 +246,7 @@ impl Clip {
             let (_, rest_world, _) = matrices[node.index()].to_scale_rotation_translation();
             tracks.push(Track {
                 bone,
-                times,
+                times: times.into(),
                 values,
                 interpolation: channel.sampler().interpolation(),
                 rest_local,

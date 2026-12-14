@@ -1,5 +1,6 @@
 //! Shared animation evaluation, rig binding and post-pose constraints.
 
+pub(crate) mod canonical;
 pub(crate) mod ik;
 pub(crate) mod look;
 pub(crate) mod mate;
@@ -31,6 +32,8 @@ struct Rig {
 pub(crate) struct Playback {
     clip: Option<Clip>,
     pub(crate) walk_clip: Clip,
+    pub(crate) managed_idle: Option<(std::sync::Arc<Clip>, f32)>,
+    pub(crate) managed_walk: Option<std::sync::Arc<Clip>>,
     pub(crate) reference: Option<crate::app::animation::mate::Reference>,
     pub(crate) live: Option<Box<dyn companion_plugin_api::motion::MotionEvaluator>>,
     pub(crate) error: Option<String>,
@@ -52,9 +55,15 @@ impl Playback {
         if let Some(live) = &self.live {
             live.walk_duration()
         } else {
-            self.reference
-                .as_ref()
-                .map_or(self.walk_clip.duration, |r| r.walk_duration())
+            self.reference.as_ref().map_or_else(
+                || {
+                    self.managed_walk
+                        .as_deref()
+                        .unwrap_or(&self.walk_clip)
+                        .duration
+                },
+                |r| r.walk_duration(),
+            )
         }
     }
 
@@ -62,6 +71,13 @@ impl Playback {
     pub(crate) fn max_error(&self) -> f32 {
         self.rig.as_ref().map_or(0.0, |rig| rig.max_error)
     }
+    pub(crate) fn bundled_walk() -> Clip {
+        Clip::from_bytes(include_bytes!(
+            "../../../assets/workshop/animations/walk.vrma"
+        ))
+        .expect("embedded CC0 walking clip")
+    }
+
     /// Creates unbound playback; rig discovery waits for the loaded scene.
     ///
     /// # Panics
@@ -69,13 +85,12 @@ impl Playback {
     pub(crate) fn new(clip: Option<Clip>, foot_ik: bool) -> Self {
         Self {
             clip,
+            managed_idle: None,
+            managed_walk: None,
             reference: None,
             live: None,
             error: None,
-            walk_clip: Clip::from_bytes(include_bytes!(
-                "../../../assets/workshop/animations/walk.vrma"
-            ))
-            .expect("embedded CC0 walking clip"),
+            walk_clip: Self::bundled_walk(),
             rig: None,
             foot_ik,
             debug_ik: false,
@@ -195,13 +210,19 @@ pub(crate) fn animate(world: &mut World) {
                 ),
             )
         } else {
+            let (clip, idle_time) = playback
+                .managed_idle
+                .as_ref()
+                .map_or((clip, playback.seconds), |(clip, time)| {
+                    (clip.as_ref(), *time)
+                });
+            let walk = playback
+                .managed_walk
+                .as_deref()
+                .unwrap_or(&playback.walk_clip);
             (
-                sample(clip, playback.seconds.rem_euclid(clip.duration), rig),
-                sample(
-                    &playback.walk_clip,
-                    travel.cycle * playback.walk_clip.duration,
-                    rig,
-                ),
+                sample(clip, idle_time.rem_euclid(clip.duration), rig),
+                sample(walk, travel.cycle * walk.duration, rig),
             )
         };
         let dt = (playback.seconds - playback.last).clamp(0.0, 0.1);

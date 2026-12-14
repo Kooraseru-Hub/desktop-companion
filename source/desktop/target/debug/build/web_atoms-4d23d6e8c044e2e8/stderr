@@ -1,0 +1,6 @@
+error: 'rustfmt' is not installed for the toolchain '1.98.0-x86_64-unknown-linux-gnu'.
+help: run `rustup component add --toolchain 1.98.0-x86_64-unknown-linux-gnu rustfmt` to install it
+error: 'rustfmt' is not installed for the toolchain '1.98.0-x86_64-unknown-linux-gnu'.
+help: run `rustup component add --toolchain 1.98.0-x86_64-unknown-linux-gnu rustfmt` to install it
+error: 'rustfmt' is not installed for the toolchain '1.98.0-x86_64-unknown-linux-gnu'.
+help: run `rustup component add --toolchain 1.98.0-x86_64-unknown-linux-gnu rustfmt` to install it

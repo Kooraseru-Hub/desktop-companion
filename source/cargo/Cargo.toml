@@ -43,6 +43,7 @@ wgpu = { version = "30", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 companion-wayland-gpu = { path = "../../hosts/linux/runtime/wayland" }
+nix = { version = "0.31", features = ["signal", "process"] }
 smithay-client-toolkit = { version = "0.20", default-features = false, features = ["calloop"] }
 wayland-client = "0.31"
 calloop = { version = "0.14", features = ["signals"] }

@@ -10,7 +10,7 @@ local MilestoneSync = {}
 export type Receipt = { version: string, id: number, state: string }
 
 --- Send an authenticated milestone API request and reject non-success statuses.
-local function request(token: string, method: string, path: string, body: { [string]: string }?): (number, Json.Value)
+local function request(token: string, method: string, path: string, body: Json.Object?): (number, Json.Value)
 	local response = Net.request(`https://api.github.com/{path}`, {
 		method = method,
 		headers = {
@@ -32,10 +32,10 @@ local function request(token: string, method: string, path: string, body: { [str
 end
 
 --- Convert a milestone record into its desired GitHub fields.
-local function body(milestone: Catalog.Milestone): { [string]: string }
-	local result: { [string]: string } = {
+local function body(milestone: Catalog.Milestone, state: string): Json.Object
+	local result: Json.Object = {
 		title = milestone.version,
-		state = if milestone.status == "released" then "closed" else "open",
+		state = state,
 	}
 	if milestone.description ~= nil then
 		result.description = milestone.description
@@ -89,10 +89,10 @@ function MilestoneSync.Sync(
 
 	-- Apply each desired milestone and retain receipts for the resulting remote state.
 	for _, milestone in milestones do
-		local desired = body(milestone)
+		const state = if milestone.status == "released" then "closed" else "open"
+		local desired = body(milestone, state)
 		local current = byTitle[milestone.version]
 		local id: number
-		const state = desired.state
 
 		if current then
 			const remoteId = current.number

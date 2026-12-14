@@ -255,20 +255,28 @@ test("a workspace Rules run refreshes dirty buffers after provider setup", async
 	state.api.dispose();
 });
 
-test("Rules failures leave a passing compile result and its diagnostics intact", () => {
-	const state = fixture("C:/repo");
+test("Problems omit findings under the root rulebook while retaining source diagnostics", () => {
+	const root = path.resolve("test-workspace");
+	const state = fixture(root);
 	state.api.updateDependencies({ complete: true });
 	state.api.beginCheck(1);
 	state.api.beginRules(2);
-	state.api.publishPreflight({ generation: 1, findings: [] });
+	state.api.publishPreflight({ generation: 1, findings: [
+		{ file: path.join(root, "rules", "compile.luau"), severity: "error", message: "Rulebook compile error" },
+	] });
 	state.api.publishRules({ generation: 2, findings: [
 		{ file: "source/a.luau", severity: "error", message: "Rule violation" },
-		{ file: "rules/test.luau", fixture: true, severity: "warning", message: "Expected violation" },
+		{ file: "rules/test.luau", fixture: true, severity: "information", message: "Expected violation" },
+		{ file: "rules/broken.luau", fixtureFailure: true, severity: "error", message: "Unexpected fixture result" },
+		{ file: "source/rules/example.luau", severity: "error", message: "Nested source violation" },
 	] });
 	assert.match(state.statusItems[1].text, /CI Preflight passed/);
 	assert.equal(state.statusItems[1].tooltip, "CI compile and Bootstrap plan checks passed. Click to rerun.");
 	assert.equal(state.statusItems.length, 2);
-	assert.equal(state.diagnosticCalls.sets[1].items[0].severity, 1);
+	assert.deepEqual(state.diagnosticCalls.sets.map(({ items }) => items.map(({ message }) => message)), [
+		["Rule violation"],
+		["Nested source violation"],
+	]);
 	state.api.dispose();
 });
 

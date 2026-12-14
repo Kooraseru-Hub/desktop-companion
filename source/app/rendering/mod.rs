@@ -58,6 +58,8 @@ pub(crate) struct Renderer {
     /// Image-space rest floor, used to anchor scaling at the soles rather than texture padding.
     #[cfg(target_os = "linux")]
     pub(crate) floor_fraction: f32,
+    #[cfg(target_os = "linux")]
+    pub(crate) body_width_fraction: f32,
 }
 
 impl Renderer {
@@ -181,6 +183,7 @@ impl Renderer {
             .add_systems(
                 Update,
                 (
+                    crate::app::animation::look::restore,
                     crate::app::animation::animate,
                     crate::app::animation::look::update,
                     crate::app::animation::collect_debug,
@@ -273,6 +276,8 @@ impl Renderer {
             camera_x: 0.0,
             #[cfg(target_os = "linux")]
             floor_fraction: 0.5 + model.extent.y / (2.0 * vertical),
+            #[cfg(target_os = "linux")]
+            body_width_fraction: model.extent.x / (vertical * WIDTH as f32 / HEIGHT as f32),
         })
     }
 
@@ -469,8 +474,17 @@ pub(crate) fn avatar(
     foot_ik: bool,
     seconds: f32,
     preview_walk: bool,
+    preview_direction: Option<f32>,
+    walk_clip: Option<crate::app::clip::Clip>,
 ) -> Result<RgbaImage> {
     let mut renderer = Renderer::new(model, clip, foot_ik)?;
+    if let Some(walk_clip) = walk_clip {
+        renderer
+            .app
+            .world_mut()
+            .resource_mut::<crate::app::animation::Playback>()
+            .walk_clip = walk_clip;
+    }
     if preview_walk {
         let playback = renderer
             .app
@@ -480,7 +494,8 @@ pub(crate) fn avatar(
         renderer.locomotion(crate::app::animation::Travel {
             blend: 1.0,
             cycle: (seconds / duration).rem_euclid(1.0),
-            direction: 1.0,
+            direction: preview_direction.unwrap_or(1.0),
+            yaw: preview_direction.map_or(0.0, |direction| direction * std::f32::consts::FRAC_PI_2),
             ..Default::default()
         });
     }

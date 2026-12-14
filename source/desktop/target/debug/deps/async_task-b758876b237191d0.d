@@ -1,0 +1,11 @@
+/mnt/data/documents/development/github/desktop-companion/source/desktop/target/debug/deps/async_task-b758876b237191d0.d: /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/lib.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/header.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/raw.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/runnable.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/state.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/task.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/utils.rs
+
+/mnt/data/documents/development/github/desktop-companion/source/desktop/target/debug/deps/libasync_task-b758876b237191d0.rmeta: /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/lib.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/header.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/raw.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/runnable.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/state.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/task.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/utils.rs
+
+/home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/lib.rs:
+/home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/header.rs:
+/home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/raw.rs:
+/home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/runnable.rs:
+/home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/state.rs:
+/home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/task.rs:
+/home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-task-4.8.0/src/utils.rs:

@@ -16,7 +16,8 @@
 	"files.exclude": {
 		".actrc": true,
 		".luaurc": true,
-		"tsconfig.json": true
+		"tsconfig.json": true,
+		"rules": true
 	},
 	"explorer.compactFolders": true,
 	"explorer.fileNesting.enabled": true,
@@ -36,7 +37,8 @@
 		"**/_Index/**",
 		"**/dependencies/managed/**",
 		"**/.workspace/**",
-		"rules-old/**"
+		"rules-old/**",
+		"rules/**"
 	],
 	"luau-lsp.diagnostics.workspace": true,
 	"luau-lsp.sourcemap.enabled": false,
@@ -77,5 +79,6 @@
 			],
 			"url": "./config/projects/project.schema.json"
 		}
-	]
+	],
+	"stylua.targetReleaseVersion": "latest"
 }

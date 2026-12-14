@@ -1,0 +1,150 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-border: var(--border);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-ring: var(--focus);
+  --color-button: var(--button);
+  --color-button-text: var(--button-text);
+  --color-selection: var(--selection);
+  --color-selection-text: var(--selection-text);
+  --font-sans: system-ui, sans-serif;
+}
+
+:root {
+  color-scheme: light dark;
+  --background: Canvas;
+  --foreground: CanvasText;
+  --button: color-mix(in srgb, CanvasText 8%, Canvas);
+  --button-text: CanvasText;
+  --focus: Highlight;
+  --selection: Highlight;
+  --selection-text: HighlightText;
+  --card: var(--button);
+  --border: color-mix(in srgb, var(--foreground) 24%, var(--background));
+  --primary: var(--focus);
+  --primary-foreground: HighlightText;
+  --muted-foreground: color-mix(in srgb, var(--foreground) 75%, var(--background));
+  --accent: color-mix(in srgb, var(--foreground) 11%, var(--button));
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.panel-preview {
+  width: min(100%, 420px);
+  height: min(100dvh, 440px);
+}
+
+.host-switch {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  width: 2.25rem;
+  height: 1.25rem;
+}
+
+.host-switch > input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.host-switch-track {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 0.9375rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--button);
+}
+
+.host-switch-track::before {
+  position: absolute;
+  top: 50%;
+  left: -1px;
+  width: 1.25rem;
+  height: 1.25rem;
+  transform: translateY(-50%);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--button);
+  content: "";
+}
+
+.host-switch > input:checked + .host-switch-track {
+  border-color: color-mix(in srgb, var(--focus) 65%, var(--background));
+  background: color-mix(in srgb, var(--focus) 45%, var(--background));
+}
+
+.host-switch > input:checked + .host-switch-track::before {
+  right: -1px;
+  left: auto;
+}
+
+.host-switch > input:focus-visible + .host-switch-track {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+@media (forced-colors: active) {
+  .host-switch-track,
+  .host-switch-track::before {
+    border-color: ButtonText;
+  }
+
+  .host-switch > input:checked + .host-switch-track {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+  }
+}
+
+/* Compact section and item treatment shared by the desktop lists. */
+.panel-section-label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-inline: 0.625rem;
+  padding-block: 0.5rem 0.125rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.panel-section-label::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--border);
+}
+
+.panel-list-item {
+  border: 1px solid transparent;
+  border-radius: 0.25rem;
+}
+
+.panel-list-item:hover,
+.panel-list-item:focus-visible {
+  border-color: color-mix(in srgb, var(--focus) 60%, transparent);
+  background: color-mix(in srgb, var(--focus) 18%, var(--background));
+}
+
+summary.panel-list-item::-webkit-details-marker {
+  display: none;
+}
