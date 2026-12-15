@@ -1,7 +1,7 @@
 //! Model-bound reference poses. No normalized skeleton or VRMA conversion.
 use anyhow::{Context, Result, ensure};
 use bevy::{
-    math::{Quat, Vec3},
+    math::{Mat4, Quat, Vec3},
     prelude::Transform,
 };
 use serde::Deserialize;
@@ -65,12 +65,85 @@ pub(crate) struct Reference {
     rest: Vec<Joint>,
     motions: Vec<Motion>,
 }
+struct RestRig {
+    rest: Vec<Mat4>,
+    parents: Vec<Option<usize>>,
+    nodes: HashMap<Bone, usize>,
+}
+
+impl RestRig {
+    fn load(model: &Path) -> Result<Self> {
+        let gltf = gltf::Gltf::open(model)?;
+        let count = gltf.nodes().len();
+        let mut rest = vec![Mat4::IDENTITY; count];
+        let mut parents = vec![None; count];
+        for node in gltf.nodes() {
+            rest[node.index()] = Mat4::from_cols_array_2d(&node.transform().matrix());
+            for child in node.children() {
+                parents[child.index()] = Some(node.index());
+            }
+        }
+        let map = gltf
+            .document
+            .extension_value("VRM")
+            .context("reference checker currently requires VRM0")?["humanoid"]["humanBones"]
+            .as_array()
+            .context("missing model bone map")?;
+        let mut nodes = HashMap::new();
+        for entry in map {
+            let name = entry["bone"]
+                .as_str()
+                .context("missing bone name")?
+                .replace("ThumbProximal", "ThumbMetacarpal")
+                .replace("ThumbIntermediate", "ThumbProximal");
+            let bone: Bone = serde_json::from_value(serde_json::Value::String(name))?;
+            nodes.insert(
+                bone,
+                entry["node"].as_u64().context("missing bone node")? as usize,
+            );
+        }
+        Ok(Self {
+            rest,
+            parents,
+            nodes,
+        })
+    }
+
+    fn world(&self, bone: Bone) -> Result<Mat4> {
+        let index = *self
+            .nodes
+            .get(&bone)
+            .context("Reference bone is missing from the model")?;
+        Ok(Mat4::from_quat(Quat::from_rotation_y(std::f32::consts::PI))
+            * matrix(index, &self.rest, &self.parents))
+    }
+}
+
+fn matrix(index: usize, local: &[Mat4], parents: &[Option<usize>]) -> Mat4 {
+    parents[index].map_or(Mat4::IDENTITY, |p| matrix(p, local, parents)) * local[index]
+}
+
 impl Reference {
     /// Loads and binds a pose recording to its matching original model rig.
     ///
     /// # Errors
     /// Rejects invalid recordings, mismatched model identity or unusable hierarchy data.
     pub(crate) fn load(path: &Path, model: &Path) -> Result<Self> {
+        let value = Self::read(path, model)?;
+        for name in ["PET_IDLE", "PET_WALK_LEFT", "PET_WALK_RIGHT"] {
+            ensure!(
+                value.motions.iter().any(|motion| motion.name == name),
+                "missing {name}"
+            );
+        }
+        Ok(value)
+    }
+
+    pub(crate) fn read(path: &Path, model: &Path) -> Result<Self> {
+        ensure!(
+            std::fs::metadata(path)?.len() <= super::canonical::MAX_FILE,
+            "Reference exceeds the size limit"
+        );
         let value: Self =
             serde_json::from_slice(&std::fs::read(path).context("reading Mate reference poses")?)?;
         ensure!(value.version == 1, "unsupported reference pose version");
@@ -138,12 +211,6 @@ impl Reference {
                 }
             }
         }
-        for name in ["PET_IDLE", "PET_WALK_LEFT", "PET_WALK_RIGHT"] {
-            ensure!(
-                value.motions.iter().any(|m| m.name == name),
-                "missing {name}"
-            );
-        }
         Ok(value)
     }
     /// Compares native forward kinematics with the recording for diagnostics.
@@ -151,39 +218,11 @@ impl Reference {
     /// # Errors
     /// Reports missing model data or invalid recorded transforms.
     pub(crate) fn compare_fk(&self, model: &Path) -> Result<serde_json::Value> {
-        use bevy::math::Mat4;
-        let gltf = gltf::Gltf::open(model)?;
-        let count = gltf.nodes().len();
-        let mut rest = vec![Mat4::IDENTITY; count];
-        let mut parents = vec![None; count];
-        for node in gltf.nodes() {
-            rest[node.index()] = Mat4::from_cols_array_2d(&node.transform().matrix());
-            for child in node.children() {
-                parents[child.index()] = Some(node.index());
-            }
-        }
-        let map = gltf
-            .document
-            .extension_value("VRM")
-            .context("reference checker currently requires VRM0")?["humanoid"]["humanBones"]
-            .as_array()
-            .context("missing model bone map")?;
-        let mut nodes = HashMap::new();
-        for entry in map {
-            let name = entry["bone"]
-                .as_str()
-                .context("missing bone name")?
-                .replace("ThumbProximal", "ThumbMetacarpal")
-                .replace("ThumbIntermediate", "ThumbProximal");
-            let bone: Bone = serde_json::from_value(serde_json::Value::String(name))?;
-            nodes.insert(
-                bone,
-                entry["node"].as_u64().context("missing bone node")? as usize,
-            );
-        }
-        fn matrix(index: usize, local: &[Mat4], parents: &[Option<usize>]) -> Mat4 {
-            parents[index].map_or(Mat4::IDENTITY, |p| matrix(p, local, parents)) * local[index]
-        }
+        let RestRig {
+            rest,
+            parents,
+            nodes,
+        } = RestRig::load(model)?;
         let mut maximum = 0.0_f32;
         let mut separation = 0.0_f32;
         let mut frames = 0;
@@ -222,6 +261,155 @@ impl Reference {
             serde_json::json!({"frames":frames,"maximum_joint_position_error_m":maximum,"maximum_foot_separation_error_m":separation}),
         )
     }
+    pub(crate) fn compile_motion(
+        &self,
+        model: &Path,
+        name: &str,
+        heading: f32,
+    ) -> Result<super::canonical::Motion> {
+        use crate::app::clip::SampledTrack;
+        let rig = RestRig::load(model)?;
+        let motion = self
+            .motions
+            .iter()
+            .find(|motion| motion.name == name)
+            .context("Reference motion not found")?;
+        let inverse_heading = Quat::from_rotation_y(-heading.to_radians());
+        let hips_world = rig.world(Bone::Hips)?.transform_point3(Vec3::ZERO);
+        ensure!(hips_world.y > 0.001, "Invalid reference hips height");
+        let facing = Quat::from_rotation_y(std::f32::consts::PI);
+        let hips_index = self
+            .rest
+            .iter()
+            .position(|joint| joint.bone == Bone::Hips)
+            .context("Reference has no hips")?;
+        let mut tracks = Vec::with_capacity(self.rest.len() + 1);
+        for (index, joint) in self.rest.iter().enumerate() {
+            let (_, world, _) = rig.world(joint.bone)?.to_scale_rotation_translation();
+            let rest_inverse = joint.rotation.value().inverse();
+            let rotations = motion
+                .frames
+                .iter()
+                .map(|frame| {
+                    let delta = world
+                        * rest_inverse
+                        * frame.joints[index].rotation.value()
+                        * world.inverse();
+                    let delta = if joint.bone == Bone::Hips {
+                        inverse_heading * delta
+                    } else {
+                        delta
+                    };
+                    delta.normalize().to_array()
+                })
+                .collect();
+            tracks.push(SampledTrack::Rotation {
+                bone: joint.bone,
+                rotations,
+            });
+        }
+        let offsets = motion
+            .frames
+            .iter()
+            .map(|frame| {
+                (inverse_heading
+                    * (facing * frame.world_positions[hips_index].value() - hips_world)
+                    / hips_world.y)
+                    .to_array()
+            })
+            .collect();
+        tracks.push(SampledTrack::Hips { offsets });
+        let mut times: Vec<_> = motion
+            .frames
+            .iter()
+            .map(|frame| frame.time / motion.rate.unwrap_or(1.0))
+            .collect();
+        *times.last_mut().context("No reference samples")? =
+            motion.duration / motion.rate.unwrap_or(1.0);
+        super::canonical::Motion::from_reference(name.to_owned(), times, tracks, heading)
+    }
+
+    pub(crate) fn compare_motion(
+        &self,
+        model: &Path,
+        name: &str,
+        clip: &crate::app::clip::Clip,
+    ) -> Result<serde_json::Value> {
+        use crate::app::clip::PoseValue;
+        let rig = RestRig::load(model)?;
+        let motion = self
+            .motions
+            .iter()
+            .find(|motion| motion.name == name)
+            .context("Reference motion not found")?;
+        let target_hips = rig.world(Bone::Hips)?.transform_point3(Vec3::ZERO);
+        let facing = Quat::from_rotation_y(std::f32::consts::PI);
+        let mut accumulated_angle = 0.0;
+        let mut max_angle = 0.0_f32;
+        let mut peak_foot = 0.0_f32;
+        let mut rms_foot = 0.0;
+        let mut angle_count = 0;
+        let mut foot_count = 0;
+        for frame in &motion.frames {
+            let time = frame.time / motion.duration * clip.duration;
+            let mut local = rig.rest.clone();
+            for track in &clip.tracks {
+                let Some(&index) = rig.nodes.get(&track.bone) else {
+                    continue;
+                };
+                let (_, world, _) = rig.world(track.bone)?.to_scale_rotation_translation();
+                let (scale, rotation, translation) = local[index].to_scale_rotation_translation();
+                match track.sample(time) {
+                    PoseValue::Rotation(delta) => {
+                        let rotation = (rotation * world.inverse() * delta * world).normalize();
+                        local[index] =
+                            Mat4::from_scale_rotation_translation(scale, rotation, translation);
+                        if let Some(expected) =
+                            frame.joints.iter().find(|joint| joint.bone == track.bone)
+                        {
+                            let angle = rotation
+                                .angle_between(expected.rotation.value())
+                                .to_degrees();
+                            accumulated_angle += angle;
+                            max_angle = max_angle.max(angle);
+                            angle_count += 1;
+                        }
+                    }
+                    PoseValue::Hips(position) => {
+                        let place = target_hips
+                            + (position - clip.rest_hips) * (target_hips.y / clip.hips_height);
+                        let parent = rig.world(Bone::Hips)? * rig.rest[index].inverse();
+                        local[index] = Mat4::from_scale_rotation_translation(
+                            scale,
+                            rotation,
+                            parent.inverse().transform_point3(place),
+                        );
+                    }
+                }
+            }
+            for (index, joint) in frame.joints.iter().enumerate() {
+                if !matches!(joint.bone, Bone::LeftFoot | Bone::RightFoot) {
+                    continue;
+                }
+                let actual = facing
+                    * matrix(rig.nodes[&joint.bone], &local, &rig.parents)
+                        .transform_point3(Vec3::ZERO);
+                let distance = actual.distance(facing * frame.world_positions[index].value());
+                peak_foot = peak_foot.max(distance);
+                rms_foot += distance * distance;
+                foot_count += 1;
+            }
+        }
+        ensure!(angle_count > 0 && foot_count > 0, "No comparable samples");
+        Ok(serde_json::json!({
+            "frames": motion.frames.len(),
+            "mean_rotation_error_deg": accumulated_angle / angle_count as f32,
+            "peak_rotation_error_deg": max_angle,
+            "rms_foot_error_m": (rms_foot / foot_count as f32).sqrt(),
+            "peak_foot_error_m": peak_foot
+        }))
+    }
+
     /// Returns the recorded directional walk period in seconds.
     pub(crate) fn walk_duration(&self) -> f32 {
         self.motions

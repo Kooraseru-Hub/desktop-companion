@@ -2,8 +2,13 @@
 
 pub(crate) mod cursor;
 mod frame;
+mod hit_area;
+mod managed;
+pub(crate) use managed::{run_managed, start_managed, stop_managed};
+mod playlist;
 pub(crate) mod present;
 mod session;
+pub(crate) use session::validate_wander_area;
 
 use crate::app::{
     self, animation,
@@ -59,6 +64,7 @@ impl DesktopHost for Native {
             playback.live = None;
             playback.walk_clip = motions::load(&path)?;
         }
-        host.show(renderer, options.run_for, options.capture, selection)
+        host.show(renderer, options.run_for, options.capture, selection, None)
+            .map(|_| ())
     }
 }

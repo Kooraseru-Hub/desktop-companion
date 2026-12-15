@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "policy": "hosts/linux/targets/x86_64/build.toml",
+  "target": "linux-x86_64",
+  "prepare": ["bash", "source/packaging/linux-ci.sh", "prepare"],
+  "build": ["bash", "source/packaging/linux-ci.sh", "build"],
+  "test": ["bash", "source/packaging/linux-ci.sh", "test"],
+  "benchmark": false
+}

@@ -1,10 +1,15 @@
 //! Application-owned importer API and trusted bundled capability registrations.
-use crate::app::clip::Clip;
 use crate::app::model::Model;
+use crate::app::{
+    animation::canonical::{self, Motion},
+    clip::Clip,
+    preferences,
+};
 use anyhow::{Context, Result, ensure};
 use companion_plugin_api::motion::{MotionEvaluator, MotionRig};
 use companion_plugin_api::{AnimationDecoder, DecodeLimits, MotionBuffer};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{collections::HashSet, path::Path};
 
 /// Content capability category used when resolving a registered importer.
@@ -28,6 +33,8 @@ pub(crate) struct Entry {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Descriptor {
     pub(crate) id: String,
+    #[serde(rename = "displayName")]
+    display_name: String,
     pub(crate) provides: Vec<String>,
     pub(crate) requires: Vec<String>,
     pub(crate) permissions: Vec<String>,
@@ -58,6 +65,10 @@ impl Registration {
         ensure!(
             !self.descriptor.id.trim().is_empty(),
             "empty plugin identifier"
+        );
+        ensure!(
+            !self.descriptor.display_name.trim().is_empty(),
+            "empty plugin display name"
         );
         ensure!(
             self.descriptor.entry.mode == "builtin",
@@ -228,6 +239,156 @@ fn select_from(
         "multiple plugins claim this file type; explicit provider selection is required"
     );
     Ok(selected)
+}
+
+/// Lists compiled plugins separately from file-picker providers.
+pub(crate) fn built_in_catalog(
+    store: &preferences::Store,
+) -> Result<Vec<crate::management::BuiltInPlugin>> {
+    registrations()?
+        .into_iter()
+        .map(|entry| {
+            let enabled = store
+                .get::<bool>(&format!("plugin.{}.enabled", entry.descriptor.id))?
+                .unwrap_or(true);
+            let extensions = |values: &[&str]| values.iter().map(|value| (*value).into()).collect();
+            Ok(crate::management::BuiltInPlugin {
+                id: entry.descriptor.id,
+                name: entry.descriptor.display_name,
+                enabled,
+                model_extensions: extensions(entry.model_extensions),
+                motion_extensions: extensions(entry.motion_extensions),
+                source_extensions: extensions(entry.source_extensions),
+                development_motion: entry.live.is_some(),
+            })
+        })
+        .collect()
+}
+
+/// Lists enabled import providers and their accepted extensions for a capability.
+pub(crate) fn file_catalog(
+    store: &crate::app::preferences::Store,
+    kind: Kind,
+) -> Result<Vec<crate::management::ModelProvider>> {
+    let mut catalog = Vec::new();
+    for entry in registrations()? {
+        let extensions = match kind {
+            Kind::Model => entry.model_extensions,
+            Kind::Motion => entry.motion_extensions,
+            Kind::AnimationSource => entry.source_extensions,
+        };
+        if !extensions.is_empty()
+            && store
+                .get::<bool>(&format!("plugin.{}.enabled", entry.descriptor.id))?
+                .unwrap_or(true)
+        {
+            catalog.push(crate::management::ModelProvider {
+                id: entry.descriptor.id,
+                name: entry.descriptor.display_name,
+                extensions: extensions
+                    .iter()
+                    .map(|value| (*value).into())
+                    .chain(
+                        (kind == Kind::Motion && extensions.contains(&"vrma"))
+                            .then(|| "dcmotion".into()),
+                    )
+                    .collect(),
+            });
+        }
+    }
+    Ok(catalog)
+}
+
+/// Reads a bounded, playable motion using its registered and enabled provider.
+pub(crate) fn motion_asset(path: &Path, store: &crate::app::preferences::Store) -> Result<Clip> {
+    ensure!(path.is_absolute(), "Select a local animation file");
+    let metadata = std::fs::metadata(path)?;
+    ensure!(
+        metadata.is_file() && metadata.len() <= canonical::MAX_FILE,
+        "Invalid animation file or file exceeds 64 MiB"
+    );
+    let bytes = std::fs::read(path)?;
+    if path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("dcmotion"))
+    {
+        return Ok(Motion::decode(&bytes)?.into_clip());
+    }
+
+    let entry = select_from(path, Kind::Motion, registrations()?)?
+        .context("No enabled playback provider supports this file type")?;
+    ensure!(
+        store
+            .get::<bool>(&format!("plugin.{}.enabled", entry.descriptor.id))?
+            .unwrap_or(true),
+        "The animation provider is disabled"
+    );
+    let key = format!("{:x}", Sha256::digest(&bytes));
+    if let Some(motion) = super::motions::linked_canonical(path, &key)? {
+        return Ok(motion.into_clip());
+    }
+    let dir = preferences::root()?.join("motion-cache").join(format!(
+        "{}-{}",
+        canonical::SCHEMA,
+        canonical::COMPILER_REVISION
+    ));
+    let cached = dir.join(format!("{key}.dcmotion"));
+    if let Ok(bytes) = std::fs::read(&cached)
+        && let Ok(motion) = Motion::decode(&bytes)
+    {
+        return Ok(motion.into_clip());
+    }
+
+    let import = entry.motion.context("motion API is not registered")?;
+    let name = path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let motion = Motion::compile(name, &import(&bytes)?, None)?;
+    std::fs::create_dir_all(&dir)?;
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    let temp = dir.join(format!("{key}.{}.{unique}.tmp", std::process::id()));
+    let write =
+        std::fs::write(&temp, motion.encode()?).and_then(|()| std::fs::rename(&temp, &cached));
+    if let Err(error) = write {
+        let _ = std::fs::remove_file(temp);
+        if std::fs::read(&cached)
+            .ok()
+            .and_then(|bytes| Motion::decode(&bytes).ok())
+            .is_none()
+        {
+            return Err(error).context("Saving compiled animation");
+        }
+    }
+    Ok(motion.into_clip())
+}
+
+/// Validates an import against the caller's selected provider and its registered extensions.
+pub(crate) fn validate_model_import(
+    id: &str,
+    path: &Path,
+    store: &crate::app::preferences::Store,
+) -> Result<()> {
+    let entry = select_from(path, Kind::Model, registrations()?)?
+        .filter(|entry| entry.descriptor.id == id)
+        .context("The selected provider does not support this model file type")?;
+    ensure!(
+        store
+            .get::<bool>(&format!("plugin.{}.enabled", entry.descriptor.id))?
+            .unwrap_or(true),
+        "The selected model provider is disabled"
+    );
+    ensure!(
+        path.is_absolute() && std::fs::metadata(path)?.is_file(),
+        "Select a local model file"
+    );
+    let importer = entry.model.context("model API is not registered")?;
+    importer(path)?;
+    Ok(())
 }
 
 /// Prepares a model through its registered importer.

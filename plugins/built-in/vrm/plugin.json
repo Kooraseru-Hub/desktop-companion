@@ -1,5 +1,6 @@
 {
   "id": "org.desktop-companion.vrm",
+  "displayName": "VRM",
   "provides": [
     "model.import.vrm",
     "motion.import.vrma"

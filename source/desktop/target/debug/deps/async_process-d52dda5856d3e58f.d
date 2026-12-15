@@ -1,0 +1,9 @@
+/mnt/data/documents/development/github/desktop-companion/source/desktop/target/debug/deps/async_process-d52dda5856d3e58f.d: /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/lib.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/unix.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/reaper/mod.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/reaper/wait.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/reaper/signal.rs
+
+/mnt/data/documents/development/github/desktop-companion/source/desktop/target/debug/deps/libasync_process-d52dda5856d3e58f.rmeta: /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/lib.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/unix.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/reaper/mod.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/reaper/wait.rs /home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/reaper/signal.rs
+
+/home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/lib.rs:
+/home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/unix.rs:
+/home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/reaper/mod.rs:
+/home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/reaper/wait.rs:
+/home/kooraseru/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/async-process-2.6.0/src/reaper/signal.rs:

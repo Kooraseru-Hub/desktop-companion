@@ -62,7 +62,8 @@ namespace DesktopCompanion
                         for(var i=0;i<transforms.Length;i++) {
                             transforms[i].localPosition=originalPositions[i]; transforms[i].localRotation=originalRotations[i];
                         }
-                        var time=Mathf.Min(frame/60f,clip.length);
+                        var time=frame==count ? clip.length : frame/60f;
+                        if(frame<count && time>=clip.length) continue;
                         clip.SampleAnimation(animator.gameObject,time);
                         frames.Add(new Frame {time=time,
                             joints=bones.Select((b,i)=>Read(b,transforms[i])).ToArray(),

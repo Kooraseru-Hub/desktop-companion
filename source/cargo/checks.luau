@@ -5,15 +5,15 @@ local CargoChecks = {}
 
 --# Modules
 
-local Process = require("@lune/process")
-local Fs = require("@lune/fs")
-local Shape = require("@registry/shape")
-local Task = require("@lune/task")
-local Inputs = require("../../libraries/bootstrap/inputs")
-local Serde = require("@lune/serde")
-local Report = require("../../libraries/testing/preflight-report")
-local PreflightChecks = require("../../libraries/testing/preflight-checks")
-local Registrations = require("../../libraries/testing/registrations")
+const Process = require("@lune/process")
+const Fs = require("@lune/fs")
+const Shape = require("@registry/shape")
+const Task = require("@lune/task")
+const Inputs = require("../../libraries/bootstrap/inputs")
+const Serde = require("@lune/serde")
+const Report = require("../../libraries/testing/preflight-report")
+const PreflightChecks = require("../../libraries/testing/preflight-checks")
+const Registrations = require("../../libraries/testing/registrations")
 
 --# Types
 
@@ -59,45 +59,54 @@ end
 
 --# Functions
 
--- Test compilation and all-target Clippy already establish compiler checking.
--- Distribution compilation has its own target directory and can run alongside them.
--- Always join both branches, including on failure, before the caller handles artifacts.
---- Run format, tests, Clippy, and the build. Join both release branches before returning.
+-- Formatting and native compilation are independent. Cargo owns parallel compilation
+-- of its dependency graph; a single compiled lane shares one target/profile cache.
+-- Collect all independent failures, and never stage a package until every check passes.
+--- Run independent formatting and native work asynchronously, then join both lanes.
 function CargoChecks.Pipeline(development: boolean?, execute: (Operation, boolean) -> ())
-	execute("format", false)
-
-	local function verify()
-		execute("test", false)
-		execute("clippy", false)
-	end
-
-	if development then
-		verify()
-		execute("build", false)
-		return
-	end
-
 	local pending = 2
+	local timings: { [string]: { elapsedMs: number, ok: boolean } } = {}
 	local errors: { string } = {}
+	local release = not development
 
-	local function branch(name: string, operation: () -> ())
+	local function attempt(operation: Operation, optimized: boolean)
+		print(`Rust / {operation} started`)
+		local started = os.clock()
+		local ok, message = pcall(execute, operation, optimized)
+		timings[operation] = { elapsedMs = (os.clock() - started) * 1000, ok = ok }
+		if not ok then
+			table.insert(errors, `{operation}: {message}`)
+		end
+		print(`Rust / {operation} {if ok then "passed" else "failed"}`)
+	end
+
+	local function lane(run: () -> ())
 		Task.spawn(function()
-			print(`Rust / {name} started`)
-			local ok, message = pcall(operation)
+			local ok, message = pcall(run)
 			if not ok then
-				table.insert(errors, `{name}: {message}`)
+				table.insert(errors, tostring(message))
 			end
-			print(`Rust / {name} {if ok then "passed" else "failed"}`)
 			pending -= 1
 		end)
 	end
 
-	branch("release", function()
-		execute("build", true)
+	lane(function()
+		attempt("format", false)
 	end)
-	branch("verification", verify)
+	lane(function()
+		-- The test and binary targets may still have different feature sets.
+		-- Use a common profile and directory so Cargo can reuse compatible units.
+		attempt("test", release)
+		attempt("clippy", release)
+		attempt("build", release)
+	end)
 	while pending > 0 do
 		Task.wait(0.01)
+	end
+	local diagnostics = Process.env.CI_HOST_DIAGNOSTICS
+	if diagnostics and diagnostics ~= "" then
+		Fs.writeDir(diagnostics)
+		Fs.writeFile(diagnostics .. "/cargo-operations.json", Serde.encode("json", timings, true) .. "\n")
 	end
 	assert(#errors == 0, table.concat(errors, "\n"))
 end
@@ -108,6 +117,7 @@ function CargoChecks.Findings(stdout: string, stderr: string): { Report.Finding 
 	local findings: { Report.Finding } = {}
 	local seen: { [string]: boolean } = {}
 
+	-- Read compiler messages one record at a time so ordinary Cargo output can be ignored.
 	for line in stdout:gmatch("[^\r\n]+") do
 		local ok, event = pcall(decodeEvent, line)
 		if ok and type(event) == "table" and event.reason == "compiler-message" then
@@ -141,6 +151,7 @@ function CargoChecks.Findings(stdout: string, stderr: string): { Report.Finding 
 		end
 	end
 
+	-- Rustfmt emits plain-text file locations, so recover those separately from Cargo diagnostics.
 	for path, line in (stdout .. "\n" .. stderr):gmatch("Diff in ([^\r\n]-):(%d+):") do
 		table.insert(findings, {
 			severity = "error",
@@ -163,6 +174,7 @@ function CargoChecks.Executable(stdout: string, application: string): string
 	local selected: string? = nil
 	local decode: (Serde.Format, string) -> Artifact = Serde.decode
 
+	-- Use the reported executable path so custom Cargo target directories work.
 	for line in stdout:gmatch("[^\r\n]+") do
 		local ok, raw = pcall(decode, "json", line)
 		if not ok or type(raw) ~= "table" then
@@ -188,12 +200,18 @@ end
 
 -- Full native builds and selected checks share the same command definitions and compiler cache.
 --- Build the locked Cargo command line for the requested verification or build.
-function CargoChecks.Arguments(operation: Operation, releaseTarget: string?, diagnostics: boolean?): { string }
+function CargoChecks.Arguments(
+	operation: Operation,
+	releaseTarget: string?,
+	diagnostics: boolean?,
+	releaseProfile: boolean?
+): { string }
 	local arguments = { "--config", "source/cargo/config.toml" }
 	table.insert(arguments, if operation == "format" then "fmt" else operation)
 	table.insert(arguments, "--manifest-path")
 	table.insert(arguments, "source/cargo/Cargo.toml")
 
+	-- Formatting checks the whole workspace without compiling or resolving dependencies.
 	if operation == "format" then
 		for _, argument in { "--all", "--check" } do
 			table.insert(arguments, argument)
@@ -201,8 +219,10 @@ function CargoChecks.Arguments(operation: Operation, releaseTarget: string?, dia
 		return arguments
 	end
 
+	-- Treat a stale lockfile as a verification failure instead of letting Cargo rewrite it.
 	table.insert(arguments, "--locked")
 
+	-- Package only the application binary. Workspace checks cover support crates too.
 	if operation == "build" then
 		table.insert(arguments, "--bin")
 		table.insert(arguments, CargoChecks.Application())
@@ -210,17 +230,22 @@ function CargoChecks.Arguments(operation: Operation, releaseTarget: string?, dia
 		table.insert(arguments, "--workspace")
 	end
 
+	-- Include test-only targets in lint coverage.
 	if operation == "clippy" then
 		table.insert(arguments, "--all-targets")
 	end
-	if releaseTarget and operation ~= "check" then
+	if releaseTarget then
 		table.insert(arguments, "--target")
 		table.insert(arguments, releaseTarget)
 	end
-	if releaseTarget and operation == "build" then
+	if releaseProfile == true or (releaseProfile == nil and releaseTarget and operation == "build") then
 		table.insert(arguments, "--release")
 	end
+	if operation == "build" or operation == "test" then
+		table.insert(arguments, "--timings")
+	end
 
+	-- Keep machine-readable diagnostics for tooling and rendered output for release builds.
 	if diagnostics then
 		table.insert(
 			arguments,
@@ -228,6 +253,7 @@ function CargoChecks.Arguments(operation: Operation, releaseTarget: string?, dia
 		)
 	end
 
+	-- Treat lint warnings as a failed verification.
 	if operation == "clippy" then
 		for _, argument in { "--", "-D", "warnings" } do
 			table.insert(arguments, argument)
@@ -260,14 +286,15 @@ function CargoChecks.Execute(
 	operation: Operation,
 	environment: { [string]: string }?,
 	releaseTarget: string?,
-	diagnostics: boolean?
+	diagnostics: boolean?,
+	releaseProfile: boolean?
 ): Execution
 	local capture = diagnostics or operation == "build"
 	local options: Process.ExecutionOptions = { env = environment, stdio = if capture then "default" else "inherit" }
 	if operation == "build" then
 		options.stdio = { stdout = "default", stderr = "inherit" }
 	end
-	local execution = Process.exec("cargo", CargoChecks.Arguments(operation, releaseTarget, capture), options)
+	local execution = Process.exec("cargo", CargoChecks.Arguments(operation, releaseTarget, capture, releaseProfile), options)
 	local result: Execution =
 		{ ok = execution.ok, code = execution.code, stdout = execution.stdout, stderr = execution.stderr }
 	if operation == "build" then

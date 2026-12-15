@@ -295,23 +295,22 @@ impl Drop for Bitmap {
 
 fn companion_icon() -> Result<HICON> {
     let mut bitmap = Bitmap::new(32, 32)?;
-    // Small original companion face. Premultiplied pixels and an empty legacy mask.
-    let mut pixels = vec![0u8; 32 * 32 * 4];
-    for y in 0..32_i32 {
-        for x in 0..32_i32 {
-            let inside = (x - 16).pow(2) + (y - 16).pow(2) < 14 * 14;
-            let eye = (x == 11 || x == 21) && (13..=17).contains(&y);
-            let mouth = y == 22 && (13..=19).contains(&x);
-            let color = if !inside {
-                [0, 0, 0, 0]
-            } else if eye || mouth {
-                [48, 36, 24, 255]
-            } else {
-                [208, 218, 105, 255]
-            };
-            let at = ((y * 32 + x) * 4) as usize;
-            pixels[at..at + 4].copy_from_slice(&color);
+    let source = image::load_from_memory_with_format(
+        include_bytes!("../../../../source/desktop/icons/icon.png"),
+        image::ImageFormat::Png,
+    )
+    .context("decoding companion icon")?;
+    let mut pixels = source
+        .resize_exact(32, 32, image::imageops::FilterType::Lanczos3)
+        .into_rgba8()
+        .into_raw();
+    // GDI expects premultiplied BGRA, with an empty legacy mask.
+    for pixel in pixels.chunks_exact_mut(4) {
+        let alpha = u16::from(pixel[3]);
+        for channel in &mut pixel[..3] {
+            *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
         }
+        pixel.swap(0, 2);
     }
     bitmap.write_bgra(&pixels)?;
     unsafe {

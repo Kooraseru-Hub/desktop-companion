@@ -29,29 +29,50 @@ namespace DesktopCompanion
                 var source = model.GetComponent<Animator>();
                 if (source == null || !source.isHuman)
                     throw new InvalidOperationException("Reference model has no valid Humanoid Animator");
-                foreach (var assetPath in Directory.GetFiles(clipsPath, "*.anim"))
+                var batch = Environment.GetEnvironmentVariable("DC_REFERENCE_BATCH") == "1";
+                var scope = batch ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
+                var exported = 0;
+                var skipped = 0;
+                foreach (var assetPath in Directory.GetFiles(clipsPath, "*.anim", scope))
                 {
-                    var name = Path.GetFileNameWithoutExtension(assetPath);
-                    var relative = "Assets/ReferenceInputs/" + name + ".anim";
-                    Directory.CreateDirectory("Assets/ReferenceInputs");
-                    File.Copy(assetPath, relative, true);
-                    AssetDatabase.ImportAsset(relative, ImportAssetOptions.ForceSynchronousImport);
-                    var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(relative);
-                    if (clip == null || !clip.isHumanMotion)
-                        throw new InvalidOperationException("Not a Humanoid clip: " + assetPath);
-                    var animator = HumanoidBuilder.CreateHumanoid(source);
-                    reference = animator.gameObject;
-                    if (!animator.avatar.isValid || !animator.avatar.isHuman)
-                        throw new InvalidOperationException("Reference skeleton could not build a valid Avatar");
-                    var bytes = AnimationClipToVrmaCore.Create(animator, clip);
-                    var output = Path.Combine(outputPath, name + ".vrma");
-                    File.WriteAllBytes(output + ".tmp", bytes);
-                    if (File.Exists(output)) File.Delete(output);
-                    File.Move(output + ".tmp", output);
-                    Debug.Log("DC_REFERENCE_EXPORTED " + output + " duration=" + clip.length);
-                    UnityEngine.Object.DestroyImmediate(reference);
-                    reference = null;
+                    var input = Path.GetRelativePath(clipsPath, assetPath);
+                    try
+                    {
+                        var relative = Path.Combine("Assets/ReferenceInputs", input).Replace('\\', '/');
+                        Directory.CreateDirectory(Path.GetDirectoryName(relative));
+                        File.Copy(assetPath, relative, true);
+                        AssetDatabase.ImportAsset(relative, ImportAssetOptions.ForceSynchronousImport);
+                        var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(relative);
+                        if (clip == null || !clip.isHumanMotion)
+                            throw new InvalidOperationException("Not a humanoid clip");
+                        var animator = HumanoidBuilder.CreateHumanoid(source);
+                        reference = animator.gameObject;
+                        if (!animator.avatar.isValid || !animator.avatar.isHuman)
+                            throw new InvalidOperationException("Reference skeleton could not build a valid Avatar");
+                        var bytes = AnimationClipToVrmaCore.Create(animator, clip);
+                        var output = Path.Combine(outputPath, Path.ChangeExtension(input, ".vrma"));
+                        Directory.CreateDirectory(Path.GetDirectoryName(output));
+                        File.WriteAllBytes(output + ".tmp", bytes);
+                        if (File.Exists(output)) File.Delete(output);
+                        File.Move(output + ".tmp", output);
+                        exported++;
+                        Debug.Log("DC_REFERENCE_EXPORTED " + input + " duration=" + clip.length);
+                    }
+                    catch (Exception exception) when (batch)
+                    {
+                        skipped++;
+                        Debug.LogWarning("DC_REFERENCE_SKIPPED " + input + ": " + exception.Message);
+                    }
+                    finally
+                    {
+                        if (reference != null)
+                            UnityEngine.Object.DestroyImmediate(reference);
+                        reference = null;
+                    }
                 }
+                Debug.Log($"DC_REFERENCE_SUMMARY exported={exported} skipped={skipped}");
+                if (exported == 0)
+                    throw new InvalidOperationException("No humanoid clips were exported");
                 Debug.Log("DC_REFERENCE_COMPLETE");
                 EditorApplication.Exit(0);
             }

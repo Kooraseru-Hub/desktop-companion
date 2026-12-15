@@ -143,9 +143,14 @@ function activate({ vscode, workspaceFolder, subscriptions, signal, asAbsolutePa
 				if (scoped ? uri.fsPath.startsWith(asAbsolutePath(result.fixture) + path.sep) : !preserve(key)) clearRules(key, uri);
 			}
 		}
-		const items = Array.isArray(result.findings) ? result.findings : [];
+		const items = (Array.isArray(result.findings) ? result.findings : []).filter(finding => {
+			if (typeof finding?.file !== "string") return false;
+			const file = path.isAbsolute(finding.file) ? finding.file : asAbsolutePath(finding.file);
+			const relative = path.relative(root, file);
+			const topLevel = relative.split(path.sep, 1)[0];
+			return (process.platform === "win32" ? topLevel.toLowerCase() : topLevel) !== "rules";
+		});
 		for (const finding of items) {
-			if (!finding || typeof finding.file !== "string") continue;
 			const uri = path.isAbsolute(finding.file) ? vscode.Uri.file(finding.file) : vscode.Uri.file(asAbsolutePath(finding.file));
 			if (!scoped && (kind === "rules" ? preserve(uri.toString()) : dirty.has(uri.toString()))) continue;
 			const startLine = Math.max(0, Number(finding.line || 1) - 1);
@@ -165,14 +170,14 @@ function activate({ vscode, workspaceFolder, subscriptions, signal, asAbsolutePa
 			}
 			const diagnostic = new vscode.Diagnostic(
 				range,
-				`${finding.fixture ? "Expected: " : ""}${finding.message || "Check failed"}`,
+				finding.message || "Check failed",
 				(finding.severity === "information") ? vscode.DiagnosticSeverity.Information : finding.severity === "warning" ? vscode.DiagnosticSeverity.Warning : vscode.DiagnosticSeverity.Error,
 			);
-			diagnostic.source = finding.fixture ? "Rule fixture" : kind === "rules" && finding.rule ? "Rules" : finding.source || (kind === "rules" ? "Rules" : "Preflight");
+			diagnostic.source = kind === "rules" && finding.rule ? "Rules" : finding.source || (kind === "rules" ? "Rules" : "Preflight");
 			if (finding.rule) {
 				diagnostic.code = { value: path.posix.basename(finding.rule), target: vscode.Uri.file(asAbsolutePath(finding.ruleDoc || finding.rule + "/README.md")) };
 				if (finding.relatedRanges) diagnostic.relatedInformation = finding.relatedRanges.map(related => new vscode.DiagnosticRelatedInformation(new vscode.Location(uri, related), "Static assignment"));
-				if (sourceText !== undefined && !finding.fixture && crypto.createHash("sha256").update(sourceText).digest("hex") === finding.sourceHash) {
+				if (sourceText !== undefined && crypto.createHash("sha256").update(sourceText).digest("hex") === finding.sourceHash) {
 					const key = uri.toString();
 					if (!actionSources.has(key)) actionSources.set(key, new Map());
 					actionSources.get(key).set(diagnosticKey(finding.rule, range), { source: sourceText, version: result.version, revision: policyRevision, rule: finding.rule, diagnostic, target: findingKey(finding, sourceText), fix: finding.fix });

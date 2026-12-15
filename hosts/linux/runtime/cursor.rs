@@ -28,6 +28,11 @@ impl Cursor {
             .parent()
             .context("executable directory missing")?
             .join("companion-cursor");
+        let helper = if helper.is_file() {
+            helper
+        } else {
+            crate::app::preferences::root()?.join("installation/bin/companion-cursor")
+        };
         let mut child = Command::new(helper)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

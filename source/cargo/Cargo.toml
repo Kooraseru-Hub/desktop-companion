@@ -7,7 +7,7 @@ default-run = "desktop-companion"
 build = "../../hosts/build.rs"
 
 [workspace]
-members = ["../../hosts/windows/runtime/native", "../../hosts/linux/runtime/wayland", "../api/plugin", "../../plugins/built-in/unity", "../../plugins/built-in/vrm"]
+members = ["../../hosts/windows/runtime/native", "../../hosts/linux/runtime/wayland", "../api/plugin", "../api/asset", "../../plugins/built-in/unity", "../../plugins/built-in/vrm"]
 default-members = ["."]
 exclude = ["../../plugins/built-in/vrm/vendor/bevy_vrm"]
 resolver = "3"
@@ -43,6 +43,7 @@ wgpu = { version = "30", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 companion-wayland-gpu = { path = "../../hosts/linux/runtime/wayland" }
+nix = { version = "0.31", features = ["signal", "process"] }
 smithay-client-toolkit = { version = "0.20", default-features = false, features = ["calloop"] }
 wayland-client = "0.31"
 calloop = { version = "0.14", features = ["signals"] }

@@ -1,7 +1,15 @@
 use super::frame::Frame;
+use super::hit_area::{Rect, Silhouette};
 use super::present::Presenter;
-use crate::app::navigation::Walk;
 use crate::app::rendering::Renderer;
+use crate::app::{
+    management::{FOOT_PLANT_STATUS, RENDERER_STATUS, active_character},
+    navigation::Walk,
+    preferences::Store,
+};
+use crate::management::{
+    Behavior, BehaviorProfile, Character, CharacterSettings, DragHitArea, WanderArea,
+};
 use anyhow::{Context, Result, anyhow, ensure};
 use calloop::{
     EventLoop,
@@ -11,10 +19,17 @@ use calloop::{
 use calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, Region},
-    delegate_compositor, delegate_layer, delegate_output, delegate_registry,
-    output::{OutputHandler, OutputState},
+    delegate_compositor, delegate_layer, delegate_output, delegate_pointer, delegate_registry,
+    delegate_seat, delegate_shm,
+    output::{OutputHandler, OutputInfo, OutputState},
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
+    seat::{
+        Capability, SeatHandler, SeatState,
+        pointer::{
+            CursorIcon, PointerEvent, PointerEventKind, PointerHandler, ThemeSpec, ThemedPointer,
+        },
+    },
     shell::{
         WaylandSurface,
         wlr_layer::{
@@ -22,6 +37,7 @@ use smithay_client_toolkit::{
             LayerSurfaceConfigure,
         },
     },
+    shm::{Shm, ShmHandler},
 };
 use std::{
     path::PathBuf,
@@ -30,7 +46,7 @@ use std::{
 use wayland_client::{
     Connection, EventQueue, QueueHandle,
     globals::{GlobalList, registry_queue_init},
-    protocol::{wl_output, wl_surface},
+    protocol::{wl_output, wl_pointer, wl_seat, wl_surface},
 };
 
 /// Owns the Wayland connection, event queue and signal lifecycle for a desktop session.
@@ -73,14 +89,20 @@ impl Host {
         run_for: Option<Duration>,
         capture: Option<PathBuf>,
         selection: crate::app::content::selection::Selection,
-    ) -> Result<()> {
+        managed: Option<Character>,
+    ) -> Result<bool> {
         let qh = self.queue.handle();
         let compositor = CompositorState::bind(&self.globals, &qh)?;
+        let shm = Shm::bind(&self.globals, &qh)?;
         if capture.is_some() {
             renderer.request_capture();
         }
         let mut state = State {
             selection,
+            managed: managed
+                .map(|character| Store::user().map(|store| ManagedSession::new(character, store)))
+                .transpose()?,
+            reload: false,
             presenter: None,
             cursor: match super::cursor::Cursor::start() {
                 Ok(c) => Some(c),
@@ -89,6 +111,19 @@ impl Host {
                     None
                 }
             },
+            seats: SeatState::new(&self.globals, &qh),
+            shm,
+            pointer: None,
+            pointer_position: None,
+            cursor_icon: None,
+            hit_area: DragHitArea::default(),
+            silhouette: Silhouette::default(),
+            input: Vec::new(),
+            hovered: false,
+            drag: None,
+            position: (0.0, 0.0),
+            drop_offset: 0.0,
+            placed: false,
             output_origin: (0, 0),
             renderer,
             layer: None,
@@ -117,7 +152,11 @@ impl Host {
         };
         self.queue.roundtrip(&mut state)?;
         self.queue.roundtrip(&mut state)?;
-        state.apply_frame(Frame::read()?, &qh)?;
+        let frame = match &state.managed {
+            Some(session) => Some(state.managed_frame(&session.character)?),
+            None => Frame::read()?,
+        };
+        state.apply_frame(frame, &qh)?;
         let mut events = EventLoop::<State>::try_new()?;
         WaylandSource::new(self.connection.clone(), self.queue)
             .insert(events.handle())
@@ -148,7 +187,7 @@ impl Host {
                         detail: format!("{error:#}"),
                     });
                     state.selection.active = None;
-                    let _ = state.selection.publish();
+                    let _ = state.publish_selection();
                     state.error = Some(error);
                     state.exit = true;
                 }
@@ -160,6 +199,19 @@ impl Host {
                 .dispatch(None, &mut state)
                 .context("dispatch desktop events")?;
         }
+        if state.managed.is_some() {
+            let playback = state
+                .renderer
+                .app
+                .world()
+                .resource::<crate::app::animation::Playback>();
+            for (label, (samples, drift)) in ["off", "on"].into_iter().zip(playback.plant_report())
+            {
+                eprintln!(
+                    "Foot planting {label}: {samples} stance samples, {drift:.3}px RMS desktop drift"
+                );
+            }
+        }
         eprintln!(
             "Desktop stopped: {} GPU frames in {:.2}s; maximum foot IK error {:.6}m",
             state.frames,
@@ -167,23 +219,192 @@ impl Host {
             state.renderer.max_foot_error()
         );
         state.selection.active = None;
-        state.selection.publish()?;
+        state.publish_selection()?;
         let failure = state.error.take();
+        let reload = state.reload;
         drop(state);
         self.connection.flush()?;
         if let Some(error) = failure {
             return Err(error);
         }
         eprintln!("Desktop surface destroyed cleanly");
-        Ok(())
+        Ok(reload)
+    }
+}
+
+fn area_origin(area: WanderArea, output: &OutputInfo) -> Option<(i32, i32)> {
+    let ((ox, oy), (width, height)) = (output.logical_position?, output.logical_size?);
+    let x = i64::from(area.x) - i64::from(ox);
+    let y = i64::from(area.y) - i64::from(oy);
+    (output.name.is_some()
+        && x >= 0
+        && y >= 0
+        && x + i64::from(area.width) <= i64::from(width)
+        && y + i64::from(area.height) <= i64::from(height))
+    .then_some((x as i32, y as i32))
+}
+
+struct AreaOutputs {
+    registry: RegistryState,
+    outputs: OutputState,
+}
+
+impl OutputHandler for AreaOutputs {
+    fn output_state(&mut self) -> &mut OutputState {
+        &mut self.outputs
+    }
+    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+}
+
+impl ProvidesRegistryState for AreaOutputs {
+    fn registry(&mut self) -> &mut RegistryState {
+        &mut self.registry
+    }
+    registry_handlers![OutputState];
+}
+
+delegate_output!(AreaOutputs);
+delegate_registry!(AreaOutputs);
+
+pub(crate) fn validate_wander_area(area: WanderArea) -> Result<()> {
+    let connection =
+        Connection::connect_to_env().context("Connect to Wayland to select a wander area")?;
+    let (globals, mut queue) = registry_queue_init::<AreaOutputs>(&connection)?;
+    let mut state = AreaOutputs {
+        registry: RegistryState::new(&globals),
+        outputs: OutputState::new(&globals, &queue.handle()),
+    };
+    queue.roundtrip(&mut state)?;
+    queue.roundtrip(&mut state)?;
+    ensure!(
+        state
+            .outputs
+            .outputs()
+            .filter_map(|output| state.outputs.info(&output))
+            .any(|output| area_origin(area, &output).is_some()),
+        "Choose a wander area that fits entirely on one screen"
+    );
+    Ok(())
+}
+
+/// Keep the output-wide drag limits separate from the autonomous walk limits.
+struct Placement {
+    ppm: f32,
+    floor: f32,
+    side: f32,
+    top: f32,
+    width: f32,
+    screen: (u32, u32),
+}
+
+impl Placement {
+    fn horizontal_limits(&self) -> (f32, f32) {
+        (
+            -self.side / self.ppm,
+            (self.screen.0 as f32 - self.width + self.side).max(-self.side) / self.ppm,
+        )
+    }
+
+    fn top_offset(&self) -> f32 {
+        (-self.floor - self.top).min(0.0)
+    }
+
+    fn put(&self, walk: &mut Walk, target: (f32, f32)) -> f32 {
+        let (left, right) = self.horizontal_limits();
+        walk.reposition(target.0 / self.ppm, left, right);
+        (target.1 - self.floor).clamp(self.top_offset(), 0.0)
+    }
+
+    fn wander_bounds(
+        &self,
+        settings: &CharacterSettings,
+        origin: (i32, i32),
+    ) -> (f32, f32, f32, f32) {
+        let (ox, oy) = origin;
+        let (width, height) = self.screen;
+        let rect = settings.wander_area.and_then(|area| {
+            let x = i64::from(area.x) - i64::from(ox);
+            let y = i64::from(area.y) - i64::from(oy);
+            (x >= 0
+                && y >= 0
+                && x + i64::from(area.width) <= i64::from(width)
+                && y + i64::from(area.height) <= i64::from(height))
+            .then_some((x as f32, y as f32, area.width as f32, area.height as f32))
+        });
+        let (x, y, w, h) = rect.unwrap_or_else(|| {
+            let w = settings.roaming_width.min(width);
+            let h = settings.roaming_height.min(height);
+            ((width - w) as f32, (height - h) as f32, w as f32, h as f32)
+        });
+        let (min_x, max_x) = self.horizontal_limits();
+        let left = ((x - self.side) / self.ppm).clamp(min_x, max_x);
+        let right = ((x + w - self.width + self.side) / self.ppm).clamp(left, max_x);
+        let bottom = (y + h - height as f32).clamp(self.top_offset(), 0.0);
+        let upper = (y - self.floor - self.top).clamp(self.top_offset(), bottom);
+        (left, right, upper, bottom)
+    }
+}
+
+struct Drag {
+    grab_offset: (f64, f64),
+    target: (f32, f32),
+}
+
+struct ManagedSession {
+    character: Character,
+    store: Store,
+    lists: super::playlist::PlaybackLists,
+    stance_detected: Option<bool>,
+}
+
+impl ManagedSession {
+    fn new(character: Character, store: Store) -> Self {
+        let settings = &character.settings.shared;
+        let lists = super::playlist::PlaybackLists::new(
+            &settings.idle_playlist,
+            &settings.walk_playlist,
+            &store,
+        );
+        Self {
+            character,
+            store,
+            lists,
+            stance_detected: None,
+        }
+    }
+
+    fn publish_status(&self) -> Result<()> {
+        let name = &self.character.identity.name;
+        let status = self.lists.warning.as_ref().map_or_else(
+            || format!("Rendering {name}"),
+            |warning| format!("Rendering {name} · {warning}"),
+        );
+        self.store.set(RENDERER_STATUS, &status)
     }
 }
 
 // GPU presentation drops before its engine, layer role, and connection.
 struct State {
     selection: crate::app::content::selection::Selection,
+    managed: Option<ManagedSession>,
+    reload: bool,
     presenter: Option<Presenter>,
     cursor: Option<super::cursor::Cursor>,
+    seats: SeatState,
+    shm: Shm,
+    pointer: Option<(wl_seat::WlSeat, ThemedPointer)>,
+    pointer_position: Option<(f64, f64)>,
+    cursor_icon: Option<CursorIcon>,
+    hit_area: DragHitArea,
+    silhouette: Silhouette,
+    input: Vec<Rect>,
+    hovered: bool,
+    drag: Option<Drag>,
+    position: (f32, f32),
+    drop_offset: f32,
+    placed: bool,
     output_origin: (i32, i32),
     renderer: Renderer,
     layer: Option<LayerSurface>,
@@ -211,6 +432,84 @@ struct State {
     capture: Option<PathBuf>,
 }
 impl State {
+    fn managed_frame(&self, character: &Character) -> Result<Frame> {
+        let outputs = self
+            .outputs
+            .outputs()
+            .filter_map(|output| self.outputs.info(&output));
+        let mut fallback = None;
+        for output in outputs.filter(|info| info.name.is_some()) {
+            if let Some(area) = character.settings.wander_area
+                && area_origin(area, &output).is_some()
+            {
+                let frame =
+                    super::managed::frame(character, output.name.unwrap(), output.logical_size);
+                frame.validate()?;
+                return Ok(frame);
+            }
+            let key =
+                |info: &OutputInfo| (info.logical_position.unwrap_or_default(), info.name.clone());
+            if fallback
+                .as_ref()
+                .is_none_or(|current| key(&output) < key(current))
+            {
+                fallback = Some(output);
+            }
+        }
+        let output = fallback.context("No named Wayland output is connected")?;
+        let frame = super::managed::frame(character, output.name.unwrap(), output.logical_size);
+        frame.validate()?;
+        Ok(frame)
+    }
+
+    fn refresh_managed(&mut self, qh: &QueueHandle<Self>) -> Result<()> {
+        let session = self.managed.as_ref().expect("managed session");
+        let (character, hit_area) = active_character(&session.store)?;
+        let Some(character) = character else {
+            self.reload = true;
+            self.exit = true;
+            return Ok(());
+        };
+        if character.id != session.character.id
+            || character.identity.model != session.character.identity.model
+            || character.identity.provider != session.character.identity.provider
+        {
+            self.reload = true;
+            self.exit = true;
+            return Ok(());
+        }
+        if self.drag.is_none() {
+            self.hit_area = hit_area;
+        }
+        let frame = self.managed_frame(&character)?;
+        let session = self.managed.as_mut().expect("managed session");
+        let new = &character.settings.shared;
+        let old = &session.character.settings.shared;
+        let idle = (new.idle_playlist != old.idle_playlist).then_some(&new.idle_playlist);
+        let walk = (new.walk_playlist != old.walk_playlist).then_some(&new.walk_playlist);
+        let status_changed = idle.is_some()
+            || walk.is_some()
+            || character.identity.name != session.character.identity.name;
+        if idle.is_some() || walk.is_some() {
+            session.lists.replace(idle, walk, &session.store);
+        }
+        session.character = character;
+        if self.frames > 0 && status_changed {
+            session.publish_status()?;
+        }
+        if self.frame.as_ref() != Some(&frame) {
+            self.apply_frame(Some(frame), qh)?;
+        }
+        Ok(())
+    }
+
+    fn publish_selection(&self) -> Result<()> {
+        if self.managed.is_none() {
+            self.selection.publish()?;
+        }
+        Ok(())
+    }
+
     fn apply_frame(&mut self, frame: Option<Frame>, qh: &QueueHandle<Self>) -> Result<()> {
         let output = self
             .outputs
@@ -249,6 +548,8 @@ impl State {
             // Drop the GPU surface before destroying the old native layer role.
             self.presenter.take();
             self.layer.take();
+            self.clear_pointer();
+            self.input.clear();
             let surface = self.compositor.create_surface(qh);
             let input = Region::new(&self.compositor)?;
             surface.set_input_region(Some(input.wl_region()));
@@ -289,31 +590,114 @@ impl State {
             self.size = (480, 560);
         }
         layer.commit();
+        if self
+            .frame
+            .as_ref()
+            .map(|f| (&f.output, f.x, f.y, f.width, f.height))
+            != frame
+                .as_ref()
+                .map(|f| (&f.output, f.x, f.y, f.width, f.height))
+        {
+            self.drag = None;
+            self.refresh_pointer_cursor();
+            self.drop_offset = 0.0;
+            self.placed = false;
+            self.renderer
+                .app
+                .world_mut()
+                .resource_mut::<crate::app::animation::Playback>()
+                .clear_foot_plants();
+        }
         self.frame = frame;
         self.redraw();
         Ok(())
     }
+    fn accepts_pointer(&self) -> bool {
+        self.managed.as_ref().is_some_and(|session| {
+            session.character.settings.shared.behavior_profile != BehaviorProfile::Ambient
+        })
+    }
+
+    fn clear_pointer(&mut self) {
+        self.pointer_position = None;
+        self.cursor_icon = None;
+        self.hovered = false;
+        self.drag = None;
+    }
+
+    fn refresh_pointer_cursor(&mut self) {
+        self.hovered = self.accepts_pointer()
+            && self
+                .pointer_position
+                .is_some_and(|position| self.input.iter().any(|rect| rect.contains(position)));
+        let Some((_, pointer)) = self.pointer.as_ref() else {
+            return;
+        };
+        if self.pointer_position.is_none() {
+            return;
+        }
+        let icon = if self.drag.is_some() {
+            CursorIcon::Grabbing
+        } else if self.hovered {
+            CursorIcon::Grab
+        } else {
+            CursorIcon::Default
+        };
+        if self.cursor_icon != Some(icon) {
+            self.cursor_icon = Some(icon);
+            if let Err(error) = pointer.set_cursor(&self.connection, icon) {
+                eprintln!("Could not set companion pointer cursor: {error}");
+                let _ = pointer.set_cursor(&self.connection, CursorIcon::Default);
+            }
+        }
+    }
+
+    fn placement(&self) -> Placement {
+        let height = 560.0 * self.avatar_scale;
+        let width = 480.0 * self.avatar_scale;
+        Placement {
+            ppm: height / self.renderer.vertical,
+            floor: self.size.1 as f32 - height * self.renderer.floor_fraction,
+            side: (width - width * self.renderer.body_width_fraction) * 0.5,
+            top: height * (1.0 - self.renderer.floor_fraction),
+            width,
+            screen: self.size,
+        }
+    }
+
     fn draw(&mut self, qh: &QueueHandle<Self>) -> Result<()> {
         if self.last_frame_poll.elapsed() >= Duration::from_millis(80) {
             self.last_frame_poll = Instant::now();
-            match Frame::read() {
-                Ok(frame) if frame != self.frame => {
-                    if let Err(error) = self.apply_frame(frame, qh) {
-                        eprintln!("Frame update rejected: {error}");
-                    }
+            if self.managed.is_some() {
+                self.refresh_managed(qh)?;
+                if self.exit {
+                    return Ok(());
                 }
-                Err(error) => eprintln!("Frame update rejected: {error}"),
-                _ => {}
+            } else {
+                match Frame::read() {
+                    Ok(frame) if frame != self.frame => {
+                        if let Err(error) = self.apply_frame(frame, qh) {
+                            eprintln!("Frame update rejected: {error}");
+                        }
+                    }
+                    Err(error) => eprintln!("Frame update rejected: {error}"),
+                    _ => {}
+                }
             }
         }
         if !self.configured || !self.frame_ready {
             return Ok(());
         }
-        if self.frames > 0 && !self.renderer.animated && !self.resized && self.capture.is_none() {
+        if self.frames > 0
+            && !self.renderer.animated
+            && !self.resized
+            && self.capture.is_none()
+            && self.managed.is_none()
+        {
             return Ok(());
         }
         let layer = self.layer.as_ref().context("missing frame layer")?.clone();
-        let presenter = self.presenter.as_mut().context("missing GPU presenter")?;
+        let accepts_pointer = self.accepts_pointer();
         if self.resized {
             let scale = u32::try_from(self.scale).context("invalid output scale")?;
             let width = self
@@ -327,7 +711,10 @@ impl State {
                 .checked_mul(scale)
                 .context("surface height overflow")?;
             layer.wl_surface().set_buffer_scale(self.scale);
-            presenter.configure(width, height)?;
+            self.presenter
+                .as_mut()
+                .context("missing GPU presenter")?
+                .configure(width, height)?;
             self.resized = false;
         }
         let now = Instant::now();
@@ -339,7 +726,8 @@ impl State {
             .as_ref()
             .and_then(|f| f.avatar_scale)
             .unwrap_or(1.0);
-        if avatar_scale != self.avatar_scale {
+        let scale_changed = avatar_scale != self.avatar_scale;
+        if scale_changed {
             self.walk.rescale(
                 self.avatar_scale,
                 avatar_scale,
@@ -352,21 +740,69 @@ impl State {
             self.walk.configure_behavior(behavior)?;
         }
         let height = 560.0 * avatar_scale;
-        let width = 480.0 * avatar_scale;
-        let pixels_per_meter = height / self.renderer.vertical;
-        let span = (self.size.0 as f32 - width).max(0.0) / pixels_per_meter;
-        if self.frame.is_some() && self.renderer.animated {
+        let placement = self.placement();
+        let width = placement.width;
+        let pixels_per_meter = placement.ppm;
+        let floor = placement.floor;
+        let legacy_span = (self.size.0 as f32 - width).max(0.0) / pixels_per_meter;
+        let drag_bounds = placement.horizontal_limits();
+        let bounds = self.managed.as_ref().map(|session| {
+            placement.wander_bounds(&session.character.settings, self.output_origin)
+        });
+        if let Some((left, right, _, bottom)) = bounds
+            && !self.placed
+        {
+            let wandering = self.managed.as_ref().is_some_and(|session| {
+                session.character.settings.shared.behavior == Behavior::Roam
+            });
+            self.walk.reposition(
+                if wandering {
+                    (left + right) * 0.5
+                } else {
+                    left
+                },
+                drag_bounds.0,
+                drag_bounds.1,
+            );
+            self.drop_offset = bottom;
+            self.placed = true;
+        }
+        if !accepts_pointer && self.drag.take().is_some() {
+            self.refresh_pointer_cursor();
+        }
+        if let Some(drag) = &self.drag {
+            self.drop_offset = placement.put(&mut self.walk, drag.target);
+        }
+        let (start, end, inside) =
+            bounds.map_or((0.0, legacy_span, true), |(left, right, upper, bottom)| {
+                let inside = (left..=right).contains(&self.walk.x)
+                    && (upper..=bottom).contains(&self.drop_offset);
+                (left, right, inside)
+            });
+        let roaming = self.frame.is_some()
+            && inside
+            && self
+                .managed
+                .as_ref()
+                .is_none_or(|session| session.character.settings.shared.behavior == Behavior::Roam);
+        if roaming && self.renderer.animated && !self.hovered && self.drag.is_none() {
             let playback = self
                 .renderer
                 .app
                 .world()
                 .resource::<crate::app::animation::Playback>();
-            let duration = playback
-                .reference
+            let duration = self
+                .frame
                 .as_ref()
-                .map_or(playback.walk_clip.duration, |r| r.walk_duration());
+                .and_then(|frame| frame.locomotion.as_ref())
+                .map_or_else(
+                    || playback.walk_duration(),
+                    |behavior| playback.walk_period(behavior.speed / pixels_per_meter),
+                );
             self.walk.configure_motion(pixels_per_meter, duration);
-            self.walk.advance(dt, span);
+            self.walk.x -= start;
+            self.walk.advance(dt, end - start);
+            self.walk.x = (self.walk.x + start).clamp(start, end);
             let phase = self.walk.phase_name();
             if phase != self.last_behavior {
                 eprintln!(
@@ -379,15 +815,26 @@ impl State {
             self.renderer
                 .locomotion(crate::app::animation::Travel::from(&self.walk));
         }
-        if self.frame.is_none() {
+        if !roaming && self.managed.is_none() {
             self.walk = Walk::default();
             self.renderer
                 .locomotion(crate::app::animation::Travel::default());
+        } else if !roaming || self.hovered || self.drag.is_some() {
+            self.walk.x = self.walk.x.clamp(drag_bounds.0, drag_bounds.1);
+            self.renderer.locomotion(crate::app::animation::Travel {
+                x: self.walk.x,
+                yaw: self.walk.yaw,
+                idle: true,
+                reset_plants: self.drag.is_some(),
+                ..Default::default()
+            });
         }
+        self.drop_offset = self.drop_offset.clamp(placement.top_offset(), 0.0);
+        self.position = (self.walk.x * pixels_per_meter, floor + self.drop_offset);
         let scale = self.scale as f32;
         let viewport = [
-            self.walk.x * pixels_per_meter * scale,
-            (self.size.1 as f32 - height * self.renderer.floor_fraction) * scale,
+            self.position.0 * scale,
+            self.position.1 * scale,
             width * scale,
             height * scale,
         ];
@@ -413,10 +860,8 @@ impl State {
             .is_some_and(|frame| frame.debug_skeleton);
         let point = self.cursor.as_ref().and_then(|c| c.point()).map(|p| {
             let (fx, fy) = self.frame.as_ref().map_or((0, 0), |f| (f.x, f.y));
-            let x = p.x - (self.output_origin.0 + fx) as f32 - self.walk.x * pixels_per_meter;
-            let y = p.y
-                - (self.output_origin.1 + fy) as f32
-                - (self.size.1 as f32 - height * self.renderer.floor_fraction);
+            let x = p.x - (self.output_origin.0 + fx) as f32 - self.position.0;
+            let y = p.y - (self.output_origin.1 + fy) as f32 - self.position.1;
             [x / width * 2.0 - 1.0, y / height * 2.0 - 1.0]
         });
         if let Some(frame) = &self.frame {
@@ -426,11 +871,61 @@ impl State {
                 .world_mut()
                 .resource_mut::<crate::app::animation::look::Look>();
             look.debug = frame.debug_gaze;
+            look.track_while_moving = self.managed.is_some();
             look.enabled = frame.mouse_tracking.unwrap_or(true);
             look.transition_seconds = frame.look_transition.unwrap_or(0.65);
         }
+        if let Some(session) = &mut self.managed {
+            let mut playback = self
+                .renderer
+                .app
+                .world_mut()
+                .resource_mut::<crate::app::animation::Playback>();
+            playback.plant_pixels_per_meter = pixels_per_meter;
+            if scale_changed || self.drag.is_some() {
+                playback.clear_foot_plants();
+            }
+            let traveling = roaming && !self.hovered && self.drag.is_none();
+            session.lists.advance(
+                &mut playback,
+                if self.frames > 0 { dt } else { 0.0 },
+                self.walk.walking(),
+                traveling && self.walk.blend > 0.0,
+            );
+        }
         self.renderer.look_at(point);
+        let sample_silhouette =
+            accepts_pointer && self.pointer.is_some() && self.hit_area == DragHitArea::Silhouette;
+        if self.managed.is_some() {
+            self.renderer.update_hit_capture(sample_silhouette, now);
+        }
         self.renderer.update(self.started.elapsed().as_secs_f32())?;
+        if self.managed.is_some() {
+            let (image, failed) = self.renderer.take_hit_capture();
+            if !sample_silhouette || failed {
+                self.silhouette = Silhouette::default();
+            } else if let Some(image) = image {
+                self.silhouette = Silhouette::from_image(&image);
+            }
+        }
+        if let Some(session) = &mut self.managed {
+            let stance = self
+                .renderer
+                .app
+                .world()
+                .resource::<crate::app::animation::Playback>()
+                .stance_detected();
+            if stance != session.stance_detected {
+                let status = stance.map(|stance_detected| crate::management::FootPlantStatus {
+                    character_id: session.character.id.clone(),
+                    stance_detected,
+                });
+                if let Err(error) = session.store.set(FOOT_PLANT_STATUS, &status) {
+                    eprintln!("Could not publish foot planting status: {error:#}");
+                }
+                session.stance_detected = stance;
+            }
+        }
         ensure!(
             self.frames > 0 || self.started.elapsed() < Duration::from_secs(90),
             "avatar startup timed out"
@@ -446,21 +941,60 @@ impl State {
         if !self.renderer.ready() {
             return Ok(());
         }
+        let hit_rects = if !accepts_pointer || self.pointer.is_none() {
+            Vec::new()
+        } else if self.hit_area == DragHitArea::Silhouette {
+            self.silhouette
+                .project(self.position, (width, height), self.size)
+        } else {
+            let body_width = width * self.renderer.body_width_fraction;
+            let padding = 0.1 * body_width;
+            let left = self.position.0 + (width - body_width) * 0.5 + padding;
+            let top = self.position.1 + height * (1.0 - self.renderer.floor_fraction);
+            let right = left + body_width - 2.0 * padding;
+            let bottom = top + height * (2.0 * self.renderer.floor_fraction - 1.0);
+            Rect::clipped([left, top, right, bottom], self.size)
+                .into_iter()
+                .collect()
+        };
+        let changed = hit_rects != self.input;
+        let region = if changed {
+            let region = Region::new(&self.compositor)?;
+            for rect in &hit_rects {
+                region.add(rect.x, rect.y, rect.width, rect.height);
+            }
+            Some(region)
+        } else {
+            None
+        };
+        let presenter = self.presenter.as_mut().context("missing GPU presenter")?;
         if presenter.draw(
             &self.renderer,
             viewport,
             self.frame.as_ref().is_none_or(|f| f.enabled),
             || {
+                if let Some(region) = region.as_ref() {
+                    layer
+                        .wl_surface()
+                        .set_input_region(Some(region.wl_region()));
+                }
                 layer.wl_surface().frame(qh, layer.wl_surface().clone());
             },
         )? {
+            if changed {
+                self.input = hit_rects;
+                self.refresh_pointer_cursor();
+            }
             self.frame_ready = false;
             self.frames += 1;
             if self.frames == 1 {
                 self.selection.activate();
-                self.selection.publish()?;
+                self.publish_selection()?;
+                if let Some(session) = &self.managed {
+                    session.publish_status()?;
+                }
                 eprintln!(
-                    "Desktop ready: live GPU layer-shell overlay; 30 FPS cap, keyboard=none, input=empty, per-frame CPU readback=none"
+                    "Desktop ready: live GPU layer-shell overlay; 30 FPS cap, keyboard=none, input=surface region, GPU presentation"
                 );
             }
         }
@@ -472,16 +1006,152 @@ impl State {
     }
 }
 
+impl ShmHandler for State {
+    fn shm_state(&mut self) -> &mut Shm {
+        &mut self.shm
+    }
+}
+
+impl SeatHandler for State {
+    fn seat_state(&mut self) -> &mut SeatState {
+        &mut self.seats
+    }
+
+    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+
+    fn new_capability(
+        &mut self,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+        seat: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
+        if self.managed.is_some()
+            && capability == Capability::Pointer
+            && self.pointer.is_none()
+            && let Ok(pointer) = self.seats.get_pointer_with_theme(
+                qh,
+                &seat,
+                self.shm.wl_shm(),
+                self.compositor.create_surface(qh),
+                ThemeSpec::System,
+            )
+        {
+            self.pointer = Some((seat, pointer));
+        }
+    }
+
+    fn remove_capability(
+        &mut self,
+        connection: &Connection,
+        qh: &QueueHandle<Self>,
+        seat: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
+        if capability == Capability::Pointer {
+            self.remove_seat(connection, qh, seat);
+        }
+    }
+
+    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
+        if self
+            .pointer
+            .as_ref()
+            .is_some_and(|(current, _)| *current == seat)
+        {
+            self.pointer.take();
+            self.clear_pointer();
+        }
+    }
+}
+
+impl PointerHandler for State {
+    fn pointer_frame(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_pointer::WlPointer,
+        events: &[PointerEvent],
+    ) {
+        const PRIMARY_BUTTON: u32 = 0x110;
+        for event in events {
+            if !self
+                .layer
+                .as_ref()
+                .is_some_and(|layer| *layer.wl_surface() == event.surface)
+            {
+                continue;
+            }
+            let (x, y) = event.position;
+            match event.kind {
+                PointerEventKind::Enter { .. } => {
+                    self.pointer_position = Some(event.position);
+                    self.cursor_icon = None;
+                    self.refresh_pointer_cursor();
+                }
+                PointerEventKind::Leave { .. } => self.clear_pointer(),
+                PointerEventKind::Press {
+                    button: PRIMARY_BUTTON,
+                    ..
+                } if self.hovered => {
+                    self.drag = Some(Drag {
+                        grab_offset: (
+                            x - f64::from(self.position.0),
+                            y - f64::from(self.position.1),
+                        ),
+                        target: self.position,
+                    });
+                    self.refresh_pointer_cursor();
+                }
+                PointerEventKind::Motion { .. } => {
+                    self.pointer_position = Some(event.position);
+                    if let Some(drag) = &mut self.drag {
+                        drag.target = (
+                            (x - drag.grab_offset.0) as f32,
+                            (y - drag.grab_offset.1) as f32,
+                        );
+                    }
+                    self.refresh_pointer_cursor();
+                }
+                PointerEventKind::Release {
+                    button: PRIMARY_BUTTON,
+                    ..
+                } => {
+                    if let Some(drag) = self.drag.take() {
+                        self.drop_offset = self.placement().put(&mut self.walk, drag.target);
+                        self.pointer_position = Some(event.position);
+                        self.refresh_pointer_cursor();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 impl CompositorHandler for State {
     fn scale_factor_changed(
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
+        surface: &wl_surface::WlSurface,
         factor: i32,
     ) {
-        self.scale = factor;
-        self.redraw();
+        if self
+            .layer
+            .as_ref()
+            .is_some_and(|layer| layer.wl_surface() == surface)
+        {
+            self.scale = factor;
+            self.redraw();
+        } else if self
+            .pointer
+            .as_ref()
+            .is_some_and(|(_, pointer)| pointer.surface() == surface)
+        {
+            self.cursor_icon = None;
+            self.refresh_pointer_cursor();
+        }
     }
     fn transform_changed(
         &mut self,
@@ -551,6 +1221,9 @@ impl ProvidesRegistryState for State {
 delegate_compositor!(State);
 delegate_layer!(State);
 delegate_output!(State);
+delegate_seat!(State);
+delegate_pointer!(State);
+delegate_shm!(State);
 delegate_registry!(State);
 
 /// Keeps native controls operational without constructing GPU resources when no model can load.
@@ -580,4 +1253,38 @@ pub fn wait_for_model(run_for: Option<Duration>) -> Result<()> {
         events.dispatch(None, &mut exit)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+
+    #[test]
+    fn manual_drop_can_leave_and_reenter_the_wander_rectangle() {
+        let placement = Placement {
+            ppm: 100.0,
+            floor: 640.0,
+            side: 30.0,
+            top: 40.0,
+            width: 200.0,
+            screen: (1024, 800),
+        };
+        let settings: CharacterSettings = serde_json::from_value(serde_json::json!({
+            "size": 100, "roamingWidth": 1024, "roamingHeight": 800,
+            "footIk": false, "debugIk": false, "debugSkeleton": false, "debugGaze": false,
+            "wanderArea": {"x": -900, "y": 100, "width": 350, "height": 350}
+        }))
+        .unwrap();
+        let (left, right, top, bottom) = placement.wander_bounds(&settings, (-1024, 0));
+        let inside = |x, y| (left..=right).contains(&x) && (top..=bottom).contains(&y);
+        let mut walk = Walk::default();
+        let y = placement.put(&mut walk, (200.0, 180.0));
+        assert!(inside(walk.x, y));
+        let y = placement.put(&mut walk, (900.0, 580.0));
+        assert!(!inside(walk.x, y));
+        assert!(walk.x > right);
+        let y = placement.put(&mut walk, (-500.0, -500.0));
+        assert_eq!(walk.x, placement.horizontal_limits().0);
+        assert_eq!(y, placement.top_offset());
+    }
 }

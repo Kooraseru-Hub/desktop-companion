@@ -63,6 +63,30 @@ impl Store {
         self.connection.execute("INSERT INTO preferences(key,value) VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key,serde_json::to_string(value)?])?;
         Ok(())
     }
+    /// Updates one preference under a write lock so independent clients cannot lose changes.
+    pub(crate) fn update<T: Default + Serialize + DeserializeOwned>(
+        &mut self,
+        key: &str,
+        change: impl FnOnce(&mut T) -> Result<()>,
+    ) -> Result<T> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let stored: Option<String> = transaction
+            .query_row("SELECT value FROM preferences WHERE key=?1", [key], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        let mut value = stored
+            .map(|json| serde_json::from_str(&json))
+            .transpose()?
+            .unwrap_or_default();
+        change(&mut value)?;
+        transaction.execute("INSERT INTO preferences(key,value) VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, serde_json::to_string(&value)?])?;
+        transaction.commit()?;
+        Ok(value)
+    }
+
     /// Returns a preference snapshot for native controls; callers never write SQLite directly.
     pub(crate) fn all(&self) -> Result<serde_json::Map<String, serde_json::Value>> {
         let mut query = self

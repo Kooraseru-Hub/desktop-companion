@@ -1,16 +1,17 @@
-# Plugin development
+# Adding a built-in plugin
 
-Start with the [combined VRM/VRMA provider](built-in/vrm/). Its [descriptor](built-in/vrm/plugin.json) declares two independent capabilities; [model.rs](built-in/vrm/model.rs) inspects models and [animation.rs](built-in/vrm/animation.rs) decodes motions. The [Unity provider](built-in/unity/) demonstrates source-curve decoding and optional development evaluation tooling.
+**Settings → Built-in plugins** lists the plugins compiled into the runtime. To add one, work in a source checkout and rebuild the runtime. External plugin installation is currently unavailable.
 
-## How a built-in provider joins the host
+## Start with an existing plugin
 
-1. Implement the relevant capability using the [shared plugin API](../source/api/plugin/). Decoder data contracts and humanoid evaluation are already defined there; model/render preparation remains VRM-specific today.
-2. Declare the provided capabilities, dependencies, and requested permissions in `plugin.json`. Declarations do not create authority or executable registrations.
-3. Add the provider crate to the [workspace](../source/cargo/Cargo.toml), then register its callable functions and candidate formats in [packages.rs](../source/app/content/providers.rs). One provider may handle multiple capabilities, with separate candidate formats for each.
-4. Validate content and bound parser resources. File extensions narrow candidates; they do not establish validity. The host rejects ambiguous handlers and validates provider output.
-5. Keep provider fixtures/tests, development helpers, copied third-party code, licenses, and patch notes with the provider that owns them. CI runs tests through the workspace.
-6. Run workspace tests and Clippy with the explicit Cargo config; see the [setup guide](../README.md).
+- [VRM](built-in/vrm/) implements separate model and animation imports. Its [manifest](built-in/vrm/plugin.json) declares both capabilities.
+- [Unity](built-in/unity/) decodes animation source curves. Its separate live evaluation path requires a development build and worker. Source decoding alone does not register a playable clip picker.
 
-Built-in providers compile into the executable unless packaging explicitly defines another backend. An external file or Workshop descriptor cannot register executable code. See the [plugin boundary](../rules/contracts/extensions.md).
+## Add and test your plugin
 
-The renderer still imports the VRM rendering library directly. Adding a format descriptor alone cannot make FBX/PMX models render; a general model preparation interface is a subsequent capability change. No external native plugin loader or OS sandbox is currently supplied. Unity Editor/Player tooling is not included in the normal distribution.
+1. Create a Rust crate and a `plugin.json` in `plugins/built-in/<name>/`. Give the manifest a unique ID, a `displayName` for Settings, and an entry name matching the crate directory. Declare only the capabilities implemented by the plugin. The host validates the manifest against compiled functions and checks requirements and permissions.
+2. Add the crate to the [Cargo workspace](../source/cargo/Cargo.toml) and declare it as a runtime dependency. Use the [shared plugin API](../source/api/plugin/) for source decoding or humanoid evaluation.
+3. Add the implementation and its candidate filename extensions to [the runtime provider registry](../source/app/content/providers.rs). Keep model input, playable animation input, and decoded source input separate. Check that the host's capability validator recognizes the corresponding interface before advertising the format. Settings reads this registry, so it needs no additional frontend entry.
+4. Put focused valid and invalid input fixtures in the plugin crate. Check file contents and resource limits in the importer. Run the plugin tests and the runtime tests, then rebuild with the existing Cargo workflow. Use `--list-packages` with the runtime executable to inspect the validated declarations.
+
+A PMX importer belongs under `plugins/built-in/pmx/`. Its import boundary should resolve the model and textures, map the skeleton, and produce a [Virtual Character Asset](../content/docs/repository/virtual-character-asset.md). The current model provider still prepares VRM-specific resources. Connect the VCA model loader before advertising PMX as a format the app can render.

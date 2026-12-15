@@ -12,6 +12,7 @@ pub(crate) struct Look {
     pub(crate) debug: bool,
     ray: Option<(Vec3, Vec3, Vec3)>,
     pub(crate) enabled: bool,
+    pub(crate) track_while_moving: bool,
     pub(crate) transition_seconds: f32,
     idle_elapsed: f32,
     velocity: f32,
@@ -20,6 +21,7 @@ pub(crate) struct Look {
     head: Quat,
     eyes: Quat,
     spine: Quat,
+    base_rotations: Vec<(Entity, Quat)>,
 }
 impl Default for Look {
     fn default() -> Self {
@@ -28,6 +30,7 @@ impl Default for Look {
             debug: false,
             ray: None,
             enabled: true,
+            track_while_moving: false,
             transition_seconds: 0.65,
             idle_elapsed: 0.0,
             velocity: 0.0,
@@ -36,6 +39,7 @@ impl Default for Look {
             head: Quat::IDENTITY,
             eyes: Quat::IDENTITY,
             spine: Quat::IDENTITY,
+            base_rotations: Vec::new(),
         }
     }
 }
@@ -54,21 +58,40 @@ fn angles(direction: Vec3, yaw_limit: f32, pitch_limit: f32) -> Quat {
         .clamp(-pitch_limit.to_radians(), pitch_limit.to_radians());
     Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-pitch)
 }
-fn add(world: &mut World, entity: Entity, rotation: Quat, weight: f32) {
+fn add(
+    world: &mut World,
+    base: &mut Vec<(Entity, Quat)>,
+    entity: Entity,
+    rotation: Quat,
+    weight: f32,
+) {
     let (_, parent, _) =
         crate::app::animation::parent_matrix(world, entity).to_scale_rotation_translation();
     if let Some(mut local) = world.get_mut::<Transform>(entity) {
+        base.push((entity, local.rotation));
         local.rotation =
             (parent.inverse() * Quat::IDENTITY.slerp(rotation, weight) * parent * local.rotation)
                 .normalize();
     }
 }
+/// Removes the previous gaze offsets before sampling the next base pose, including static poses.
+pub(crate) fn restore(world: &mut World) {
+    world.resource_scope(|world, mut look: bevy::prelude::Mut<Look>| {
+        for (entity, rotation) in look.base_rotations.drain(..) {
+            if let Some(mut local) = world.get_mut::<Transform>(entity) {
+                local.rotation = rotation;
+            }
+        }
+    });
+}
+
 /// Applies idle gaze after pose evaluation while respecting locomotion and tracking state.
 pub(crate) fn update(world: &mut World) {
     let playback = world.resource::<crate::app::animation::Playback>();
     let seconds = playback.seconds;
     let idle = playback.travel.is_none_or(|travel| travel.idle);
     world.resource_scope(|world, mut look: bevy::prelude::Mut<Look>| {
+        let idle = idle || look.track_while_moving;
         look.ray = None;
         let dt = (seconds - look.last).clamp(0.0, 0.1);
         look.last = seconds;
@@ -127,7 +150,8 @@ pub(crate) fn update(world: &mut World) {
             (Bone::UpperChest, 0.6),
         ] {
             if let Some(&entity) = bones.get(&bone) {
-                add(world, entity, look.spine, weight * look.weight);
+                let (rotation, weight) = (look.spine, weight * look.weight);
+                add(world, &mut look.base_rotations, entity, rotation, weight);
             }
         }
         let direction = target - crate::app::animation::position(world, head);
@@ -141,7 +165,8 @@ pub(crate) fn update(world: &mut World) {
         look.head = follow(look.head, if idle { aim } else { Quat::IDENTITY }, 10.0, dt);
         let world_aim =
             Quat::from_rotation_y(torso_yaw) * look.head * Quat::from_rotation_y(-torso_yaw);
-        add(world, head, world_aim, look.weight);
+        let weight = look.weight;
+        add(world, &mut look.base_rotations, head, world_aim, weight);
         let (_, head_world, _) =
             crate::app::animation::matrix(world, head).to_scale_rotation_translation();
         let forward = head_world * Vec3::NEG_Z;
@@ -159,7 +184,7 @@ pub(crate) fn update(world: &mut World) {
         look.ray = Some((origin, target, head_world * Vec3::NEG_Z));
         for bone in [Bone::LeftEye, Bone::RightEye] {
             if let Some(&entity) = bones.get(&bone) {
-                add(world, entity, eye_world, look.weight);
+                add(world, &mut look.base_rotations, entity, eye_world, weight);
             }
         }
     });
@@ -248,13 +273,21 @@ mod tests {
                     ..Default::default()
                 });
                 for frame in 1..=fixture.steps {
-                    world.get_mut::<Transform>(spine).unwrap().rotation = Quat::IDENTITY;
-                    world.get_mut::<Transform>(head).unwrap().rotation = Quat::IDENTITY;
+                    restore(&mut world);
                     world
                         .resource_mut::<crate::app::animation::Playback>()
                         .seconds = frame as f32 * fixture.dt;
                     update(&mut world);
                 }
+                assert!(
+                    world
+                        .get::<Transform>(head)
+                        .unwrap()
+                        .rotation
+                        .angle_between(Quat::IDENTITY)
+                        < 75_f32.to_radians(),
+                    "gaze on a static base pose must remain bounded across frames"
+                );
                 let (_, rotation, _) =
                     crate::app::animation::matrix(&world, head).to_scale_rotation_translation();
                 assert!(
@@ -274,8 +307,7 @@ mod tests {
                     ..Default::default()
                 });
                 for frame in 1..=fixture.steps {
-                    world.get_mut::<Transform>(spine).unwrap().rotation = Quat::IDENTITY;
-                    world.get_mut::<Transform>(head).unwrap().rotation = Quat::IDENTITY;
+                    restore(&mut world);
                     world
                         .resource_mut::<crate::app::animation::Playback>()
                         .seconds = (fixture.steps + frame) as f32 * fixture.dt;

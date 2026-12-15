@@ -26,6 +26,7 @@
     "../../../**/node_modules",
     "../../../**/vendor",
     "../../../build",
+    "../../../source/frontend",
     "../../../dependencies/managed",
     "../../../.workspace",
     "../../../rules/luau/**/tests/**",

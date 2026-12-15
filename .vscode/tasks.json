@@ -14,6 +14,27 @@
         "cwd": "${workspaceFolder}"
       },
       "problemMatcher": []
+    },
+    {
+      "label": "Frontend: Browser",
+      "type": "npm",
+      "script": "dev",
+      "path": "source/frontend",
+      "problemMatcher": []
+    },
+    {
+      "label": "Frontend: Storybook",
+      "type": "npm",
+      "script": "storybook",
+      "path": "source/frontend",
+      "problemMatcher": []
+    },
+    {
+      "label": "Desktop: Tauri",
+      "type": "npm",
+      "script": "desktop",
+      "path": "source/frontend",
+      "problemMatcher": []
     }
   ]
 }

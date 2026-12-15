@@ -1,0 +1,2 @@
+architecture = "x86_64"
+artifacts = ["build/artifacts/application/linux-x64.tar.gz"]

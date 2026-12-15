@@ -13,6 +13,8 @@ def main():
     parser.add_argument('--editor', required=True, type=Path)
     parser.add_argument('--local-poses', action='store_true', default=True)
     parser.add_argument('--legacy-vrma', dest='local_poses', action='store_false')
+    parser.add_argument('--batch-vrma', action='store_true',
+                        help='Export humanoid clips recursively and report each skipped input')
     parser.add_argument('--work-dir', type=Path)
     parser.add_argument('--model', type=Path, default=repo / 'assets/workshop/characters/demo.vrm')
     parser.add_argument('--clips', type=Path, default=repo / 'build/temp/reference/mate-engine')
@@ -20,8 +22,10 @@ def main():
     args = parser.parse_args()
     if not args.editor.is_file():
         parser.error('Editor executable does not exist; install and activate Unity through Hub')
-    if not args.model.is_file() or not list(args.clips.glob('*.anim')):
+    clips = sorted(args.clips.rglob('*.anim') if args.batch_vrma else args.clips.glob('*.anim'))
+    if not args.model.is_file() or not clips:
         parser.error('model or animation inputs are missing')
+    local_poses = args.local_poses and not args.batch_vrma
     project = args.work_dir.resolve() if args.work_dir else repo / 'build/temp/unity-reference'
     shutil.copytree(Path(__file__).with_suffix(''), project, dirs_exist_ok=True)
     shutil.copytree(Path(__file__).resolve().parents[1] / "vendor/AnimationClipToVrma", project / "Assets/Editor/Baxter", dirs_exist_ok=True)
@@ -38,33 +42,43 @@ def main():
             manifest['dependencies'][key] = 'file:' + str(univrm / 'Assets' / folder)
         manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')
     args.output.mkdir(parents=True, exist_ok=True)
+    if args.batch_vrma and any(args.output.iterdir()):
+        parser.error('use an empty output directory for a batch export')
     env = dict(os.environ, DC_REFERENCE_MODEL=str(args.model.resolve()),
                DC_REFERENCE_CLIPS=str(args.clips.resolve()),
-               DC_REFERENCE_OUTPUT=str(args.output.resolve()))
+               DC_REFERENCE_OUTPUT=str(args.output.resolve()),
+               DC_REFERENCE_BATCH='1' if args.batch_vrma else '0')
     log = project / 'export.log'
     print(f'Unity development reference log: {log}', flush=True)
     result = subprocess.run([str(args.editor.resolve()), '-batchmode', '-nographics',
                              '-projectPath', str(project), '-executeMethod',
-                             'DesktopCompanion.LocalPoseReference.Run' if args.local_poses else 'DesktopCompanion.ReferenceExport.Run', '-logFile', str(log)], env=env)
-    if result.returncode or ('DC_LOCAL_COMPLETE' if args.local_poses else 'DC_REFERENCE_COMPLETE') not in log.read_text(errors='replace'):
+                             'DesktopCompanion.LocalPoseReference.Run' if local_poses else 'DesktopCompanion.ReferenceExport.Run', '-logFile', str(log)], env=env)
+    editor_log = log.read_text(errors='replace') if log.exists() else ''
+    if result.returncode or ('DC_LOCAL_COMPLETE' if local_poses else 'DC_REFERENCE_COMPLETE') not in editor_log:
         raise SystemExit(f'Reference export failed; inspect {log}')
     import hashlib
     import json
+    editor_sources = Path(__file__).with_suffix('') / 'Assets/Editor'
+    exporter = 'LocalPoseReference.cs' if local_poses else 'ReferenceExport.cs'
     receipt = {
         'purpose': 'Development-only Unity reference; native playback has no Unity runtime',
         'model_sha256': hashlib.sha256(args.model.read_bytes()).hexdigest(),
         'univrm_commit': '2911cb72a905ab7d8b0f9e03397235d1c0293714',
-        'exporter_sha256': hashlib.sha256((Path(__file__).with_suffix('') / 'Assets/Editor/LocalPoseReference.cs').read_bytes()).hexdigest(),
+        'exporter_sha256': hashlib.sha256((editor_sources / exporter).read_bytes()).hexdigest(),
         'idle_rates_sha256': hashlib.sha256((Path(__file__).with_suffix('') / 'idle-rates.json').read_bytes()).hexdigest(),
         'legacy_exporter_source_commit': '16393995fee886a8bff3af7128dfa49f3b99eeae',
-        'sources': [{'file': p.name, 'sha256': hashlib.sha256(p.read_bytes()).hexdigest()}
-                    for p in sorted(args.clips.glob('*.anim'))],
-        'mode': 'original-model-local-poses' if args.local_poses else 'legacy-vrma',
+        'sources': [{'file': p.relative_to(args.clips).as_posix(), 'sha256': hashlib.sha256(p.read_bytes()).hexdigest()}
+                    for p in clips],
+        'mode': 'original-model-local-poses' if local_poses else ('batch-vrma' if args.batch_vrma else 'legacy-vrma'),
+        'skipped': [line.split('DC_REFERENCE_SKIPPED ', 1)[1]
+                    for line in editor_log.splitlines() if line.startswith('DC_REFERENCE_SKIPPED ')],
         'editor_version': args.editor.resolve().parents[1].name,
-        'outputs': [{'file': p.name, 'sha256': hashlib.sha256(p.read_bytes()).hexdigest()}
-                    for p in ([args.output / 'mate-local-poses.json'] if args.local_poses else sorted(args.output.glob('*.vrma')))],
+        'outputs': [{'file': p.relative_to(args.output).as_posix(), 'sha256': hashlib.sha256(p.read_bytes()).hexdigest()}
+                    for p in ([args.output / 'mate-local-poses.json'] if local_poses else sorted(args.output.rglob('*.vrma')))],
     }
     (args.output / 'provenance.json').write_text(json.dumps(receipt, indent=2) + '\n')
+    if args.batch_vrma:
+        print(f"Exported {len(receipt['outputs'])} clips, skipped {len(receipt['skipped'])}")
     print(f'Exported reference motions: {args.output}')
 
 

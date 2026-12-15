@@ -14,6 +14,74 @@ pub(crate) struct Manifest {
     pub(crate) format: String,
     pub(crate) duration_seconds: f32,
     pub(crate) humanoid_tracks: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) canonical: Option<CanonicalLink>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CanonicalLink {
+    file: String,
+    source_sha256: String,
+    canonical_sha256: String,
+}
+
+fn manifest_for_source(path: &Path) -> Option<Manifest> {
+    let manifest = path.parent()?.join("manifest.json");
+    if std::fs::metadata(&manifest).ok()?.len() > 16 * 1024 {
+        return None;
+    }
+    let manifest: Manifest = serde_json::from_slice(&std::fs::read(manifest).ok()?).ok()?;
+    (manifest.version == 1 && path.file_name()?.to_str()? == manifest.source).then_some(manifest)
+}
+
+pub(crate) fn display_name(path: &Path) -> Option<String> {
+    let manifest = manifest_for_source(path)?;
+    Some(
+        manifest
+            .display_name
+            .unwrap_or_else(|| manifest.id.replace(['-', '_'], " ")),
+    )
+}
+
+pub(crate) fn linked_canonical(
+    path: &Path,
+    source_sha256: &str,
+) -> Result<Option<crate::app::animation::canonical::Motion>> {
+    use sha2::{Digest, Sha256};
+    let Some(link) = manifest_for_source(path).and_then(|manifest| manifest.canonical) else {
+        return Ok(None);
+    };
+    if link.source_sha256 != source_sha256 {
+        return Ok(None);
+    }
+    let relative = Path::new(&link.file);
+    ensure!(
+        matches!(
+            relative.components().next(),
+            Some(std::path::Component::Normal(_))
+        ) && relative.components().count() == 1
+            && relative.extension().is_some_and(|ext| ext == "dcmotion"),
+        "Invalid library animation link"
+    );
+    let file = path
+        .parent()
+        .context("No library directory")?
+        .join(relative);
+    ensure!(
+        std::fs::metadata(&file)?.len() <= crate::app::animation::canonical::MAX_FILE,
+        "Linked animation exceeds the size limit"
+    );
+    let bytes = std::fs::read(&file)?;
+    ensure!(
+        format!("{:x}", Sha256::digest(&bytes)) == link.canonical_sha256,
+        "Linked animation checksum mismatch"
+    );
+    Ok(Some(crate::app::animation::canonical::Motion::decode(
+        &bytes,
+    )?))
 }
 
 /// Resolves the user animation-library directory, honoring an explicit override.
@@ -138,8 +206,8 @@ pub(crate) fn resolve_at(root: &Path, input: &Path) -> Result<PathBuf> {
 /// Reports missing input, unavailable support or invalid motion content.
 pub(crate) fn load(input: &Path) -> Result<Clip> {
     let path = resolve_at(&root()?, input)?;
-    let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-    decode(&path, &bytes)
+    let store = crate::app::preferences::Store::user()?;
+    crate::app::content::providers::motion_asset(&path.canonicalize()?, &store)
 }
 
 /// Decodes supplied motion bytes with the provider selected for the input identity.
@@ -183,15 +251,50 @@ pub(crate) fn decode(path: &Path, bytes: &[u8]) -> Result<Clip> {
 pub(crate) fn import_at(root: &Path, source: &Path, id: &str) -> Result<Manifest> {
     valid_id(id)?;
     // Validate before writing anything; unsupported sources never become playable entries.
+    use crate::app::animation::canonical::{self, Motion};
+    use sha2::{Digest, Sha256};
+    ensure!(
+        std::fs::metadata(source)?.len() <= canonical::MAX_FILE,
+        "Animation exceeds the import limit"
+    );
     let bytes = std::fs::read(source).context("reading import source")?;
-    let clip = decode(source, &bytes)?;
+    let name = source
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| id.to_owned());
+    let canonical_input = source
+        .extension()
+        .is_some_and(|value| value.eq_ignore_ascii_case("dcmotion"));
+    let (clip, compiled) = if canonical_input {
+        (Motion::decode(&bytes)?.into_clip(), None)
+    } else {
+        let clip = decode(source, &bytes)?;
+        let compiled = Motion::compile(name.clone(), &clip, None)?.encode()?;
+        (clip, Some(compiled))
+    };
     let manifest = Manifest {
         version: 1,
         id: id.to_owned(),
-        source: "source.vrma".to_owned(),
-        format: "vrma-1.0".to_owned(),
+        source: if canonical_input {
+            "source.dcmotion"
+        } else {
+            "source.vrma"
+        }
+        .into(),
+        format: if canonical_input {
+            "dcmotion-1"
+        } else {
+            "vrma-1.0"
+        }
+        .into(),
         duration_seconds: clip.duration,
         humanoid_tracks: clip.tracks.len(),
+        display_name: Some(name),
+        canonical: compiled.as_ref().map(|compiled| CanonicalLink {
+            file: "compiled.dcmotion".into(),
+            source_sha256: format!("{:x}", Sha256::digest(&bytes)),
+            canonical_sha256: format!("{:x}", Sha256::digest(compiled)),
+        }),
     };
     std::fs::create_dir_all(root)?;
     let destination = root.join(id);
@@ -200,6 +303,9 @@ pub(crate) fn import_at(root: &Path, source: &Path, id: &str) -> Result<Manifest
         .context("animation ID already exists or library is not writable")?;
     let result = (|| -> Result<()> {
         std::fs::write(destination.join(&manifest.source), bytes)?;
+        if let Some(compiled) = compiled {
+            std::fs::write(destination.join("compiled.dcmotion"), compiled)?;
+        }
         let json = serde_json::to_vec_pretty(&manifest)?;
         std::fs::write(destination.join("manifest.json.tmp"), json)?;
         std::fs::rename(
@@ -219,6 +325,70 @@ pub(crate) fn import_at(root: &Path, source: &Path, id: &str) -> Result<Manifest
 pub(crate) fn command() -> Result<bool> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     match args.first().and_then(|x| x.to_str()) {
+        Some("--compile-motion-reference" | "--compare-motion-reference") => {
+            ensure!(
+                args.len() == 5,
+                "usage: --compile-motion-reference MODEL POSES MOTION OUTPUT | --compare-motion-reference MODEL POSES MOTION ASSET"
+            );
+            let model = Path::new(&args[1]);
+            let reference =
+                crate::app::animation::mate::Reference::read(Path::new(&args[2]), model)?;
+            let name = args[3].to_str().context("Invalid reference motion name")?;
+            let path = Path::new(&args[4]);
+            if args[0] == "--compile-motion-reference" {
+                ensure!(
+                    path.extension()
+                        .is_some_and(|extension| extension == "dcmotion"),
+                    "Output must be a .dcmotion file"
+                );
+                let motion = reference.compile_motion(model, name, 0.0)?;
+                let file = std::fs::OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .open(path)?;
+                std::io::Write::write_all(&mut &file, &motion.encode()?)?;
+            } else {
+                let clip = load(path)?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&reference.compare_motion(model, name, &clip)?)?
+                );
+            }
+        }
+        Some("--compile-animation") => {
+            ensure!(
+                (3..=4).contains(&args.len()),
+                "usage: --compile-animation INPUT OUTPUT [AUTHORED_HEADING_DEGREES]"
+            );
+            let input = Path::new(&args[1]);
+            let output = Path::new(&args[2]);
+            ensure!(
+                output
+                    .extension()
+                    .is_some_and(|extension| extension == "dcmotion"),
+                "Output must be a .dcmotion file"
+            );
+            let heading = args
+                .get(3)
+                .map(|value| value.to_string_lossy().parse::<f32>())
+                .transpose()?;
+            ensure!(
+                std::fs::metadata(input)?.len() <= crate::app::animation::canonical::MAX_FILE,
+                "Animation exceeds the import limit"
+            );
+            let source = decode(input, &std::fs::read(input)?)?;
+            let name = input
+                .file_stem()
+                .context("Animation filename is missing")?
+                .to_string_lossy()
+                .into_owned();
+            let motion = crate::app::animation::canonical::Motion::compile(name, &source, heading)?;
+            let file = std::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(output)?;
+            std::io::Write::write_all(&mut &file, &motion.encode()?)?;
+        }
         Some("--check-live-motion") => {
             ensure!(args.len() == 2, "usage: --check-live-motion MODEL.vrm");
             let provider =

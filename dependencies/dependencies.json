@@ -63,6 +63,41 @@
         }
       }
     },
+    "luau.lune": {
+      "provider": "github-release",
+      "options": {
+        "repository": "lune-org/lune",
+        "version": "v0.11.2",
+        "packagePath": "packages/lune",
+        "binaryPath": "bin/lune",
+        "platforms": {
+          "win32-x64": {
+            "asset": "lune-0.11.2-windows-x86_64.zip",
+            "executable": "lune.exe"
+          },
+          "win32-arm64": {
+            "asset": "lune-0.11.2-windows-aarch64.zip",
+            "executable": "lune.exe"
+          },
+          "linux-x64": {
+            "asset": "lune-0.11.2-linux-x86_64.zip",
+            "executable": "lune"
+          },
+          "linux-arm64": {
+            "asset": "lune-0.11.2-linux-aarch64.zip",
+            "executable": "lune"
+          },
+          "darwin-x64": {
+            "asset": "lune-0.11.2-macos-x86_64.zip",
+            "executable": "lune"
+          },
+          "darwin-arm64": {
+            "asset": "lune-0.11.2-macos-aarch64.zip",
+            "executable": "lune"
+          }
+        }
+      }
+    },
     "tools.dependencyLoader": {
       "provider": "local",
       "options": {
@@ -205,7 +240,7 @@
       "provider": "git-source",
       "options": {
         "repository": "Kooraseru-Hub/CI-Packages",
-        "commit": "e0824d21547f2a2583bef6c9251535e76d0faa9a",
+        "commit": "732a8a3732fb1489add2818f8dd72fa80207e888",
         "sourcePath": "packages",
         "packagePath": "packages/ci-packages"
       }

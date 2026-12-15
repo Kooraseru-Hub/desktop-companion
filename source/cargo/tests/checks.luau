@@ -1,16 +1,16 @@
 -- source/cargo/tests/checks.luau
 --!strict
 
-local Test = require("../../../libraries/testing/test")
+const Test = require("../../../libraries/testing/test")
 
 --# Modules
 
-local CargoChecks = require("../checks")
-local Serde = require("@lune/serde")
-local Task = require("@lune/task")
-local Fs = require("@lune/fs")
-local Process = require("@lune/process")
-local Hosts = require("@registry/hosts")
+const CargoChecks = require("../checks")
+const Serde = require("@lune/serde")
+const Task = require("@lune/task")
+const Fs = require("@lune/fs")
+const Process = require("@lune/process")
+const Hosts = require("@registry/hosts")
 
 --# Helpers
 
@@ -69,6 +69,7 @@ local function execute(kind: string): boolean
 			local host = Hosts.Load(declaration.entry)
 			local environment = if host.Toolchain then host.Toolchain(target) else {}
 			local prior: string? = nil
+			-- Build into two different directories to exercise Cargo's reported path after an output move.
 			for _, directory in { "first-output", "moved-output" } do
 				environment.CARGO_TARGET_DIR = `{Process.cwd:gsub("[/\\]+$", "")}/{root}/{directory}`
 				local execution = Process.exec(
@@ -98,39 +99,46 @@ local function execute(kind: string): boolean
 		assert(arguments[4] == "hosts/example/runtime/mod.rs" and arguments[5] == "hosts/other/runtime/mod.rs")
 
 	elseif kind == "pipeline" then
-		local releaseStarted, verified, releaseFinished = false, false, false
+		local formatting, compiled = false, false
+		local sequence = {}
 		CargoChecks.Pipeline(false, function(operation, release)
 			assert(operation ~= "check", "Clippy and tests already check the compiler")
-			if operation == "build" then
-				assert(release)
-				releaseStarted = true
-				while not verified do
+			-- Hold formatting open until the compile lane finishes to prove the two lanes overlap.
+			if operation == "format" then
+				assert(not release)
+				formatting = true
+				local deadline = os.clock() + 2
+				while not compiled and os.clock() < deadline do
 					Task.wait(0.001)
 				end
-				releaseFinished = true
-			elseif operation == "test" then
-				assert(releaseStarted)
-			elseif operation == "clippy" then
-				verified = true
+				assert(compiled, "compiled lane did not complete concurrently")
+			else
+				assert(release, "compiled CI operations must share the release profile")
+				assert(formatting, "formatting must execute concurrently")
+				table.insert(sequence, operation)
+				if operation == "build" then
+					compiled = true
+				end
 			end
 		end)
-		assert(releaseFinished and verified)
-		releaseFinished = false
+		assert(compiled and table.concat(sequence, ",") == "test,clippy,build")
+		local drained = false
 		local ok = pcall(CargoChecks.Pipeline, false, function(operation)
-			if operation == "build" then
-				Task.wait(0.01)
-				releaseFinished = true
-			elseif operation == "test" then
+			if operation == "test" then
 				error("verification failed")
+			elseif operation == "build" then
+				drained = true
 			end
 		end)
-		assert(not ok and releaseFinished, "a failure returned before the other branch joined")
-		local sequence = {}
+		assert(not ok and drained, "independent checks must drain after a failure")
+		local development = {}
 		CargoChecks.Pipeline(true, function(operation, release)
 			assert(not release)
-			table.insert(sequence, operation)
+			if operation ~= "format" then
+				table.insert(development, operation)
+			end
 		end)
-		assert(table.concat(sequence, ",") == "format,test,clippy,build")
+		assert(table.concat(development, ",") == "test,clippy,build")
 	elseif kind == "commands" then
 		local formatting = CargoChecks.Arguments("format", nil, true)
 		assert(table.find(formatting, "--check") and not table.find(formatting, "--message-format=json"))
@@ -140,6 +148,12 @@ local function execute(kind: string): boolean
 		local build = CargoChecks.Arguments("build", "aarch64-pc-windows-msvc")
 		assert(table.find(build, "--release") and table.find(build, "aarch64-pc-windows-msvc"))
 		assert(not table.find(CargoChecks.Arguments("test"), "--release"))
+		local operations: { CargoChecks.Operation } = { "test", "clippy" }
+		for _, operation in operations do
+			local arguments = CargoChecks.Arguments(operation, "aarch64-pc-windows-msvc", nil, true)
+			assert(table.find(arguments, "--release") and table.find(arguments, "aarch64-pc-windows-msvc"))
+		end
+		assert(table.find(build, "--timings"))
 	else
 		error("unknown Cargo provider fixture")
 	end
@@ -163,7 +177,7 @@ return Test.new({
 			Input = "artifacts",
 			Expected = true,
 		},
-		{ Name = "Join independent build branches and drain failures", Input = "pipeline", Expected = true },
+		{ Name = "Share a compiled profile, run independent formatting asynchronously and drain failures", Input = "pipeline", Expected = true },
 		{
 			Name = "Discover runtime formatting roots outside Cargo module traversal",
 			Input = "runtime-format",

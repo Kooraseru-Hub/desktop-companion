@@ -10,10 +10,18 @@ export type Array = Json.Array
 -- The standard JSON library marks objects internally. Keep that detail inside
 -- this module so configuration consumers see ordinary named fields.
 --- Normalize plain Luau values into the standard JSON library's typed representation.
-local function value(input): Json.Value
-	if input == nil or type(input) == "boolean" or type(input) == "string" or type(input) == "number" then
+local function value(input: Json.Value): Json.Value
+	if input == nil then
+		return nil
+	elseif type(input) == "boolean" then
+		return input
+	elseif type(input) == "string" then
+		return input
+	elseif type(input) == "number" then
 		return input
 	end
+
+	-- Reject unsupported values from untyped callers before inspecting table keys.
 	if type(input) ~= "table" then
 		error(`Unsupported JSON type: {type(input)}`, 0)
 	end
@@ -45,7 +53,7 @@ local function value(input): Json.Value
 end
 
 --- Serialize a plain Luau value, rejecting unsupported types and keys.
-local function encode<T>(input: T): string
+local function encode(input: Json.Value): string
 	return Json.serialize(value(input))
 end
 

@@ -156,6 +156,19 @@ impl Walk {
         self.random ^= self.random << 17;
         min + (max - min) * ((self.random >> 40) as f32 / 16777216.0)
     }
+    #[cfg(target_os = "linux")]
+    pub(crate) fn walking(&self) -> bool {
+        matches!(self.phase, Phase::Walking(_))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn reposition(&mut self, x: f32, min: f32, max: f32) {
+        self.x = x.clamp(min, max);
+        self.initialized = true;
+        self.phase = Phase::Idle(self.behavior.idle_min);
+        self.blend = 0.0;
+    }
+
     /// Advances roaming within the supplied horizontal span using elapsed seconds.
     pub(crate) fn advance(&mut self, dt: f32, span: f32) {
         let dt = dt.clamp(0.0, 0.1);

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "checks": {
+    "workbench": {
+      "runtime": "bash",
+      "entry": "workbench.sh",
+      "timeoutSeconds": 180
+    },
+    "management-build": {
+      "runtime": "bash",
+      "entry": "management-build.sh",
+      "timeoutSeconds": 1200,
+      "optIn": true
+    }
+  }
+}

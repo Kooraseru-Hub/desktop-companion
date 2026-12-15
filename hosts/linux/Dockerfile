@@ -18,19 +18,15 @@ COPY hosts/ hosts/
 COPY plugins/ plugins/
 COPY assets/ assets/
 ENV CARGO_TARGET_DIR=/workspace/build/temp/cargo CARGO_BUILD_JOBS=2
-FROM rust-source AS rust-checks
+FROM rust-source AS rust-build
 RUN cargo --config source/cargo/config.toml fmt --manifest-path source/cargo/Cargo.toml --all --check \
     && find hosts -path '*/runtime/mod.rs' -type f -exec rustfmt --edition 2024 --check {} +
-RUN --mount=type=cache,id=desktop-companion-cargo-verify-${TARGETARCH},target=/workspace/build/temp/cargo,sharing=locked cargo --config source/cargo/config.toml test --locked --manifest-path source/cargo/Cargo.toml --workspace
-RUN --mount=type=cache,id=desktop-companion-cargo-verify-${TARGETARCH},target=/workspace/build/temp/cargo,sharing=locked cargo clippy --config source/cargo/config.toml --locked --manifest-path source/cargo/Cargo.toml --workspace --all-targets -- -D warnings \
-    && mkdir -p /verified && touch /verified/checks
-FROM rust-source AS rust-release
-RUN --mount=type=cache,id=desktop-companion-cargo-release-${TARGETARCH},target=/workspace/build/temp/cargo,sharing=locked cargo --config source/cargo/config.toml build --locked --manifest-path source/cargo/Cargo.toml --release --bin desktop-companion \
+RUN --mount=type=cache,id=desktop-companion-cargo-release-${TARGETARCH},target=/workspace/build/temp/cargo,sharing=locked \
+    cargo --config source/cargo/config.toml test --locked --manifest-path source/cargo/Cargo.toml --workspace --release \
+    && cargo --config source/cargo/config.toml clippy --locked --manifest-path source/cargo/Cargo.toml --workspace --all-targets --release -- -D warnings \
+    && cargo --config source/cargo/config.toml build --locked --manifest-path source/cargo/Cargo.toml --release --bin desktop-companion \
     && mkdir -p build/results/bin \
     && cp build/temp/cargo/release/desktop-companion build/results/bin/desktop-companion
-# Both branches must succeed before any executable can enter the distribution.
-FROM rust-release AS rust-build
-COPY --from=rust-checks /verified/checks /tmp/verified-checks
 FROM environment AS plasma-build
 WORKDIR /workspace
 COPY hosts/linux/runtime/plasma/ hosts/linux/runtime/plasma/

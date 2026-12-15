@@ -1,5 +1,7 @@
 //! Shared renderer lifecycle, scene preparation and bounded capture.
 
+#[cfg(target_os = "linux")]
+mod hit_mask;
 pub(crate) mod skin;
 
 use crate::app::model::Model;
@@ -35,6 +37,9 @@ use std::time::{Duration, Instant};
 const WIDTH: u32 = 480;
 const HEIGHT: u32 = 560;
 
+#[derive(bevy::prelude::Component)]
+struct AvatarCamera;
+
 #[derive(Resource)]
 struct Capture {
     image: Option<Handle<Image>>,
@@ -58,6 +63,8 @@ pub(crate) struct Renderer {
     /// Image-space rest floor, used to anchor scaling at the soles rather than texture padding.
     #[cfg(target_os = "linux")]
     pub(crate) floor_fraction: f32,
+    #[cfg(target_os = "linux")]
+    pub(crate) body_width_fraction: f32,
 }
 
 impl Renderer {
@@ -175,12 +182,18 @@ impl Renderer {
             let (config, _) = store.config_mut::<bevy::gizmos::config::DefaultGizmoConfigGroup>();
             config.depth_bias = -1.0;
             config.line.width = 2.0;
+            #[cfg(target_os = "linux")]
+            {
+                config.render_layers =
+                    bevy::camera::visibility::RenderLayers::layer(hit_mask::DEBUG_LAYER);
+            }
         }
         app.insert_resource(playback)
             .insert_resource(crate::app::animation::look::Look::default())
             .add_systems(
                 Update,
                 (
+                    crate::app::animation::look::restore,
                     crate::app::animation::animate,
                     crate::app::animation::look::update,
                     crate::app::animation::collect_debug,
@@ -222,7 +235,12 @@ impl Renderer {
                     Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
                 ));
                 let center = Quat::from_rotation_y(std::f32::consts::PI) * model.center;
+                let layers = bevy::camera::visibility::RenderLayers::default();
+                #[cfg(target_os = "linux")]
+                let layers = layers.with(hit_mask::DEBUG_LAYER);
                 commands.spawn((
+                    AvatarCamera,
+                    layers,
                     Camera3d::default(),
                     Camera {
                         clear_color: ClearColorConfig::Custom(Color::NONE),
@@ -273,6 +291,8 @@ impl Renderer {
             camera_x: 0.0,
             #[cfg(target_os = "linux")]
             floor_fraction: 0.5 + model.extent.y / (2.0 * vertical),
+            #[cfg(target_os = "linux")]
+            body_width_fraction: model.extent.x / (vertical * WIDTH as f32 / HEIGHT as f32),
         })
     }
 
@@ -295,7 +315,7 @@ impl Renderer {
         let target = point.and_then(|p| {
             self.app
                 .world_mut()
-                .query_filtered::<&Transform, bevy::prelude::With<Camera3d>>()
+                .query_filtered::<&Transform, bevy::prelude::With<AvatarCamera>>()
                 .iter(self.app.world())
                 .next()
                 .map(|camera| {
@@ -469,8 +489,17 @@ pub(crate) fn avatar(
     foot_ik: bool,
     seconds: f32,
     preview_walk: bool,
+    preview_direction: Option<f32>,
+    walk_clip: Option<crate::app::clip::Clip>,
 ) -> Result<RgbaImage> {
     let mut renderer = Renderer::new(model, clip, foot_ik)?;
+    if let Some(walk_clip) = walk_clip {
+        renderer
+            .app
+            .world_mut()
+            .resource_mut::<crate::app::animation::Playback>()
+            .walk_clip = walk_clip;
+    }
     if preview_walk {
         let playback = renderer
             .app
@@ -480,7 +509,8 @@ pub(crate) fn avatar(
         renderer.locomotion(crate::app::animation::Travel {
             blend: 1.0,
             cycle: (seconds / duration).rem_euclid(1.0),
-            direction: 1.0,
+            direction: preview_direction.unwrap_or(1.0),
+            yaw: preview_direction.map_or(0.0, |direction| direction * std::f32::consts::FRAC_PI_2),
             ..Default::default()
         });
     }

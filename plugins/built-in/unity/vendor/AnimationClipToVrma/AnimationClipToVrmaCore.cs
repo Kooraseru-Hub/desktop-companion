@@ -57,19 +57,32 @@ namespace Baxter
                     anim.AddRotationBoneAndParent(kv.Key, kv.Value, parent);
                 }
 
-                var frameCount = Mathf.CeilToInt(clip.length * Frequency);
-
-                for (var i = 0; i <= frameCount; i++)
+                if (!(clip.length > 0f) || float.IsInfinity(clip.length))
+                    throw new ArgumentException("Expected a clip with a finite positive duration");
+                var end = PreciseTime(clip.length);
+                for (var i = 0; ; i++)
                 {
-                    var time = Mathf.Min(i / Frequency, clip.length);
-                    clip.SampleAnimation(go, time);
-                    anim.AddFrame(TimeSpan.FromSeconds(time));
+                    var time = i / (double)Frequency;
+                    var stamp = PreciseTime(time);
+                    // The VRMA exporter writes float timestamps. Reserve its final timestamp
+                    // for the exact end pose, even when two samples would round to it.
+                    if ((float)stamp.TotalSeconds >= (float)end.TotalSeconds)
+                        break;
+                    clip.SampleAnimation(go, (float)time);
+                    anim.AddFrame(stamp);
                 }
+                clip.SampleAnimation(go, clip.length);
+                anim.AddFrame(end);
             });
 
             return data.ToGlbBytes();
         }
         
+        private static TimeSpan PreciseTime(double seconds)
+        {
+            return TimeSpan.FromTicks((long)Math.Round(seconds * TimeSpan.TicksPerSecond));
+        }
+
         private static Transform GetParentBone(Dictionary<HumanBodyBones, Transform> map, Vrm10HumanoidBones bone)
         {
             while (true)

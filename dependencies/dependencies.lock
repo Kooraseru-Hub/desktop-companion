@@ -40,6 +40,45 @@
         }
       }
     },
+    "luau.lune": {
+      "provider": "github-release",
+      "fingerprint": "2089d23d8e6d0418e643123d956610205c93a3d01bcdd9a40242a37ccf353db8",
+      "resolution": {
+        "version": "v0.11.2",
+        "platforms": {
+          "win32-x64": {
+            "asset": "lune-0.11.2-windows-x86_64.zip",
+            "digest": "sha256:6d57c0becb358e5865abc60a5b8c442f4a48e3882439c6e7c39f24216b623790",
+            "url": "https://github.com/lune-org/lune/releases/download/v0.11.2/lune-0.11.2-windows-x86_64.zip"
+          },
+          "win32-arm64": {
+            "asset": "lune-0.11.2-windows-aarch64.zip",
+            "digest": "sha256:bf152ed4070405864abc5a92f36655ef6a2d4d92e36f32151869ec55fdb4553e",
+            "url": "https://github.com/lune-org/lune/releases/download/v0.11.2/lune-0.11.2-windows-aarch64.zip"
+          },
+          "linux-x64": {
+            "asset": "lune-0.11.2-linux-x86_64.zip",
+            "digest": "sha256:319d7ffaca3a0c18ce3bea918f05a9c4d92baec66b9dde4b497d528bdead6b7e",
+            "url": "https://github.com/lune-org/lune/releases/download/v0.11.2/lune-0.11.2-linux-x86_64.zip"
+          },
+          "linux-arm64": {
+            "asset": "lune-0.11.2-linux-aarch64.zip",
+            "digest": "sha256:54cddb21812ef229769036b63ddd69ab1fecdc66f72ee1559f5c7874bf2ec33a",
+            "url": "https://github.com/lune-org/lune/releases/download/v0.11.2/lune-0.11.2-linux-aarch64.zip"
+          },
+          "darwin-x64": {
+            "asset": "lune-0.11.2-macos-x86_64.zip",
+            "digest": "sha256:6cc504d9910ec77f0c5b06bfe3d0a3bbf0d68220115eb8a84418ec0d0f71988a",
+            "url": "https://github.com/lune-org/lune/releases/download/v0.11.2/lune-0.11.2-macos-x86_64.zip"
+          },
+          "darwin-arm64": {
+            "asset": "lune-0.11.2-macos-aarch64.zip",
+            "digest": "sha256:36f4fddf552d1f18d33dfde431085a57a849f4f76b400dcaeca4d81a95557593",
+            "url": "https://github.com/lune-org/lune/releases/download/v0.11.2/lune-0.11.2-macos-aarch64.zip"
+          }
+        }
+      }
+    },
     "tools.dependencyLoader": {
       "provider": "local",
       "fingerprint": "142a84230b46e08d798a03440a096daec836635b3de4d07c0d13993f7b54df0c",
@@ -354,10 +393,10 @@
     },
     "tools.ciPackages": {
       "provider": "git-source",
-      "fingerprint": "1d6a67c876482ec0b82c0529ae5451a3fc9d7756949fc9c3b96334eb719421d4",
+      "fingerprint": "9cac8a6fc3fa7ae1fc36c611f3d08f376c25d67ede74d994215cc3feba69e2f5",
       "resolution": {
         "repository": "Kooraseru-Hub/CI-Packages",
-        "commit": "e0824d21547f2a2583bef6c9251535e76d0faa9a",
+        "commit": "732a8a3732fb1489add2818f8dd72fa80207e888",
         "sourcePath": "packages"
       }
     },
