@@ -4,6 +4,7 @@ pub(crate) mod canonical;
 pub(crate) mod ik;
 pub(crate) mod look;
 pub(crate) mod mate;
+mod plant;
 
 pub(crate) use crate::app::clip::Clip;
 use crate::app::clip::PoseValue;
@@ -34,6 +35,11 @@ pub(crate) struct Playback {
     pub(crate) walk_clip: Clip,
     pub(crate) managed_idle: Option<(std::sync::Arc<Clip>, f32)>,
     pub(crate) managed_walk: Option<std::sync::Arc<Clip>>,
+    contacts: Option<plant::WalkContacts>,
+    plants: [plant::FootPlant; 2],
+    last_foot_ik: bool,
+    plant_metrics: [plant::PlantMetrics; 2],
+    pub(crate) plant_pixels_per_meter: f32,
     pub(crate) reference: Option<crate::app::animation::mate::Reference>,
     pub(crate) live: Option<Box<dyn companion_plugin_api::motion::MotionEvaluator>>,
     pub(crate) error: Option<String>,
@@ -67,6 +73,47 @@ impl Playback {
         }
     }
 
+    /// Fits the authored stride to the configured travel speed without changing that speed.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn walk_period(&self, world_speed: f32) -> f32 {
+        let duration = self.walk_duration();
+        let stride = self
+            .contacts
+            .as_ref()
+            .filter(|contacts| {
+                self.managed_walk
+                    .as_ref()
+                    .is_some_and(|clip| contacts.matches(clip))
+            })
+            .and_then(|contacts| contacts.stride);
+        stride.map_or(duration, |stride| {
+            duration / (world_speed * duration / stride).clamp(0.5, 1.75)
+        })
+    }
+
+    pub(crate) fn clear_foot_plants(&mut self) {
+        self.plants = Default::default();
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn plant_report(&self) -> [(u64, f64); 2] {
+        self.plant_metrics
+            .each_ref()
+            .map(plant::PlantMetrics::report)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn stance_detected(&self) -> Option<bool> {
+        self.contacts
+            .as_ref()
+            .filter(|contacts| {
+                self.managed_walk
+                    .as_ref()
+                    .is_some_and(|clip| contacts.matches(clip))
+            })
+            .map(|contacts| contacts.stride.is_some())
+    }
+
     /// Returns the largest measured foot-target residual in model-space units.
     pub(crate) fn max_error(&self) -> f32 {
         self.rig.as_ref().map_or(0.0, |rig| rig.max_error)
@@ -87,6 +134,11 @@ impl Playback {
             clip,
             managed_idle: None,
             managed_walk: None,
+            contacts: None,
+            plants: Default::default(),
+            last_foot_ik: foot_ik,
+            plant_metrics: Default::default(),
+            plant_pixels_per_meter: 1.0,
             reference: None,
             live: None,
             error: None,
@@ -179,6 +231,28 @@ pub(crate) fn animate(world: &mut World) {
                 max_error: 0.0,
             });
         }
+        if let Some(walk) = playback.managed_walk.clone()
+            && !playback
+                .contacts
+                .as_ref()
+                .is_some_and(|contacts| contacts.matches(&walk))
+        {
+            let rig = playback.rig.as_ref().expect("initialized rig");
+            let contacts = plant::WalkContacts::analyze(walk, rig, world);
+            if let Some(stride) = contacts.stride {
+                eprintln!("Foot contacts: inferred stride {stride:.3}m per cycle");
+            } else {
+                eprintln!("Foot contacts: no reliable stance windows; height correction only");
+            }
+            playback.contacts = Some(contacts);
+            playback.clear_foot_plants();
+        }
+        if playback.travel.is_some_and(|travel| travel.reset_plants)
+            || (playback.foot_ik && !playback.last_foot_ik && playback.ik_weight <= 0.001)
+        {
+            playback.clear_foot_plants();
+        }
+        playback.last_foot_ik = playback.foot_ik;
         let clip = playback.clip.as_ref().expect("idle clip checked above");
         let rig = playback.rig.as_ref().expect("initialized rig");
         let travel = playback.travel.unwrap_or_default();
@@ -238,7 +312,15 @@ pub(crate) fn animate(world: &mut World) {
         let foot_ik = ik_weight > 0.0001;
         let native_reference = playback.reference.is_some();
         let live = playback.live.is_some();
-        let rig = playback.rig.as_mut().expect("initialized rig");
+        let pixel_scale = playback.plant_pixels_per_meter;
+        let Playback {
+            rig,
+            contacts,
+            plants,
+            plant_metrics,
+            ..
+        } = &mut *playback;
+        let rig = rig.as_mut().expect("initialized rig");
         for (bone, joint) in &mut rig.joints {
             let a = idle.get(bone).unwrap_or(&joint.rest);
             let b = walking.get(bone).unwrap_or(&joint.rest);
@@ -320,11 +402,40 @@ pub(crate) fn animate(world: &mut World) {
                 let root = position(world, upper.entity);
                 let middle = position(world, lower.entity);
                 let end = position(world, foot.entity);
-                let expected = targets[side];
-                let target = end.lerp(expected, ik_weight);
-
                 let (_, authored_orientation, _) =
                     matrix(world, foot.entity).to_scale_rotation_translation();
+                let upper_length = (middle - root).length();
+                let lower_length = (end - middle).length();
+                let mut expected = targets[side];
+                let mut anchor = None;
+                let mut stance_weight = 0.0;
+                let mut sole_offset = Vec3::ZERO;
+                if let Some(contacts) = contacts {
+                    sole_offset = authored_orientation * contacts.soles[side];
+                    // Delay new contacts until facing is close to the direction of travel.
+                    // Release existing ones through their normal fade when returning to idle.
+                    let contact = contacts.stride.is_some()
+                        && travel.plant
+                        && travel.blend >= 0.8
+                        && travel.yaw.abs() >= 1.1
+                        && contacts.at(side, travel.cycle);
+                    (anchor, stance_weight) = plants[side].correction(
+                        contact,
+                        foot_ik,
+                        end + sole_offset,
+                        sole_offset,
+                        root,
+                        (
+                            (upper_length - lower_length).abs() + 0.001,
+                            (upper_length + lower_length - 0.001).max(0.0),
+                        ),
+                        dt,
+                    );
+                    if let Some(pin) = anchor {
+                        expected = expected.lerp(pin - sole_offset, stance_weight);
+                    }
+                }
+                let target = end.lerp(expected, ik_weight);
                 if let Some(knee) = crate::app::animation::ik::knee(
                     root,
                     target,
@@ -335,8 +446,8 @@ pub(crate) fn animate(world: &mut World) {
                     } else {
                         root + facing * Vec3::Z
                     },
-                    (middle - root).length(),
-                    (end - middle).length(),
+                    upper_length,
+                    lower_length,
                 )
                 .filter(|_| foot_ik && target.distance(end) > 0.000001)
                 {
@@ -352,7 +463,15 @@ pub(crate) fn animate(world: &mut World) {
                     }
                     max_error = max_error.max(position(world, foot.entity).distance(target));
                 }
+                if let Some(anchor) = anchor
+                    && stance_weight >= 0.999
+                    && (ik_weight >= 0.999 || ik_weight <= 0.001)
+                {
+                    let actual = position(world, foot.entity) + sole_offset;
+                    plant_metrics[usize::from(foot_ik)].observe(anchor, actual, pixel_scale);
+                }
                 debug_legs.push(LegDebug {
+                    anchor: anchor.filter(|_| foot_ik && stance_weight > 0.01),
                     fk: [root, middle, end],
                     solved: [
                         position(world, upper.entity),
@@ -382,6 +501,8 @@ pub(crate) struct Travel {
     pub(crate) cycle: f32,
     pub(crate) direction: f32,
     pub(crate) idle: bool,
+    pub(crate) plant: bool,
+    pub(crate) reset_plants: bool,
 }
 impl From<&crate::app::navigation::Walk> for Travel {
     fn from(walk: &crate::app::navigation::Walk) -> Self {
@@ -392,6 +513,8 @@ impl From<&crate::app::navigation::Walk> for Travel {
             cycle: walk.cycle,
             direction: walk.direction,
             idle: walk.phase_name() == "idle",
+            plant: walk.moving,
+            reset_plants: walk.reset,
         }
     }
 }
@@ -731,6 +854,7 @@ mod tests {
 
 /// Per-frame world-space measurements; visualization never feeds the solver.
 struct LegDebug {
+    anchor: Option<Vec3>,
     fk: [Vec3; 3],
     solved: [Vec3; 3],
     target: Vec3,
@@ -750,6 +874,7 @@ pub(crate) fn draw_ik(playback: bevy::prelude::Res<Playback>, mut gizmos: bevy::
     let green = bevy::prelude::Color::srgb(0.2, 1.0, 0.35);
     let amber = bevy::prelude::Color::srgb(1.0, 0.7, 0.1);
     let red = bevy::prelude::Color::srgb(1.0, 0.1, 0.1);
+    let cyan = bevy::prelude::Color::srgb(0.2, 0.95, 1.0);
     for leg in &playback.legs {
         for pair in leg.fk.windows(2) {
             gizmos.line(pair[0], pair[1], blue);
@@ -764,6 +889,12 @@ pub(crate) fn draw_ik(playback: bevy::prelude::Res<Playback>, mut gizmos: bevy::
         }
         for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
             gizmos.line(leg.target - axis * 0.025, leg.target + axis * 0.025, amber);
+        }
+        if let Some(anchor) = leg.anchor {
+            for axis in [Vec3::X, Vec3::Z] {
+                gizmos.line(anchor - axis * 0.042, anchor + axis * 0.042, cyan);
+            }
+            gizmos.line(anchor, leg.target, cyan);
         }
         gizmos.line(leg.solved[2], leg.target, red);
     }

@@ -1,18 +1,19 @@
-import { Archive, ArrowLeft, ChevronRight, Pencil, Plus, Settings } from "lucide-react";
+import { ArrowLeft, ChevronRight, Pencil, Plus, Settings } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { CharacterAnimations, CharacterBehavior, CharacterDebug, CharacterRig, CharacterSettings } from "@/components/CharacterSettings";
 import { AppSetup } from "@/components/AppSetup";
 import { CharacterSetup } from "@/components/CharacterSetup";
 import { sharedKeys } from "@/runtime/client";
-import type { CharacterIdentity, CharacterSettings as CharacterPreferences, Language, ManagementClient, ManagementSnapshot, RuntimeSnapshot, SharedSettings } from "@/runtime/client";
+import type { CharacterIdentity, DragHitArea, CharacterSettings as CharacterPreferences, Language, ManagementClient, ManagementSnapshot, RuntimeSnapshot, SharedSettings } from "@/runtime/client";
 import { demoModel } from "@/runtime/mock";
 
 const row = "flex min-h-8 items-center gap-2 border-b border-border px-3 py-1.5";
 const sectionHeading = "panel-section-label";
 
-type Screen = "home" | "setup" | "character" | "behavior" | "animations" | "rig" | "details" | "debug" | "settings" | "defaults" | "appSetup";
+type Screen = "home" | "setup" | "character" | "behavior" | "animations" | "rig" | "details" | "debug" | "settings" | "defaults" | "appSetup" | "pluginGuide";
 
 const titles = {
   home: "Companions",
@@ -25,6 +26,7 @@ const titles = {
   debug: "Debug",
   settings: "Settings",
   defaults: "Companion defaults",
+  pluginGuide: "How to add plugins",
   appSetup: "Set Up Desktop Companion",
 } satisfies Record<Screen, string>;
 
@@ -32,7 +34,7 @@ function RuntimeStatus({ runtime }: { runtime: RuntimeSnapshot["runtime"] }) {
   switch (runtime.status) {
     case "mock": return "Demo mode. Changes reset when the window closes.";
     case "unavailable": return "Runtime unavailable";
-    case "reachable": return `Runtime executable · v${runtime.version}`;
+    case "reachable": return `Version ${runtime.version}`;
   }
 }
 
@@ -85,22 +87,34 @@ export function App({ client }: { client: ManagementClient }) {
     };
   }, [client, pending, snapshot, rendererStatus]);
 
+  useEffect(() => {
+    if (screen !== "debug" || pending) return;
+    let active = true;
+    function refresh() {
+      void client.getSnapshot().then(({ footPlantStatus }) => {
+        if (!active) return;
+        setSnapshot((current) => {
+          const before = current?.footPlantStatus;
+          if (!current || (before?.characterId === footPlantStatus?.characterId
+            && before?.stanceDetected === footPlantStatus?.stanceDetected)) return current;
+          return { ...current, footPlantStatus };
+        });
+      }, () => {});
+    }
+    refresh();
+    const timer = window.setInterval(refresh, 1400);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [client, pending, screen]);
+
   const companions = snapshot?.companions;
   const firstRun = snapshot?.language === null;
   const providers = snapshot?.providers ?? [];
-  const capabilities = new Map<string, { name: string; entries: string[] }>();
-  for (const [capability, entries] of [
-    ["Models", providers],
-    ["Animations", snapshot?.motionProviders ?? []],
-  ] as const) {
-    for (const provider of entries) {
-      const item = capabilities.get(provider.id) ?? { name: provider.name, entries: [] };
-      item.entries.push(`${capability} (${provider.extensions.map((extension) => `.${extension}`).join(", ")})`);
-      capabilities.set(provider.id, item);
-    }
-  }
+  const plugins = snapshot?.builtInPlugins;
   const character = companions?.find(({ id }) => id === selectedId);
-  const backTo = ["details", "debug", "behavior", "animations", "rig"].includes(screen) ? "character" : screen === "appSetup" || screen === "defaults" ? "settings" : "home";
+  const backTo = ["details", "debug", "behavior", "animations", "rig"].includes(screen) ? "character" : ["appSetup", "defaults", "pluginGuide"].includes(screen) ? "settings" : "home";
 
   async function mutate(operation: () => ManagementSnapshot | Promise<ManagementSnapshot>, next?: Screen) {
     if (mutating.current) return;
@@ -270,7 +284,9 @@ export function App({ client }: { client: ManagementClient }) {
             <CharacterAnimations names={snapshot?.motionNames} settings={character.settings} providers={snapshot?.motionProviders ?? []} pickMotionFiles={client.pickMotionFiles} onSettings={changeSettings} overrides={character.overrides} onReset={resetOverride} />
           )}
           {screen === "rig" && character && <CharacterRig settings={character.settings} onSettings={changeSettings} />}
-          {screen === "debug" && character && <CharacterDebug settings={character.settings} onSettings={changeSettings} />}
+          {screen === "debug" && character && <CharacterDebug settings={character.settings} onSettings={changeSettings}
+            stanceDetected={snapshot?.footPlantStatus?.characterId === character.id
+              ? snapshot.footPlantStatus.stanceDetected : undefined} />}
           {screen === "defaults" && snapshot && (
             <>
               <CharacterBehavior settings={snapshot.defaults} onSettings={changeDefaults} />
@@ -287,18 +303,58 @@ export function App({ client }: { client: ManagementClient }) {
               <Button type="button" variant="ghost" className="w-full justify-between rounded-none text-foreground" onClick={() => setScreen("defaults")}>
                 Companion defaults <ChevronRight size={14} aria-hidden="true" />
               </Button>
-              <h2 className={sectionHeading}><Archive aria-hidden="true" size={14} /> Provider capabilities</h2>
-              {Array.from(capabilities, ([id, provider]) => (
-                <div key={id} className={`${row} flex-wrap`}>
-                  <span>{provider.name}</span>
-                  <span className="text-xs text-muted-foreground">{provider.entries.join(" · ")}</span>
+              {snapshot && (
+                <div className={`${row} justify-between`}>
+                  <span>Drag hit area</span>
+                  <Select<DragHitArea> label="Drag hit area" value={snapshot.dragHitArea ?? "silhouette"} disabled={pending}
+                    onChange={(mode) => void mutate(() => client.setDragHitArea(mode))}
+                    options={[
+                      { value: "silhouette", label: "Character silhouette" },
+                      { value: "bounds", label: "Bounding box" },
+                    ]} />
                 </div>
-              ))}
-              {snapshot && capabilities.size === 0 && <p className={row}>No providers available</p>}
+              )}
+              <h2 id="built-in-plugins" className={sectionHeading}>Built-in plugins</h2>
+              {plugins && plugins.length > 0 ? (
+                <ul aria-labelledby="built-in-plugins">
+                  {plugins.map((plugin) => (
+                    <li key={plugin.id} className={`${row} items-start justify-between gap-3`}>
+                      <div className="min-w-0">
+                        <div>{plugin.name}</div>
+                        <ul className="mt-0.5 space-y-0.5 text-xs text-muted-foreground">
+                          {([
+                            ["Model import", plugin.modelExtensions],
+                            ["Animation import", plugin.motionExtensions],
+                            ["Animation source decoding", plugin.sourceExtensions],
+                          ] as const).filter(([, extensions]) => extensions.length > 0).map(([label, extensions]) => (
+                            <li key={label}>{label} ({extensions.map((extension) => `.${extension}`).join(", ")})</li>
+                          ))}
+                          {plugin.developmentMotion && <li>Live evaluation (development builds)</li>}
+                        </ul>
+                      </div>
+                      {!plugin.enabled && <span className="text-xs text-muted-foreground">Disabled</span>}
+                    </li>
+                  ))}
+                </ul>
+              ) : snapshot && <p className={row}>Plugin list unavailable</p>}
+              <Button type="button" variant="ghost" className="w-full justify-between rounded-none text-foreground" onClick={() => setScreen("pluginGuide")}>
+                How to add plugins <ChevronRight size={14} aria-hidden="true" />
+              </Button>
               <h2 className={sectionHeading}>Runtime</h2>
               <p role="status" className={`${row} text-muted-foreground`}>
                 {snapshot ? <RuntimeStatus runtime={snapshot.runtime} /> : "Checking runtime…"}
               </p>
+            </>
+          )}
+          {screen === "pluginGuide" && (
+            <>
+              <p className={row}>Plugins are added in the source checkout and compiled into the runtime. The app currently ships with built-in plugins only.</p>
+              <ol className="list-decimal space-y-2 px-3 py-2 pl-8">
+                <li>Create a crate under <code>plugins/built-in</code> with a <code>plugin.json</code> manifest.</li>
+                <li>Register its supported file types and implementation in the runtime.</li>
+                <li>Test the importer and rebuild the runtime. The plugin will appear in Settings.</li>
+              </ol>
+              <p className="border-b border-border px-3 py-2">The developer guide is in <code>plugins/README.md</code>.</p>
             </>
           )}
         </fieldset>

@@ -1,5 +1,7 @@
 //! Shared renderer lifecycle, scene preparation and bounded capture.
 
+#[cfg(target_os = "linux")]
+mod hit_mask;
 pub(crate) mod skin;
 
 use crate::app::model::Model;
@@ -34,6 +36,9 @@ use std::time::{Duration, Instant};
 
 const WIDTH: u32 = 480;
 const HEIGHT: u32 = 560;
+
+#[derive(bevy::prelude::Component)]
+struct AvatarCamera;
 
 #[derive(Resource)]
 struct Capture {
@@ -177,6 +182,11 @@ impl Renderer {
             let (config, _) = store.config_mut::<bevy::gizmos::config::DefaultGizmoConfigGroup>();
             config.depth_bias = -1.0;
             config.line.width = 2.0;
+            #[cfg(target_os = "linux")]
+            {
+                config.render_layers =
+                    bevy::camera::visibility::RenderLayers::layer(hit_mask::DEBUG_LAYER);
+            }
         }
         app.insert_resource(playback)
             .insert_resource(crate::app::animation::look::Look::default())
@@ -225,7 +235,12 @@ impl Renderer {
                     Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
                 ));
                 let center = Quat::from_rotation_y(std::f32::consts::PI) * model.center;
+                let layers = bevy::camera::visibility::RenderLayers::default();
+                #[cfg(target_os = "linux")]
+                let layers = layers.with(hit_mask::DEBUG_LAYER);
                 commands.spawn((
+                    AvatarCamera,
+                    layers,
                     Camera3d::default(),
                     Camera {
                         clear_color: ClearColorConfig::Custom(Color::NONE),
@@ -300,7 +315,7 @@ impl Renderer {
         let target = point.and_then(|p| {
             self.app
                 .world_mut()
-                .query_filtered::<&Transform, bevy::prelude::With<Camera3d>>()
+                .query_filtered::<&Transform, bevy::prelude::With<AvatarCamera>>()
                 .iter(self.app.world())
                 .next()
                 .map(|camera| {

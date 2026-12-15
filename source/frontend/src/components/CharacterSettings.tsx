@@ -346,14 +346,15 @@ export function CharacterRig({ settings, onSettings }: {
       <h2 className={heading}>Inverse kinematics</h2>
       <ToggleRow label="Foot grounding" checked={settings.footIk} onCheckedChange={(footIk) => onSettings({ footIk })} />
       <p className="border-b border-border px-3 py-2 text-xs text-muted-foreground">
-        Corrects foot placement during movement when the model rig supports it.
+        Keeps the supporting foot in place during walking when a stance can be detected.
       </p>
     </>
   );
 }
 
-export function CharacterDebug({ settings, onSettings }: {
+export function CharacterDebug({ settings, onSettings, stanceDetected }: {
   settings: Settings;
+  stanceDetected?: boolean;
   onSettings: (changes: Partial<Settings>) => void;
 }) {
   return (
@@ -361,7 +362,12 @@ export function CharacterDebug({ settings, onSettings }: {
       <ToggleRow label="Foot IK joints and targets" checked={settings.debugIk} onCheckedChange={(debugIk) => onSettings({ debugIk })} />
       {settings.debugIk && (
         <p className="border-b border-border px-3 py-2 text-xs text-muted-foreground">
-          Blue: authored legs · Green: solved joints · Amber: targets · Red: target error
+          Blue: authored legs · Green: solved joints · Cyan: planted foot · Amber: solve target · Red: target error
+        </p>
+      )}
+      {settings.debugIk && settings.footIk && stanceDetected === false && (
+        <p role="status" className="border-b border-border px-3 py-2 text-xs text-muted-foreground">
+          No stance detected for this walk clip. Using height correction only.
         </p>
       )}
       <ToggleRow label="Humanoid skeleton (purple)" checked={settings.debugSkeleton} onCheckedChange={(debugSkeleton) => onSettings({ debugSkeleton })} />

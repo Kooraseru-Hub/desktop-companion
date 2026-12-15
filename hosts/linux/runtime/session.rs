@@ -1,12 +1,15 @@
 use super::frame::Frame;
+use super::hit_area::{Rect, Silhouette};
 use super::present::Presenter;
 use crate::app::rendering::Renderer;
 use crate::app::{
-    management::{RENDERER_STATUS, active_character},
+    management::{FOOT_PLANT_STATUS, RENDERER_STATUS, active_character},
     navigation::Walk,
     preferences::Store,
 };
-use crate::management::{Behavior, BehaviorProfile, Character, CharacterSettings, WanderArea};
+use crate::management::{
+    Behavior, BehaviorProfile, Character, CharacterSettings, DragHitArea, WanderArea,
+};
 use anyhow::{Context, Result, anyhow, ensure};
 use calloop::{
     EventLoop,
@@ -17,13 +20,15 @@ use calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, Region},
     delegate_compositor, delegate_layer, delegate_output, delegate_pointer, delegate_registry,
-    delegate_seat,
+    delegate_seat, delegate_shm,
     output::{OutputHandler, OutputInfo, OutputState},
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     seat::{
         Capability, SeatHandler, SeatState,
-        pointer::{PointerEvent, PointerEventKind, PointerHandler},
+        pointer::{
+            CursorIcon, PointerEvent, PointerEventKind, PointerHandler, ThemeSpec, ThemedPointer,
+        },
     },
     shell::{
         WaylandSurface,
@@ -32,13 +37,14 @@ use smithay_client_toolkit::{
             LayerSurfaceConfigure,
         },
     },
+    shm::{Shm, ShmHandler},
 };
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
 use wayland_client::{
-    Connection, EventQueue, Proxy, QueueHandle,
+    Connection, EventQueue, QueueHandle,
     globals::{GlobalList, registry_queue_init},
     protocol::{wl_output, wl_pointer, wl_seat, wl_surface},
 };
@@ -87,6 +93,7 @@ impl Host {
     ) -> Result<bool> {
         let qh = self.queue.handle();
         let compositor = CompositorState::bind(&self.globals, &qh)?;
+        let shm = Shm::bind(&self.globals, &qh)?;
         if capture.is_some() {
             renderer.request_capture();
         }
@@ -105,7 +112,13 @@ impl Host {
                 }
             },
             seats: SeatState::new(&self.globals, &qh),
+            shm,
             pointer: None,
+            pointer_position: None,
+            cursor_icon: None,
+            hit_area: DragHitArea::default(),
+            silhouette: Silhouette::default(),
+            input: Vec::new(),
             hovered: false,
             drag: None,
             position: (0.0, 0.0),
@@ -185,6 +198,19 @@ impl Host {
             events
                 .dispatch(None, &mut state)
                 .context("dispatch desktop events")?;
+        }
+        if state.managed.is_some() {
+            let playback = state
+                .renderer
+                .app
+                .world()
+                .resource::<crate::app::animation::Playback>();
+            for (label, (samples, drift)) in ["off", "on"].into_iter().zip(playback.plant_report())
+            {
+                eprintln!(
+                    "Foot planting {label}: {samples} stance samples, {drift:.3}px RMS desktop drift"
+                );
+            }
         }
         eprintln!(
             "Desktop stopped: {} GPU frames in {:.2}s; maximum foot IK error {:.6}m",
@@ -330,6 +356,7 @@ struct ManagedSession {
     character: Character,
     store: Store,
     lists: super::playlist::PlaybackLists,
+    stance_detected: Option<bool>,
 }
 
 impl ManagedSession {
@@ -344,6 +371,7 @@ impl ManagedSession {
             character,
             store,
             lists,
+            stance_detected: None,
         }
     }
 
@@ -365,7 +393,13 @@ struct State {
     presenter: Option<Presenter>,
     cursor: Option<super::cursor::Cursor>,
     seats: SeatState,
-    pointer: Option<(wl_seat::WlSeat, wl_pointer::WlPointer)>,
+    shm: Shm,
+    pointer: Option<(wl_seat::WlSeat, ThemedPointer)>,
+    pointer_position: Option<(f64, f64)>,
+    cursor_icon: Option<CursorIcon>,
+    hit_area: DragHitArea,
+    silhouette: Silhouette,
+    input: Vec<Rect>,
     hovered: bool,
     drag: Option<Drag>,
     position: (f32, f32),
@@ -430,7 +464,8 @@ impl State {
 
     fn refresh_managed(&mut self, qh: &QueueHandle<Self>) -> Result<()> {
         let session = self.managed.as_ref().expect("managed session");
-        let Some(character) = active_character(&session.store)? else {
+        let (character, hit_area) = active_character(&session.store)?;
+        let Some(character) = character else {
             self.reload = true;
             self.exit = true;
             return Ok(());
@@ -442,6 +477,9 @@ impl State {
             self.reload = true;
             self.exit = true;
             return Ok(());
+        }
+        if self.drag.is_none() {
+            self.hit_area = hit_area;
         }
         let frame = self.managed_frame(&character)?;
         let session = self.managed.as_mut().expect("managed session");
@@ -510,6 +548,8 @@ impl State {
             // Drop the GPU surface before destroying the old native layer role.
             self.presenter.take();
             self.layer.take();
+            self.clear_pointer();
+            self.input.clear();
             let surface = self.compositor.create_surface(qh);
             let input = Region::new(&self.compositor)?;
             surface.set_input_region(Some(input.wl_region()));
@@ -559,9 +599,14 @@ impl State {
                 .map(|f| (&f.output, f.x, f.y, f.width, f.height))
         {
             self.drag = None;
-            self.hovered = false;
+            self.refresh_pointer_cursor();
             self.drop_offset = 0.0;
             self.placed = false;
+            self.renderer
+                .app
+                .world_mut()
+                .resource_mut::<crate::app::animation::Playback>()
+                .clear_foot_plants();
         }
         self.frame = frame;
         self.redraw();
@@ -571,6 +616,40 @@ impl State {
         self.managed.as_ref().is_some_and(|session| {
             session.character.settings.shared.behavior_profile != BehaviorProfile::Ambient
         })
+    }
+
+    fn clear_pointer(&mut self) {
+        self.pointer_position = None;
+        self.cursor_icon = None;
+        self.hovered = false;
+        self.drag = None;
+    }
+
+    fn refresh_pointer_cursor(&mut self) {
+        self.hovered = self.accepts_pointer()
+            && self
+                .pointer_position
+                .is_some_and(|position| self.input.iter().any(|rect| rect.contains(position)));
+        let Some((_, pointer)) = self.pointer.as_ref() else {
+            return;
+        };
+        if self.pointer_position.is_none() {
+            return;
+        }
+        let icon = if self.drag.is_some() {
+            CursorIcon::Grabbing
+        } else if self.hovered {
+            CursorIcon::Grab
+        } else {
+            CursorIcon::Default
+        };
+        if self.cursor_icon != Some(icon) {
+            self.cursor_icon = Some(icon);
+            if let Err(error) = pointer.set_cursor(&self.connection, icon) {
+                eprintln!("Could not set companion pointer cursor: {error}");
+                let _ = pointer.set_cursor(&self.connection, CursorIcon::Default);
+            }
+        }
     }
 
     fn placement(&self) -> Placement {
@@ -647,7 +726,8 @@ impl State {
             .as_ref()
             .and_then(|f| f.avatar_scale)
             .unwrap_or(1.0);
-        if avatar_scale != self.avatar_scale {
+        let scale_changed = avatar_scale != self.avatar_scale;
+        if scale_changed {
             self.walk.rescale(
                 self.avatar_scale,
                 avatar_scale,
@@ -687,9 +767,8 @@ impl State {
             self.drop_offset = bottom;
             self.placed = true;
         }
-        if !accepts_pointer {
-            self.hovered = false;
-            self.drag = None;
+        if !accepts_pointer && self.drag.take().is_some() {
+            self.refresh_pointer_cursor();
         }
         if let Some(drag) = &self.drag {
             self.drop_offset = placement.put(&mut self.walk, drag.target);
@@ -712,7 +791,14 @@ impl State {
                 .app
                 .world()
                 .resource::<crate::app::animation::Playback>();
-            let duration = playback.walk_duration();
+            let duration = self
+                .frame
+                .as_ref()
+                .and_then(|frame| frame.locomotion.as_ref())
+                .map_or_else(
+                    || playback.walk_duration(),
+                    |behavior| playback.walk_period(behavior.speed / pixels_per_meter),
+                );
             self.walk.configure_motion(pixels_per_meter, duration);
             self.walk.x -= start;
             self.walk.advance(dt, end - start);
@@ -739,6 +825,7 @@ impl State {
                 x: self.walk.x,
                 yaw: self.walk.yaw,
                 idle: true,
+                reset_plants: self.drag.is_some(),
                 ..Default::default()
             });
         }
@@ -794,6 +881,10 @@ impl State {
                 .app
                 .world_mut()
                 .resource_mut::<crate::app::animation::Playback>();
+            playback.plant_pixels_per_meter = pixels_per_meter;
+            if scale_changed || self.drag.is_some() {
+                playback.clear_foot_plants();
+            }
             let traveling = roaming && !self.hovered && self.drag.is_none();
             session.lists.advance(
                 &mut playback,
@@ -803,7 +894,38 @@ impl State {
             );
         }
         self.renderer.look_at(point);
+        let sample_silhouette =
+            accepts_pointer && self.pointer.is_some() && self.hit_area == DragHitArea::Silhouette;
+        if self.managed.is_some() {
+            self.renderer.update_hit_capture(sample_silhouette, now);
+        }
         self.renderer.update(self.started.elapsed().as_secs_f32())?;
+        if self.managed.is_some() {
+            let (image, failed) = self.renderer.take_hit_capture();
+            if !sample_silhouette || failed {
+                self.silhouette = Silhouette::default();
+            } else if let Some(image) = image {
+                self.silhouette = Silhouette::from_image(&image);
+            }
+        }
+        if let Some(session) = &mut self.managed {
+            let stance = self
+                .renderer
+                .app
+                .world()
+                .resource::<crate::app::animation::Playback>()
+                .stance_detected();
+            if stance != session.stance_detected {
+                let status = stance.map(|stance_detected| crate::management::FootPlantStatus {
+                    character_id: session.character.id.clone(),
+                    stance_detected,
+                });
+                if let Err(error) = session.store.set(FOOT_PLANT_STATUS, &status) {
+                    eprintln!("Could not publish foot planting status: {error:#}");
+                }
+                session.stance_detected = stance;
+            }
+        }
         ensure!(
             self.frames > 0 || self.started.elapsed() < Duration::from_secs(90),
             "avatar startup timed out"
@@ -819,33 +941,50 @@ impl State {
         if !self.renderer.ready() {
             return Ok(());
         }
-        if self.managed.is_some() {
-            let input = Region::new(&self.compositor)?;
-            if accepts_pointer && self.pointer.is_some() {
-                let body_width = width * self.renderer.body_width_fraction;
-                let padding = 0.1 * body_width;
-                let left = self.position.0 + (width - body_width) * 0.5 + padding;
-                let top = self.position.1 + height * (1.0 - self.renderer.floor_fraction);
-                input.add(
-                    left.floor() as i32,
-                    top.floor() as i32,
-                    (body_width - 2.0 * padding).ceil().max(1.0) as i32,
-                    (height * (2.0 * self.renderer.floor_fraction - 1.0))
-                        .ceil()
-                        .max(1.0) as i32,
-                );
+        let hit_rects = if !accepts_pointer || self.pointer.is_none() {
+            Vec::new()
+        } else if self.hit_area == DragHitArea::Silhouette {
+            self.silhouette
+                .project(self.position, (width, height), self.size)
+        } else {
+            let body_width = width * self.renderer.body_width_fraction;
+            let padding = 0.1 * body_width;
+            let left = self.position.0 + (width - body_width) * 0.5 + padding;
+            let top = self.position.1 + height * (1.0 - self.renderer.floor_fraction);
+            let right = left + body_width - 2.0 * padding;
+            let bottom = top + height * (2.0 * self.renderer.floor_fraction - 1.0);
+            Rect::clipped([left, top, right, bottom], self.size)
+                .into_iter()
+                .collect()
+        };
+        let changed = hit_rects != self.input;
+        let region = if changed {
+            let region = Region::new(&self.compositor)?;
+            for rect in &hit_rects {
+                region.add(rect.x, rect.y, rect.width, rect.height);
             }
-            layer.wl_surface().set_input_region(Some(input.wl_region()));
-        }
+            Some(region)
+        } else {
+            None
+        };
         let presenter = self.presenter.as_mut().context("missing GPU presenter")?;
         if presenter.draw(
             &self.renderer,
             viewport,
             self.frame.as_ref().is_none_or(|f| f.enabled),
             || {
+                if let Some(region) = region.as_ref() {
+                    layer
+                        .wl_surface()
+                        .set_input_region(Some(region.wl_region()));
+                }
                 layer.wl_surface().frame(qh, layer.wl_surface().clone());
             },
         )? {
+            if changed {
+                self.input = hit_rects;
+                self.refresh_pointer_cursor();
+            }
             self.frame_ready = false;
             self.frames += 1;
             if self.frames == 1 {
@@ -855,7 +994,7 @@ impl State {
                     session.publish_status()?;
                 }
                 eprintln!(
-                    "Desktop ready: live GPU layer-shell overlay; 30 FPS cap, keyboard=none, input=surface region, per-frame CPU readback=none"
+                    "Desktop ready: live GPU layer-shell overlay; 30 FPS cap, keyboard=none, input=surface region, GPU presentation"
                 );
             }
         }
@@ -864,6 +1003,12 @@ impl State {
     fn redraw(&mut self) {
         self.resized = true;
         self.frame_ready = true;
+    }
+}
+
+impl ShmHandler for State {
+    fn shm_state(&mut self) -> &mut Shm {
+        &mut self.shm
     }
 }
 
@@ -884,7 +1029,13 @@ impl SeatHandler for State {
         if self.managed.is_some()
             && capability == Capability::Pointer
             && self.pointer.is_none()
-            && let Ok(pointer) = self.seats.get_pointer(qh, &seat)
+            && let Ok(pointer) = self.seats.get_pointer_with_theme(
+                qh,
+                &seat,
+                self.shm.wl_shm(),
+                self.compositor.create_surface(qh),
+                ThemeSpec::System,
+            )
         {
             self.pointer = Some((seat, pointer));
         }
@@ -907,13 +1058,9 @@ impl SeatHandler for State {
             .pointer
             .as_ref()
             .is_some_and(|(current, _)| *current == seat)
-            && let Some((_, pointer)) = self.pointer.take()
         {
-            if pointer.version() >= 3 {
-                pointer.release();
-            }
-            self.hovered = false;
-            self.drag = None;
+            self.pointer.take();
+            self.clear_pointer();
         }
     }
 }
@@ -926,9 +1073,6 @@ impl PointerHandler for State {
         _: &wl_pointer::WlPointer,
         events: &[PointerEvent],
     ) {
-        if !self.accepts_pointer() {
-            return;
-        }
         const PRIMARY_BUTTON: u32 = 0x110;
         for event in events {
             if !self
@@ -940,11 +1084,12 @@ impl PointerHandler for State {
             }
             let (x, y) = event.position;
             match event.kind {
-                PointerEventKind::Enter { .. } => self.hovered = true,
-                PointerEventKind::Leave { .. } => {
-                    self.hovered = false;
-                    self.drag = None;
+                PointerEventKind::Enter { .. } => {
+                    self.pointer_position = Some(event.position);
+                    self.cursor_icon = None;
+                    self.refresh_pointer_cursor();
                 }
+                PointerEventKind::Leave { .. } => self.clear_pointer(),
                 PointerEventKind::Press {
                     button: PRIMARY_BUTTON,
                     ..
@@ -956,14 +1101,17 @@ impl PointerHandler for State {
                         ),
                         target: self.position,
                     });
+                    self.refresh_pointer_cursor();
                 }
                 PointerEventKind::Motion { .. } => {
+                    self.pointer_position = Some(event.position);
                     if let Some(drag) = &mut self.drag {
                         drag.target = (
                             (x - drag.grab_offset.0) as f32,
                             (y - drag.grab_offset.1) as f32,
                         );
                     }
+                    self.refresh_pointer_cursor();
                 }
                 PointerEventKind::Release {
                     button: PRIMARY_BUTTON,
@@ -971,6 +1119,8 @@ impl PointerHandler for State {
                 } => {
                     if let Some(drag) = self.drag.take() {
                         self.drop_offset = self.placement().put(&mut self.walk, drag.target);
+                        self.pointer_position = Some(event.position);
+                        self.refresh_pointer_cursor();
                     }
                 }
                 _ => {}
@@ -984,11 +1134,24 @@ impl CompositorHandler for State {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
+        surface: &wl_surface::WlSurface,
         factor: i32,
     ) {
-        self.scale = factor;
-        self.redraw();
+        if self
+            .layer
+            .as_ref()
+            .is_some_and(|layer| layer.wl_surface() == surface)
+        {
+            self.scale = factor;
+            self.redraw();
+        } else if self
+            .pointer
+            .as_ref()
+            .is_some_and(|(_, pointer)| pointer.surface() == surface)
+        {
+            self.cursor_icon = None;
+            self.refresh_pointer_cursor();
+        }
     }
     fn transform_changed(
         &mut self,
@@ -1060,6 +1223,7 @@ delegate_layer!(State);
 delegate_output!(State);
 delegate_seat!(State);
 delegate_pointer!(State);
+delegate_shm!(State);
 delegate_registry!(State);
 
 /// Keeps native controls operational without constructing GPU resources when no model can load.

@@ -1,0 +1,23 @@
+[package]
+name = "virtual-character-asset"
+version = "0.1.0"
+edition = "2024"
+publish = false
+workspace = "../../cargo"
+
+[lib]
+path = "lib.rs"
+
+[[bin]]
+name = "vca-convert"
+path = "convert.rs"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.23"
+ciborium = "0.2"
+quick-xml = "0.41"
+serde = { version = "1", features = ["derive"] }
+
+[lints.rust]
+unsafe_code = "forbid"

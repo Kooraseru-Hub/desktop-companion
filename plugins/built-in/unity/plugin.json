@@ -1,5 +1,6 @@
 {
   "id": "org.desktop-companion.unity",
+  "displayName": "Unity",
   "provides": [
     "animation.decode.unity",
     "motion.evaluate.humanoid"

@@ -1,5 +1,5 @@
 import { bundledClips } from "./client";
-import type { Language, ManagedCharacter, ManagementClient, ManagementSnapshot, ModelProvider, RuntimeSnapshot, CharacterSettings, SharedSettings } from "./client";
+import type { DragHitArea, Language, ManagedCharacter, ManagementClient, ManagementSnapshot, ModelProvider, RuntimeSnapshot, CharacterSettings, SharedSettings } from "./client";
 
 export const demoModel = "demo.vrm";
 const vrm: ModelProvider = { id: "org.desktop-companion.vrm", name: "VRM", extensions: ["vrm"] };
@@ -39,11 +39,19 @@ export function createMockClient(
   let nextId = 0;
   let language = initialLanguage;
   let defaults = sharedDefaults;
+  let dragHitArea: DragHitArea = "silhouette";
   const snapshot = (): ManagementSnapshot => ({
     language,
     providers: [vrm],
     motionProviders: [{ ...vrm, extensions: ["vrma", "dcmotion"] }],
+    builtInPlugins: [
+      { id: vrm.id, name: vrm.name, enabled: true, modelExtensions: vrm.extensions,
+        motionExtensions: ["vrma"], sourceExtensions: [], developmentMotion: false },
+      { id: "org.desktop-companion.unity", name: "Unity", enabled: true, modelExtensions: [],
+        motionExtensions: [], sourceExtensions: ["anim"], developmentMotion: true },
+    ],
     defaults,
+    dragHitArea,
     companions: Array.from(characters.values(), (item) => ({
       ...item,
       settings: { ...item.settings, ...defaults, ...item.overrides },
@@ -56,6 +64,10 @@ export function createMockClient(
     getSnapshot: async () => snapshot(),
     setLanguage(value) {
       language = value;
+      return snapshot();
+    },
+    setDragHitArea(mode) {
+      dragHitArea = mode;
       return snapshot();
     },
     save(identity, id) {

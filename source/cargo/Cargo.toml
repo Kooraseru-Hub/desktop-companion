@@ -7,7 +7,7 @@ default-run = "desktop-companion"
 build = "../../hosts/build.rs"
 
 [workspace]
-members = ["../../hosts/windows/runtime/native", "../../hosts/linux/runtime/wayland", "../api/plugin", "../../plugins/built-in/unity", "../../plugins/built-in/vrm"]
+members = ["../../hosts/windows/runtime/native", "../../hosts/linux/runtime/wayland", "../api/plugin", "../api/asset", "../../plugins/built-in/unity", "../../plugins/built-in/vrm"]
 default-members = ["."]
 exclude = ["../../plugins/built-in/vrm/vendor/bevy_vrm"]
 resolver = "3"

@@ -80,21 +80,37 @@ export interface ManagedCharacter extends CharacterIdentity {
   overrides: Overrides;
 }
 
+export interface BuiltInPlugin {
+  id: string;
+  name: string;
+  enabled: boolean;
+  modelExtensions: string[];
+  motionExtensions: string[];
+  sourceExtensions: string[];
+  developmentMotion: boolean;
+}
+
 export interface ManagementSnapshot extends Omit<RuntimeSnapshot, "companions"> {
   companions: ManagedCharacter[];
   providers: ModelProvider[];
   motionProviders: ModelProvider[];
+  builtInPlugins?: BuiltInPlugin[];
   language: Language | null;
   rendererStatus?: string;
+  footPlantStatus?: { characterId: string; stanceDetected: boolean } | null;
   motionNames?: Record<string, string>;
   defaults: SharedSettings;
+  dragHitArea: DragHitArea;
 }
 
 type Mutation = ManagementSnapshot | Promise<ManagementSnapshot>;
 
+export type DragHitArea = "silhouette" | "bounds";
+
 export interface ManagementClient {
   getSnapshot(): Promise<ManagementSnapshot>;
   setLanguage(language: Language): Mutation;
+  setDragHitArea(mode: DragHitArea): Mutation;
   save(identity: CharacterIdentity, id?: string): Mutation;
   setDefaults(defaults: SharedSettings): Mutation;
   update(id: string, changes: Partial<Pick<ManagedCharacter, "enabled" | "settings" | "overrides">>): Mutation;

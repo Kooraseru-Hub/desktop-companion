@@ -5,7 +5,7 @@ use crate::{
     app::{
         clip::Clip,
         content::selection::Selection,
-        management::{RENDERER_STATUS, active_character},
+        management::{FOOT_PLANT_STATUS, RENDERER_STATUS, active_character},
         navigation,
         preferences::{Store, root},
         rendering::Renderer,
@@ -49,7 +49,12 @@ pub(crate) fn start_managed() -> Result<()> {
         .truncate(true)
         .write(true)
         .open(root()?.join("managed-renderer.log"))?;
-    Store::user()?.set(RENDERER_STATUS, &"Starting renderer…")?;
+    let store = Store::user()?;
+    store.set(
+        FOOT_PLANT_STATUS,
+        &Option::<crate::management::FootPlantStatus>::None,
+    )?;
+    store.set(RENDERER_STATUS, &"Starting renderer…")?;
     drop(lock);
     let mut child = Command::new(std::env::current_exe()?)
         .arg("--managed-renderer")
@@ -129,6 +134,10 @@ pub(crate) fn run_managed() -> Result<()> {
     )?;
     let store = Store::user()?;
     let result = render_loop(&store);
+    store.set(
+        FOOT_PLANT_STATUS,
+        &Option::<crate::management::FootPlantStatus>::None,
+    )?;
     match &result {
         Ok(()) => store.set(RENDERER_STATUS, &"Renderer stopped")?,
         Err(error) => store.set(
@@ -148,7 +157,7 @@ pub(crate) fn run_managed() -> Result<()> {
 
 fn render_loop(store: &Store) -> Result<()> {
     loop {
-        let Some(character) = active_character(store)? else {
+        let Some(character) = active_character(store)?.0 else {
             thread::sleep(Duration::from_millis(250));
             continue;
         };
@@ -172,6 +181,10 @@ fn render_loop(store: &Store) -> Result<()> {
         if !host.show(renderer, None, None, selection, Some(character))? {
             return Ok(());
         }
+        store.set(
+            FOOT_PLANT_STATUS,
+            &Option::<crate::management::FootPlantStatus>::None,
+        )?;
         store.set(RENDERER_STATUS, &"No character currently rendering")?;
     }
 }

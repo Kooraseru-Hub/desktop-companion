@@ -19,6 +19,8 @@ Edit the application shell in `source/frontend/src/App.tsx`, shared theme tokens
 
 ## Animation imports
 
+See the [Virtual Character Asset specification](virtual-character-asset.md) for the shared native format and the planned loader cutover.
+
 The clip picker accepts VRMA and Desktop Companion motion files (`.dcmotion`). The first load converts a VRMA into validated canonical humanoid samples and stores it by source hash and compiler revision in the user motion cache. The canonical format uses a shared 60 Hz timeline with the exact final sample, humanoid rotation deltas, normalized hip offsets, and optional authored heading. Source files and playlist selections remain intact.
 
 Use `--compile-animation INPUT OUTPUT.dcmotion [HEADING_DEGREES]` to convert a VRMA explicitly. For Unity clips, evaluate the source on its original humanoid in the [Unity reference project](../../../plugins/built-in/unity/development/unity-reference/README.md) and use `--compile-motion-reference MODEL POSES MOTION OUTPUT.dcmotion`. The original-rig route avoids rebuilding the source skeleton before sampling. `--compare-motion-reference MODEL POSES MOTION ASSET` reports rotation and foot-position differences against the Unity samples.

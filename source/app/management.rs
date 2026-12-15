@@ -2,8 +2,8 @@
 
 use super::{content::providers, preferences::Store};
 use crate::management::{
-    BUNDLED_IDLE, BUNDLED_WALK, Character, CharacterSettings, Language, Overrides, Playlist,
-    Request, SharedSettings, Snapshot,
+    BUNDLED_IDLE, BUNDLED_WALK, Character, CharacterSettings, DragHitArea, Language, Overrides,
+    Playlist, Request, SharedSettings, Snapshot,
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -11,18 +11,23 @@ use std::{io::Read, path::Path};
 
 const STATE: &str = "management.configuration";
 pub(crate) const RENDERER_STATUS: &str = "management.renderer_status";
+pub(crate) const FOOT_PLANT_STATUS: &str = "management.foot_plant_status";
 
 #[cfg(target_os = "linux")]
-pub(crate) fn active_character(store: &Store) -> Result<Option<Character>> {
-    Ok(configuration(store)?
+pub(crate) fn active_character(store: &Store) -> Result<(Option<Character>, DragHitArea)> {
+    let state = configuration(store)?;
+    let active = state
         .companions
         .into_iter()
-        .find(|character| character.enabled))
+        .find(|character| character.enabled);
+    Ok((active, state.drag_hit_area))
 }
 
 #[derive(Default, Deserialize, Serialize)]
 struct Configuration {
     language: Option<Language>,
+    #[serde(default)]
+    drag_hit_area: DragHitArea,
     next_id: u64,
     companions: Vec<Character>,
     #[serde(default)]
@@ -194,10 +199,13 @@ pub(crate) fn run() -> Result<()> {
         let state = configuration(&store)?;
         let snapshot = Snapshot {
             renderer_status: store.get(RENDERER_STATUS)?,
+            foot_plant_status: store.get(FOOT_PLANT_STATUS)?,
             runtime_version: env!("CARGO_PKG_VERSION").into(),
             language: state.language,
+            drag_hit_area: state.drag_hit_area,
             providers: providers::file_catalog(&store, providers::Kind::Model)?,
             motion_providers: providers::file_catalog(&store, providers::Kind::Motion)?,
+            built_in_plugins: providers::built_in_catalog(&store)?,
             animation_directory,
             motion_names: state.motion_names(),
             companions: state.companions,
@@ -326,6 +334,7 @@ pub(crate) fn run() -> Result<()> {
                         });
                     }
                 }
+                Request::SetDragHitArea { mode } => state.drag_hit_area = mode,
                 Request::SetDefaults { defaults } => state.defaults = defaults,
                 Request::Update {
                     id,
@@ -373,10 +382,13 @@ pub(crate) fn run() -> Result<()> {
     }
     let snapshot = Snapshot {
         renderer_status: store.get(RENDERER_STATUS)?,
+        foot_plant_status: store.get(FOOT_PLANT_STATUS)?,
         runtime_version: env!("CARGO_PKG_VERSION").into(),
         language: state.language,
+        drag_hit_area: state.drag_hit_area,
         providers,
         motion_providers,
+        built_in_plugins: providers::built_in_catalog(&store)?,
         animation_directory,
         motion_names: state.motion_names(),
         companions: state.companions,
@@ -406,6 +418,8 @@ mod tests {
                 }
             }]
         })).unwrap();
+        assert_eq!(state.drag_hit_area, DragHitArea::Silhouette);
+        state.drag_hit_area = DragHitArea::Bounds;
         let mut inherited = state.companions[0].clone();
         inherited.id = "2".into();
         inherited.overrides = Some(Overrides::default());
@@ -436,6 +450,7 @@ mod tests {
         );
         let restored: Configuration =
             serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+        assert_eq!(restored.drag_hit_area, DragHitArea::Bounds);
         assert!(
             restored.companions[0]
                 .overrides

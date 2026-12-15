@@ -19,6 +19,18 @@ pub struct ModelProvider {
     pub extensions: Vec<String>,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuiltInPlugin {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub model_extensions: Vec<String>,
+    pub motion_extensions: Vec<String>,
+    pub source_extensions: Vec<String>,
+    pub development_motion: bool,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CharacterIdentity {
@@ -148,15 +160,35 @@ pub struct Character {
     pub overrides: Option<Overrides>,
 }
 
+#[derive(Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FootPlantStatus {
+    pub character_id: String,
+    pub stance_detected: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DragHitArea {
+    #[default]
+    Silhouette,
+    Bounds,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub renderer_status: Option<String>,
+    pub foot_plant_status: Option<FootPlantStatus>,
     pub runtime_version: String,
     pub language: Option<Language>,
+    #[serde(default)]
+    pub drag_hit_area: DragHitArea,
     pub providers: Vec<ModelProvider>,
     pub motion_providers: Vec<ModelProvider>,
+    #[serde(default)]
+    pub built_in_plugins: Vec<BuiltInPlugin>,
     pub animation_directory: Option<String>,
     pub motion_names: std::collections::BTreeMap<String, String>,
     pub companions: Vec<Character>,
@@ -170,6 +202,9 @@ pub enum Request {
     Shutdown,
     SetLanguage {
         language: Language,
+    },
+    SetDragHitArea {
+        mode: DragHitArea,
     },
     Save {
         identity: CharacterIdentity,

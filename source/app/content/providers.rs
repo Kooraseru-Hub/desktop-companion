@@ -33,6 +33,8 @@ pub(crate) struct Entry {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Descriptor {
     pub(crate) id: String,
+    #[serde(rename = "displayName")]
+    display_name: String,
     pub(crate) provides: Vec<String>,
     pub(crate) requires: Vec<String>,
     pub(crate) permissions: Vec<String>,
@@ -63,6 +65,10 @@ impl Registration {
         ensure!(
             !self.descriptor.id.trim().is_empty(),
             "empty plugin identifier"
+        );
+        ensure!(
+            !self.descriptor.display_name.trim().is_empty(),
+            "empty plugin display name"
         );
         ensure!(
             self.descriptor.entry.mode == "builtin",
@@ -235,6 +241,30 @@ fn select_from(
     Ok(selected)
 }
 
+/// Lists compiled plugins separately from file-picker providers.
+pub(crate) fn built_in_catalog(
+    store: &preferences::Store,
+) -> Result<Vec<crate::management::BuiltInPlugin>> {
+    registrations()?
+        .into_iter()
+        .map(|entry| {
+            let enabled = store
+                .get::<bool>(&format!("plugin.{}.enabled", entry.descriptor.id))?
+                .unwrap_or(true);
+            let extensions = |values: &[&str]| values.iter().map(|value| (*value).into()).collect();
+            Ok(crate::management::BuiltInPlugin {
+                id: entry.descriptor.id,
+                name: entry.descriptor.display_name,
+                enabled,
+                model_extensions: extensions(entry.model_extensions),
+                motion_extensions: extensions(entry.motion_extensions),
+                source_extensions: extensions(entry.source_extensions),
+                development_motion: entry.live.is_some(),
+            })
+        })
+        .collect()
+}
+
 /// Lists enabled import providers and their accepted extensions for a capability.
 pub(crate) fn file_catalog(
     store: &crate::app::preferences::Store,
@@ -254,7 +284,7 @@ pub(crate) fn file_catalog(
         {
             catalog.push(crate::management::ModelProvider {
                 id: entry.descriptor.id,
-                name: entry.name.to_uppercase(),
+                name: entry.descriptor.display_name,
                 extensions: extensions
                     .iter()
                     .map(|value| (*value).into())

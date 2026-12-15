@@ -1,11 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { CharacterIdentity, Language, ManagedCharacter, ManagementClient, ManagementSnapshot, SharedSettings, WanderArea } from "./client";
+import type { CharacterIdentity, DragHitArea, Language, ManagedCharacter, ManagementClient, ManagementSnapshot, SharedSettings, WanderArea } from "./client";
 
 type Request =
   | { action: "snapshot" }
   | { action: "shutdown" }
   | { action: "setLanguage"; language: Language }
+  | { action: "setDragHitArea"; mode: DragHitArea }
   | { action: "save"; identity: CharacterIdentity; id?: string }
   | { action: "setDefaults"; defaults: SharedSettings }
   | ({ action: "update"; id: string } & Partial<Pick<ManagedCharacter, "enabled" | "settings" | "overrides">>)
@@ -25,6 +26,7 @@ async function request(value: Request): Promise<ManagementSnapshot> {
 export const tauriClient: ManagementClient = {
   getSnapshot: () => request({ action: "snapshot" }),
   setLanguage: (language) => request({ action: "setLanguage", language }),
+  setDragHitArea: (mode) => request({ action: "setDragHitArea", mode }),
   save: (identity, id) => request({ action: "save", identity, id }),
   setDefaults: (defaults) => request({ action: "setDefaults", defaults }),
   update: (id, changes) => request({ action: "update", id, ...changes }),

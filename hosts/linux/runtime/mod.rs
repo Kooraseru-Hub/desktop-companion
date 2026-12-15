@@ -2,6 +2,7 @@
 
 pub(crate) mod cursor;
 mod frame;
+mod hit_area;
 mod managed;
 pub(crate) use managed::{run_managed, start_managed, stop_managed};
 mod playlist;
