@@ -1,6 +1,0 @@
-runner = "windows-2025"
-target = "x86_64-pc-windows-msvc"
-msvc_arch = "x64"
-profile = "rust"
-compiler = "msvc"
-rust_version = "1.98.0"

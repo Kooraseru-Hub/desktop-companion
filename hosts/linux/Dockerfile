@@ -2,7 +2,7 @@
 FROM fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80 AS environment
 RUN dnf install -y gcc gcc-c++ clang lld make cmake ninja-build pkgconf-pkg-config \
     curl ca-certificates git wayland-devel libxkbcommon-devel systemd-devel \
-    alsa-lib-devel mesa-libEGL-devel qt6-qtbase-devel qt6-qtdeclarative-devel kf6-kconfig-devel \
+    alsa-lib-devel mesa-libEGL-devel qt6-qtbase-devel qt6-qtdeclarative-devel \
     && dnf clean all
 FROM environment AS rust-source
 ARG TARGETARCH
@@ -27,14 +27,27 @@ RUN --mount=type=cache,id=desktop-companion-cargo-release-${TARGETARCH},target=/
     && cargo --config source/cargo/config.toml build --locked --manifest-path source/cargo/Cargo.toml --release --bin desktop-companion \
     && mkdir -p build/results/bin \
     && cp build/temp/cargo/release/desktop-companion build/results/bin/desktop-companion
+FROM rust-source AS management-build
+RUN dnf install -y nodejs24 nodejs24-npm webkit2gtk4.1-devel \
+    && ln -s /usr/bin/node-24 /usr/local/bin/node \
+    && dnf clean all
+RUN --mount=type=cache,id=desktop-companion-npm,target=/root/.npm,sharing=locked \
+    npm-24 --prefix source/frontend ci --ignore-scripts && npm-24 --prefix source/frontend run build
+RUN --mount=type=cache,id=desktop-companion-management-${TARGETARCH},target=/workspace/build/temp/management,sharing=locked \
+    cargo build --locked --manifest-path source/desktop/Cargo.toml --target-dir build/temp/management --features custom-protocol --release \
+    && install -Dm755 build/temp/management/release/desktop-companion-management build/results/bin/desktop-companion-management
+
 FROM environment AS plasma-build
 WORKDIR /workspace
 COPY hosts/linux/runtime/plasma/ hosts/linux/runtime/plasma/
+COPY source/desktop/icons/icon.png source/desktop/icons/icon.png
+COPY --from=management-build /workspace/build/frontend/app build/frontend/app
 RUN cmake -S hosts/linux/runtime/plasma -B build/temp/cmake/plasma -G Ninja -DCMAKE_BUILD_TYPE=Release \
     && cmake --build build/temp/cmake/plasma --parallel 2
 
 FROM scratch AS distribution
 COPY --from=rust-build /workspace/build/results/bin/desktop-companion /bin/desktop-companion
+COPY --from=management-build /workspace/build/results/bin/desktop-companion-management /bin/desktop-companion-management
 COPY --from=plasma-build /workspace/build/temp/cmake/plasma/companion-cursor /bin/companion-cursor
 COPY --from=plasma-build /workspace/build/temp/cmake/plasma/package /plasma/package
 

@@ -17,20 +17,21 @@ case "${1:?Select prepare, build or test}" in
         destination=$(mktemp -d)
         trap 'rm -rf -- "$destination"' EXIT
         tar -xzf "build/downloaded-native/$CI_HOST_FILE" -C "$destination"
-        for name in bin/desktop-companion bin/companion-cursor plasma/package/contents/backend/libcompanionbackend.so; do
+        for name in bin/desktop-companion bin/desktop-companion-management bin/companion-cursor plasma/package/contents/backend/libcompanionbackend.so; do
             file -b -- "$destination/$name" | grep -Eq '^ELF 64-bit.*x86-64'
         done
         test -x "$destination/bin/desktop-companion-control"
         test -f "$destination/plasma/package/metadata.json"
         test -f "$destination/plasma/package/contents/ui/main.qml"
+        test -f "$destination/plasma/package/contents/icons/companion.png"
         bash -n "$destination/install.sh"
         jq -r '.files | to_entries[] | "\(.value.sha256)  \(.key)"' \
             "$destination/share/desktop-companion/resources/manifest.json" > "$destination/factory.sha256"
         (cd "$destination/share/desktop-companion/resources" && sha256sum -c "$destination/factory.sha256")
         image=$(awk 'NR==2 && $1=="FROM" {print $2}' hosts/linux/Dockerfile)
         docker run --rm -v "$destination:/package:ro" "$image" bash -euc '
-            dnf -qy install qt6-qtdeclarative kf6-kconfig libwayland-client mesa-libEGL libxkbcommon jq
-            for file in /package/bin/desktop-companion /package/bin/companion-cursor \
+            dnf -qy install qt6-qtdeclarative qt6-qtwebengine webkit2gtk4.1 libwayland-client mesa-libEGL libxkbcommon jq
+            for file in /package/bin/desktop-companion /package/bin/desktop-companion-management /package/bin/companion-cursor \
                 /package/plasma/package/contents/backend/libcompanionbackend.so; do
                 dependencies=$(ldd "$file")
                 printf "%s\n" "$dependencies"

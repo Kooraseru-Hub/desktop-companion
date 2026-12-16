@@ -41,12 +41,14 @@ function ReleaseAssets.Stage(patterns: Json.Value, directory: string, commit: st
 		Fs.createDirectory(directory, { makeParents = true })
 		local destination = `{directory}/{name}`
 
+		-- Stage Git blob contents directly and copy build artifacts from the verified checkout.
 		if contents then
 			Fs.writeStringToFile(destination, contents)
 		else
 			Fs.copy(path, destination)
 		end
 
+		-- Hash the staged bytes so the digest describes the file that will be published.
 		table.insert(assets, { name = name, path = destination, digest = "sha256:" .. Hash.sha256(Fs.readFileToString(destination)) })
 	end
 

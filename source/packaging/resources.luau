@@ -5,9 +5,9 @@ local Resources = {}
 
 --# Modules
 
-local Fs = require("@lune/fs")
-local Serde = require("@lune/serde")
-local Shape = require("@registry/shape")
+const Fs = require("@lune/fs")
+const Serde = require("@lune/serde")
+const Shape = require("@registry/shape")
 
 --# Helpers
 
@@ -48,6 +48,7 @@ function Resources.Stage(root: string, destination: string)
 	local files: { [string]: { sha256: string } } = {}
 	local payloads: { [string]: string } = {}
 
+	-- Read and hash every declared asset before writing any package output.
 	for _, relative in Shape.Strings(declaration.files, "resource input") do
 		local target = resourcePath(relative)
 		local content = regularInput(root, relative)
@@ -55,10 +56,12 @@ function Resources.Stage(root: string, destination: string)
 		files[target] = { sha256 = Serde.hash("sha256", content) }
 	end
 
+	-- Allow the resource declaration to omit category defaults.
 	local defaults: { [string]: string } = {}
 	local selected = declaration.defaults or {}
 	assert(type(selected) == "table", "resource defaults must be an object")
 
+	-- Resolve each default against the validated asset list.
 	for key, value in selected do
 		local name = Shape.Text(key, "resource category")
 		local target = resourcePath(Shape.Text(value, "resource default"))
@@ -77,12 +80,14 @@ function Resources.Stage(root: string, destination: string)
 			Fs.writeFile(path, content)
 		end
 
+		-- Finish the manifest before moving the current package aside.
 		Fs.writeFile(prepared .. "/manifest.json", Serde.encode("json", { defaults = defaults, files = files }, true) .. "\n")
 		if Fs.isDir(destination) then
 			Fs.move(destination, previous)
 		end
 		local committed, errorMessage = pcall(Fs.move, prepared, destination, false)
 
+		-- Restore the previous package if moving the prepared directory into place fails.
 		if not committed then
 			if Fs.isDir(previous) then
 				Fs.move(previous, destination)

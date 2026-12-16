@@ -1,0 +1,21 @@
+[package]
+name = "companion-pmx"
+version = "0.1.0"
+edition = "2024"
+publish = false
+workspace = "../../../source/cargo"
+
+[lib]
+path = "lib.rs"
+
+[[bin]]
+name = "pmx-to-vca"
+path = "convert.rs"
+
+[dependencies]
+anyhow = "1"
+glam = "0.32"
+mmd-anim-format = "0.5"
+mmd-anim-runtime = "0.5"
+pmx_parser = "0.2"
+virtual-character-asset = { path = "../../../source/api/asset" }

@@ -14,6 +14,7 @@ pub(crate) struct Look {
     pub(crate) enabled: bool,
     pub(crate) track_while_moving: bool,
     pub(crate) transition_seconds: f32,
+    pub(crate) rest_forward: Vec3,
     idle_elapsed: f32,
     velocity: f32,
     last: f32,
@@ -32,6 +33,7 @@ impl Default for Look {
             enabled: true,
             track_while_moving: false,
             transition_seconds: 0.65,
+            rest_forward: Vec3::NEG_Z,
             idle_elapsed: 0.0,
             velocity: 0.0,
             last: 0.0,
@@ -158,7 +160,7 @@ pub(crate) fn update(world: &mut World) {
         // Aim relative to the animated parent's orientation; torso motion is not added twice.
         let (_, authored, _) =
             crate::app::animation::matrix(world, head).to_scale_rotation_translation();
-        let forward = authored * Vec3::NEG_Z;
+        let forward = authored * look.rest_forward;
         let torso_yaw = forward.x.atan2(forward.z);
         let local_direction = Quat::from_rotation_y(-torso_yaw) * direction;
         let aim = angles(local_direction, 45.0, 30.0);
@@ -169,7 +171,7 @@ pub(crate) fn update(world: &mut World) {
         add(world, &mut look.base_rotations, head, world_aim, weight);
         let (_, head_world, _) =
             crate::app::animation::matrix(world, head).to_scale_rotation_translation();
-        let forward = head_world * Vec3::NEG_Z;
+        let forward = head_world * look.rest_forward;
         let yaw = forward.x.atan2(forward.z);
         let eye_direction = Quat::from_rotation_y(-yaw) * direction;
         let eye_aim = angles(eye_direction, 12.0, 12.0);
@@ -181,7 +183,7 @@ pub(crate) fn update(world: &mut World) {
         );
         let eye_world = Quat::from_rotation_y(yaw) * look.eyes * Quat::from_rotation_y(-yaw);
         let origin = crate::app::animation::position(world, head);
-        look.ray = Some((origin, target, head_world * Vec3::NEG_Z));
+        look.ray = Some((origin, target, head_world * look.rest_forward));
         for bone in [Bone::LeftEye, Bone::RightEye] {
             if let Some(&entity) = bones.get(&bone) {
                 add(world, &mut look.base_rotations, entity, eye_world, weight);

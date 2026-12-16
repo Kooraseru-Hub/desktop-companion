@@ -161,6 +161,7 @@ pub(crate) fn state_command() -> Result<bool> {
             | "--import-preferences"
             | "--initialize-primary"
             | "--restore-factory"
+            | "--diagnose-vmd"
     ) {
         return Ok(false);
     }
@@ -278,6 +279,18 @@ pub(crate) fn state_command() -> Result<bool> {
             crate::app::content::resources::Factory::locate()?
                 .context("No packaged baseline; repair the application")?
                 .restore(&root()?.join("workshop/collections").join(name))?;
+        }
+        "--diagnose-vmd" => {
+            ensure!(args.len() >= 2, "--diagnose-vmd requires a .vmd path [seconds]");
+            let seconds = args
+                .get(2)
+                .and_then(|s| s.to_str())
+                .and_then(|s| s.parse::<f32>().ok())
+                .unwrap_or(0.0);
+            print!(
+                "{}",
+                crate::app::animation::vmd::diagnose_file(Path::new(&args[1]), seconds)?
+            );
         }
         _ => unreachable!(),
     }

@@ -3,8 +3,8 @@
     "KPlugin": {
         "Id": "org.kooraseru.desktopcompanion",
         "Name": "Desktop Companion",
-        "Description": "Control Mambo and choose her roaming area",
-        "Icon": "user-identity",
+        "Description": "Manage your desktop companions",
+        "Icon": "applications-games",
         "Version": "0.1.0",
         "Category": "Fun and Games",
         "Authors": [

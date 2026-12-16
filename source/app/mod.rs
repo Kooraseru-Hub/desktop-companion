@@ -1,6 +1,7 @@
 //! Shared application startup and headless rendering; native sessions belong to hosts.
 
 pub(crate) mod animation;
+pub(crate) mod audio;
 pub(crate) mod cli;
 pub(crate) mod content;
 pub(crate) mod management;

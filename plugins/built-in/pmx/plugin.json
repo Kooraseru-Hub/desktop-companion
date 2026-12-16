@@ -1,0 +1,8 @@
+{
+  "id": "org.desktop-companion.pmx",
+  "displayName": "MMD",
+  "provides": ["model.import.pmx", "motion.import.vmd", "lighting.pbr"],
+  "requires": [],
+  "permissions": ["filesystem.read", "process.sandbox"],
+  "entry": { "mode": "builtin", "name": "pmx" }
+}

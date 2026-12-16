@@ -2,8 +2,8 @@
 
 use super::{content::providers, preferences::Store};
 use crate::management::{
-    BUNDLED_IDLE, BUNDLED_WALK, Character, CharacterSettings, DragHitArea, Language, Overrides,
-    Playlist, Request, SharedSettings, Snapshot,
+    BUNDLED_IDLE, BUNDLED_WALK, Character, CharacterSettings, DanceCommand, DancePlayback,
+    DragHitArea, Language, Overrides, Playlist, Request, SharedSettings, Snapshot,
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -12,15 +12,154 @@ use std::{io::Read, path::Path};
 const STATE: &str = "management.configuration";
 pub(crate) const RENDERER_STATUS: &str = "management.renderer_status";
 pub(crate) const FOOT_PLANT_STATUS: &str = "management.foot_plant_status";
+pub(crate) const OVERLAY_PAUSED: &str = "management.overlay_paused";
+pub(crate) const DANCE_PLAYBACK: &str = "management.dance_playback";
+
+fn now_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn handle_dance_control(store: &Store, request: &Request) -> Result<Option<DancePlayback>> {
+    let mut current = store.get::<DancePlayback>(DANCE_PLAYBACK)?;
+    let Request::DanceControl {
+        character_id,
+        command,
+    } = request
+    else {
+        return Ok(current);
+    };
+
+    let now = now_unix_ms();
+    match command {
+        DanceCommand::Play { clip } => {
+            let clip_path = Path::new(clip);
+            let duration_seconds = super::content::motions::duration_seconds(clip_path)
+                .unwrap_or_else(|| {
+                    providers::motion_asset(clip_path, store)
+                        .map_or(10.0, |c| c.duration)
+                }) as f64;
+            let has_audio = super::content::motions::audio_path(clip_path).is_some();
+            let volume = current.as_ref().map_or(0.8, |c| c.volume);
+            current = Some(DancePlayback {
+                character_id: character_id.clone(),
+                clip: clip.clone(),
+                playing: true,
+                position_seconds: 0.0,
+                duration_seconds,
+                volume,
+                has_audio,
+                updated_unix_ms: now,
+            });
+        }
+        DanceCommand::Pause => {
+            if let Some(state) = &mut current
+                && state.playing
+            {
+                let elapsed = (now.saturating_sub(state.updated_unix_ms)) as f64 / 1000.0;
+                state.position_seconds = (state.position_seconds + elapsed).min(state.duration_seconds);
+                state.playing = false;
+                state.updated_unix_ms = now;
+            }
+        }
+        DanceCommand::Resume => {
+            if let Some(state) = &mut current
+                && !state.playing
+            {
+                state.playing = true;
+                state.updated_unix_ms = now;
+            }
+        }
+        DanceCommand::Stop => {
+            current = None;
+        }
+        DanceCommand::Seek { seconds } => {
+            if let Some(state) = &mut current {
+                state.position_seconds = seconds.clamp(0.0, state.duration_seconds);
+                state.updated_unix_ms = now;
+            }
+        }
+        DanceCommand::SetVolume { volume } => {
+            if let Some(state) = &mut current {
+                state.volume = volume.clamp(0.0, 1.0);
+            }
+        }
+        DanceCommand::PairAudio { clip, audio_path } => {
+            super::content::motions::set_audio(
+                Path::new(clip),
+                audio_path.as_deref().map(Path::new),
+            )?;
+            if let Some(state) = &mut current
+                && state.clip == *clip
+            {
+                state.has_audio = audio_path.is_some();
+                state.updated_unix_ms = now;
+            }
+        }
+    }
+    store.set(DANCE_PLAYBACK, &current)?;
+    Ok(current)
+}
 
 #[cfg(target_os = "linux")]
-pub(crate) fn active_character(store: &Store) -> Result<(Option<Character>, DragHitArea)> {
+pub(crate) fn active_character(
+    store: &Store,
+    id: &str,
+) -> Result<(Option<Character>, DragHitArea)> {
     let state = configuration(store)?;
     let active = state
         .companions
         .into_iter()
-        .find(|character| character.enabled);
+        .find(|character| character.enabled && character.id == id);
     Ok((active, state.drag_hit_area))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn enabled_slot(store: &Store, id: &str) -> Result<Option<f32>> {
+    let state = configuration(store)?;
+    let enabled: Vec<_> = state
+        .companions
+        .iter()
+        .filter(|character| character.enabled)
+        .collect();
+    if enabled.len() < 2 {
+        return Ok(None);
+    }
+    Ok(enabled
+        .iter()
+        .position(|character| character.id == id)
+        .map(|index| (index + 1) as f32 / (enabled.len() + 1) as f32))
+}
+
+pub(crate) fn character_key(key: &str, id: &str) -> String {
+    format!("{key}.{id}")
+}
+
+fn renderer_status(store: &Store, characters: &[Character]) -> Result<Option<String>> {
+    let mut first = None;
+    for character in characters.iter().filter(|character| character.enabled) {
+        if let Some(status) = store.get::<String>(&character_key(RENDERER_STATUS, &character.id))? {
+            if status.starts_with("Could not") || status.contains(" · Skipped animation") {
+                return Ok(Some(status));
+            }
+            first.get_or_insert(status);
+        }
+    }
+    Ok(first)
+}
+
+fn foot_plant_statuses(
+    store: &Store,
+    characters: &[Character],
+) -> Result<Vec<crate::management::FootPlantStatus>> {
+    let mut statuses = Vec::new();
+    for character in characters.iter().filter(|character| character.enabled) {
+        if let Some(status) = store.get(&character_key(FOOT_PLANT_STATUS, &character.id))? {
+            statuses.push(status);
+        }
+    }
+    Ok(statuses)
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -32,6 +171,10 @@ struct Configuration {
     companions: Vec<Character>,
     #[serde(default)]
     defaults: SharedSettings,
+    #[serde(default)]
+    pause_processes: Vec<String>,
+    #[serde(default)]
+    shared_foot_ik: bool,
 }
 
 fn default_settings() -> CharacterSettings {
@@ -46,7 +189,6 @@ fn default_settings() -> CharacterSettings {
         wander_area: None,
         roaming_width: 1920,
         roaming_height: 1080,
-        foot_ik: false,
         debug_ik: false,
         debug_skeleton: false,
         debug_gaze: false,
@@ -79,6 +221,8 @@ impl Configuration {
     }
 
     fn resolve(&mut self) {
+        let migrate_foot_ik = !self.shared_foot_ik;
+        self.shared_foot_ik = true;
         restore_bundled(&mut self.defaults.idle_playlist, BUNDLED_IDLE);
         restore_bundled(&mut self.defaults.walk_playlist, BUNDLED_WALK);
         for character in &mut self.companions {
@@ -95,12 +239,24 @@ impl Configuration {
                 roaming_speed: Some(settings.shared.roaming_speed),
                 follow_cursor: Some(settings.shared.follow_cursor),
                 look_transition: Some(settings.shared.look_transition),
+                lighting_technology: None,
+                wander_mode: None,
+                foot_ik: None,
+                drag_gravity: None,
+                dance_lock_x: None,
+                dance_lock_y: None,
+                dance_lock_z: None,
+                hover_behavior: None,
                 idle_playlist: legacy_playlist(settings.idle_clip.take()),
                 walk_playlist: legacy_playlist(settings.walk_clip.take()),
                 reaction_playlist: legacy_playlist(settings.reaction_clip.take()),
                 gesture_playlist: legacy_playlist(settings.gesture_clip.take()),
                 dance_playlist: legacy_playlist(settings.dance_clip.take()),
             });
+            // The previous per-character default was off. Carry forward opt-ins.
+            if migrate_foot_ik && settings.shared.foot_ik && overrides.foot_ik.is_none() {
+                overrides.foot_ik = Some(true);
+            }
             if let Some(idle) = &mut overrides.idle_playlist {
                 restore_bundled(idle, BUNDLED_IDLE);
             }
@@ -126,7 +282,10 @@ fn configuration(store: &Store) -> Result<Configuration> {
 
 fn validate_shared(next: &SharedSettings, previous: &SharedSettings, store: &Store) -> Result<()> {
     ensure!(
-        (1..=2000).contains(&next.roaming_speed) && (0.2..=3.0).contains(&next.look_transition),
+        (1..=2000).contains(&next.roaming_speed)
+            && (0.2..=3.0).contains(&next.look_transition)
+            && next.drag_gravity.is_finite()
+            && (0.0..=3.0).contains(&next.drag_gravity),
         "Behavior settings are outside the supported range"
     );
     ensure!(
@@ -194,12 +353,13 @@ pub(crate) fn run() -> Result<()> {
         .map(|path| path.to_string_lossy().into_owned());
     #[cfg(target_os = "linux")]
     if matches!(&request, Request::Shutdown) {
+        let _ = Store::user().and_then(|store| store.set(OVERLAY_PAUSED, &false));
         crate::hosts::implementation::stop_managed()?;
         let store = Store::user()?;
         let state = configuration(&store)?;
         let snapshot = Snapshot {
-            renderer_status: store.get(RENDERER_STATUS)?,
-            foot_plant_status: store.get(FOOT_PLANT_STATUS)?,
+            renderer_status: renderer_status(&store, &state.companions)?,
+            foot_plant_statuses: foot_plant_statuses(&store, &state.companions)?,
             runtime_version: env!("CARGO_PKG_VERSION").into(),
             language: state.language,
             drag_hit_area: state.drag_hit_area,
@@ -210,6 +370,8 @@ pub(crate) fn run() -> Result<()> {
             motion_names: state.motion_names(),
             companions: state.companions,
             defaults: state.defaults,
+            pause_processes: state.pause_processes,
+            dance: store.get::<DancePlayback>(DANCE_PLAYBACK)?,
         };
         println!("{}", serde_json::to_string(&snapshot)?);
         return Ok(());
@@ -296,7 +458,11 @@ pub(crate) fn run() -> Result<()> {
             )?;
         }
     }
+    let dance = handle_dance_control(&store, &request)?;
     let state = if matches!(request, Request::Snapshot) {
+        configuration(&store)?
+    } else if let Request::SetPaused { paused } = request {
+        store.set(OVERLAY_PAUSED, &paused)?;
         configuration(&store)?
     } else {
         store.update::<Configuration>(STATE, |state| {
@@ -330,11 +496,31 @@ pub(crate) fn run() -> Result<()> {
                             identity,
                             enabled: true,
                             settings: default_settings(),
+                            position_revision: 0,
                             overrides: Some(Overrides::default()),
                         });
                     }
                 }
                 Request::SetDragHitArea { mode } => state.drag_hit_area = mode,
+                Request::SetPaused { .. } | Request::DanceControl { .. } => {}
+                Request::SetPauseProcesses { processes } => {
+                    let mut normalized = Vec::new();
+                    for process in processes {
+                        let name = process.trim();
+                        if name.is_empty() {
+                            continue;
+                        }
+                        ensure!(
+                            name.chars().count() <= 128 && !name.contains('\0'),
+                            "Use process names of 1–128 characters"
+                        );
+                        if !normalized.iter().any(|existing: &String| existing == name) {
+                            normalized.push(name.to_owned());
+                        }
+                    }
+                    ensure!(normalized.len() <= 64, "Too many paused process entries");
+                    state.pause_processes = normalized;
+                }
                 Request::SetDefaults { defaults } => state.defaults = defaults,
                 Request::Update {
                     id,
@@ -358,6 +544,29 @@ pub(crate) fn run() -> Result<()> {
                         item.enabled = enabled;
                     }
                 }
+                Request::SetFollowCursor { id, follow } => {
+                    let character = state
+                        .companions
+                        .iter_mut()
+                        .find(|character| character.id == id)
+                        .context("Character no longer exists")?;
+                    character
+                        .overrides
+                        .get_or_insert_with(Overrides::default)
+                        .follow_cursor = Some(follow);
+                }
+                Request::ResetPosition { id } => {
+                    let item = state
+                        .companions
+                        .iter_mut()
+                        .find(|item| item.id == id)
+                        .context("Character no longer exists")?;
+                    ensure!(
+                        item.enabled,
+                        "Enable the companion before resetting its position"
+                    );
+                    item.position_revision = item.position_revision.wrapping_add(1);
+                }
                 Request::Remove { id } => state.companions.retain(|item| item.id != id),
                 Request::Snapshot | Request::Shutdown | Request::SetLanguage { .. } => {}
             }
@@ -368,21 +577,29 @@ pub(crate) fn run() -> Result<()> {
     #[cfg(target_os = "linux")]
     if std::env::var_os("DESKTOP_COMPANION_MANAGE_RENDERER").is_some()
         && std::env::var_os("WAYLAND_DISPLAY").is_some()
-        && state.companions.iter().any(|character| character.enabled)
-        && (explicit_start
-            || !store
-                .get::<String>(RENDERER_STATUS)?
-                .is_some_and(|status| status.starts_with("Could not")))
-        && let Err(error) = crate::hosts::implementation::start_managed()
     {
-        store.set(
-            RENDERER_STATUS,
-            &format!("Could not start renderer: {error:#}"),
-        )?;
+        for character in state
+            .companions
+            .iter()
+            .filter(|character| character.enabled)
+        {
+            let key = character_key(RENDERER_STATUS, &character.id);
+            if (explicit_start
+                || !store
+                    .get::<String>(&key)?
+                    .is_some_and(|status| status.starts_with("Could not")))
+                && let Err(error) = crate::hosts::implementation::start_managed(&character.id)
+            {
+                store.set(
+                    &key,
+                    &format!("Could not start {}: {error:#}", character.identity.name),
+                )?;
+            }
+        }
     }
     let snapshot = Snapshot {
-        renderer_status: store.get(RENDERER_STATUS)?,
-        foot_plant_status: store.get(FOOT_PLANT_STATUS)?,
+        renderer_status: renderer_status(&store, &state.companions)?,
+        foot_plant_statuses: foot_plant_statuses(&store, &state.companions)?,
         runtime_version: env!("CARGO_PKG_VERSION").into(),
         language: state.language,
         drag_hit_area: state.drag_hit_area,
@@ -393,6 +610,8 @@ pub(crate) fn run() -> Result<()> {
         motion_names: state.motion_names(),
         companions: state.companions,
         defaults: state.defaults,
+        pause_processes: state.pause_processes,
+        dance,
     };
     println!("{}", serde_json::to_string(&snapshot)?);
     Ok(())
@@ -422,6 +641,7 @@ mod tests {
         state.drag_hit_area = DragHitArea::Bounds;
         let mut inherited = state.companions[0].clone();
         inherited.id = "2".into();
+        inherited.settings.shared.foot_ik = false;
         inherited.overrides = Some(Overrides::default());
         state.companions.push(inherited);
         state.defaults.idle_playlist.clips = vec!["one.vrma".into(), "two.vrma".into()];
@@ -433,6 +653,15 @@ mod tests {
         assert_eq!(custom.shared.walk_playlist.clips, ["walk.vrma"]);
         assert_eq!(custom.wander_area.unwrap().x, 10);
         assert_eq!(custom.size, 120);
+        assert!(custom.shared.foot_ik);
+        assert!(!state.companions[1].settings.shared.foot_ik);
+        state.defaults.foot_ik = true;
+        state.resolve();
+        assert!(state.companions[1].settings.shared.foot_ik);
+        state.defaults.foot_ik = false;
+        state.resolve();
+        assert!(!state.companions[1].settings.shared.foot_ik);
+        assert!(state.companions[0].settings.shared.foot_ik);
         assert_eq!(
             state.companions[1].settings.shared.idle_playlist.clips,
             ["one.vrma", "two.vrma"]

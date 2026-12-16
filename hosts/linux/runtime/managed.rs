@@ -1,11 +1,11 @@
-//! Lifecycle and placement for the single managed character on Linux Wayland.
+//! Managed renderer workers and placement on Linux Wayland.
 
 use super::{frame::Frame, session::Host};
 use crate::{
     app::{
         clip::Clip,
         content::selection::Selection,
-        management::{FOOT_PLANT_STATUS, RENDERER_STATUS, active_character},
+        management::{FOOT_PLANT_STATUS, RENDERER_STATUS, active_character, character_key},
         navigation,
         preferences::{Store, root},
         rendering::Renderer,
@@ -25,9 +25,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn renderer_lock() -> Result<Option<File>> {
-    let directory = root()?;
-    std::fs::create_dir_all(&directory)?;
+fn worker_directory(id: &str) -> Result<std::path::PathBuf> {
+    ensure!(
+        !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()),
+        "Invalid managed companion ID"
+    );
+    Ok(root()?.join("managed-renderers").join(id))
+}
+
+fn renderer_lock(directory: &std::path::Path) -> Result<Option<File>> {
+    std::fs::create_dir_all(directory)?;
     let lock = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -40,38 +47,52 @@ fn renderer_lock() -> Result<Option<File>> {
     }
 }
 
-pub(crate) fn start_managed() -> Result<()> {
-    let Some(lock) = renderer_lock()? else {
+fn lifecycle_lock() -> Result<File> {
+    let directory = root()?;
+    std::fs::create_dir_all(&directory)?;
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(directory.join("managed-lifecycle.lock"))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
+pub(crate) fn start_managed(id: &str) -> Result<()> {
+    let _lifecycle = lifecycle_lock()?;
+    let directory = worker_directory(id)?;
+    let Some(lock) = renderer_lock(&directory)? else {
         return Ok(());
     };
     let log = OpenOptions::new()
         .create(true)
         .truncate(true)
         .write(true)
-        .open(root()?.join("managed-renderer.log"))?;
+        .open(directory.join("managed-renderer.log"))?;
     let store = Store::user()?;
     store.set(
-        FOOT_PLANT_STATUS,
+        &character_key(FOOT_PLANT_STATUS, id),
         &Option::<crate::management::FootPlantStatus>::None,
     )?;
-    store.set(RENDERER_STATUS, &"Starting renderer…")?;
+    store.set(&character_key(RENDERER_STATUS, id), &"Starting renderer…")?;
     drop(lock);
     let mut child = Command::new(std::env::current_exe()?)
-        .arg("--managed-renderer")
+        .args(["--managed-renderer", id])
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log)
         .spawn()
         .context("launching managed Wayland renderer")?;
-    let pid_file = root()?.join("managed-renderer.pid");
+    let pid_file = directory.join("managed-renderer.pid");
     let pid = child.id().to_string();
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         if std::fs::read_to_string(&pid_file).is_ok_and(|owner| owner.trim() == pid) {
             break;
         }
-        if child.try_wait()?.is_some() && renderer_lock()?.is_none() {
+        if child.try_wait()?.is_some() && renderer_lock(&directory)?.is_none() {
             break;
         }
         if Instant::now() >= deadline {
@@ -87,11 +108,36 @@ pub(crate) fn start_managed() -> Result<()> {
 }
 
 pub(crate) fn stop_managed() -> Result<()> {
-    if renderer_lock()?.is_some() {
+    let _lifecycle = lifecycle_lock()?;
+    let mut failure = None;
+    let root = root()?;
+    let workers = root.join("managed-renderers");
+    if workers.is_dir() {
+        for entry in std::fs::read_dir(workers)? {
+            let entry = entry?;
+            if let Some(id) = entry.file_name().to_str()
+                && entry.file_type()?.is_dir()
+                && !id.is_empty()
+                && id.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                if let Err(error) = stop_worker(&entry.path(), Some(id)) {
+                    failure.get_or_insert(error);
+                }
+            }
+        }
+    }
+    if let Err(error) = stop_worker(&root, None) {
+        failure.get_or_insert(error);
+    }
+    failure.map_or(Ok(()), Err)
+}
+
+fn stop_worker(directory: &std::path::Path, id: Option<&str>) -> Result<()> {
+    if renderer_lock(directory)?.is_some() {
         return Ok(());
     }
 
-    let pid_path = root()?.join("managed-renderer.pid");
+    let pid_path = directory.join("managed-renderer.pid");
     let pid = std::fs::read_to_string(&pid_path)
         .context("Reading the managed renderer PID")?
         .trim()
@@ -101,6 +147,7 @@ pub(crate) fn stop_managed() -> Result<()> {
     let mut arguments = command_line.split(|byte| *byte == 0);
     if arguments.next() == Some(executable.as_os_str().as_encoded_bytes())
         && arguments.next() == Some(b"--managed-renderer")
+        && id.is_none_or(|id| arguments.next() == Some(id.as_bytes()))
         && arguments.next() == Some(b"")
     {
         match kill(Pid::from_raw(pid), Signal::SIGTERM) {
@@ -110,7 +157,7 @@ pub(crate) fn stop_managed() -> Result<()> {
     }
     let deadline = Instant::now() + Duration::from_secs(5);
     let _lock = loop {
-        if let Some(lock) = renderer_lock()? {
+        if let Some(lock) = renderer_lock(directory)? {
             break lock;
         }
         ensure!(
@@ -120,32 +167,39 @@ pub(crate) fn stop_managed() -> Result<()> {
         thread::sleep(Duration::from_millis(25));
     };
     let _ = std::fs::remove_file(pid_path);
-    Store::user()?.set(RENDERER_STATUS, &"Renderer stopped")?;
+    Store::user()?.set(
+        &id.map_or_else(
+            || RENDERER_STATUS.into(),
+            |id| character_key(RENDERER_STATUS, id),
+        ),
+        &"Renderer stopped",
+    )?;
     Ok(())
 }
 
-pub(crate) fn run_managed() -> Result<()> {
-    let Some(_lock) = renderer_lock()? else {
+pub(crate) fn run_managed(id: &str) -> Result<()> {
+    let directory = worker_directory(id)?;
+    let Some(_lock) = renderer_lock(&directory)? else {
         return Ok(());
     };
     std::fs::write(
-        root()?.join("managed-renderer.pid"),
+        directory.join("managed-renderer.pid"),
         std::process::id().to_string(),
     )?;
     let store = Store::user()?;
-    let result = render_loop(&store);
+    let result = render_loop(&store, id);
     store.set(
-        FOOT_PLANT_STATUS,
+        &character_key(FOOT_PLANT_STATUS, id),
         &Option::<crate::management::FootPlantStatus>::None,
     )?;
     match &result {
-        Ok(()) => store.set(RENDERER_STATUS, &"Renderer stopped")?,
+        Ok(()) => store.set(&character_key(RENDERER_STATUS, id), &"Renderer stopped")?,
         Err(error) => store.set(
-            RENDERER_STATUS,
+            &character_key(RENDERER_STATUS, id),
             &format!("Could not render character: {error:#}"),
         )?,
     }
-    let pid_path = root()?.join("managed-renderer.pid");
+    let pid_path = directory.join("managed-renderer.pid");
     if std::fs::read_to_string(&pid_path)
         .ok()
         .is_some_and(|pid| pid.trim() == std::process::id().to_string())
@@ -155,14 +209,13 @@ pub(crate) fn run_managed() -> Result<()> {
     result
 }
 
-fn render_loop(store: &Store) -> Result<()> {
+fn render_loop(store: &Store, id: &str) -> Result<()> {
     loop {
-        let Some(character) = active_character(store)?.0 else {
-            thread::sleep(Duration::from_millis(250));
-            continue;
+        let Some(character) = active_character(store, id)?.0 else {
+            return Ok(());
         };
         store.set(
-            RENDERER_STATUS,
+            &character_key(RENDERER_STATUS, id),
             &format!("Loading {}…", character.identity.name),
         )?;
         let mut selection = Selection::default();
@@ -176,16 +229,24 @@ fn render_loop(store: &Store) -> Result<()> {
         let host = Host::connect()?;
         let mut initial = Clip::bundled_idle()?;
         initial.demo = false;
-        let renderer =
-            Renderer::with_reference(model, Some(initial), character.settings.foot_ik, None)?;
+        let renderer = Renderer::with_lighting(
+            model,
+            Some(initial),
+            character.settings.shared.foot_ik,
+            None,
+            character.settings.shared.lighting_technology,
+        )?;
         if !host.show(renderer, None, None, selection, Some(character))? {
             return Ok(());
         }
         store.set(
-            FOOT_PLANT_STATUS,
+            &character_key(FOOT_PLANT_STATUS, id),
             &Option::<crate::management::FootPlantStatus>::None,
         )?;
-        store.set(RENDERER_STATUS, &"No character currently rendering")?;
+        store.set(
+            &character_key(RENDERER_STATUS, id),
+            &"No character currently rendering",
+        )?;
     }
 }
 
@@ -205,7 +266,11 @@ pub(super) fn frame(
         width,
         height,
         enabled: true,
-        foot_ik: Some(settings.foot_ik),
+        foot_ik: Some(settings.shared.foot_ik),
+        drag_gravity: Some(settings.shared.drag_gravity as f32),
+        dance_lock_x: settings.shared.dance_lock_x,
+        dance_lock_y: settings.shared.dance_lock_y,
+        dance_lock_z: settings.shared.dance_lock_z,
         debug_ik: settings.debug_ik,
         debug_skeleton: settings.debug_skeleton,
         debug_gaze: settings.debug_gaze,

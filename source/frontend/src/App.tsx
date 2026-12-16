@@ -1,9 +1,10 @@
-import { ArrowLeft, ChevronRight, Pencil, Plus, Settings } from "lucide-react";
+import { ArrowLeft, ChevronRight, Pencil, Plus, Settings, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { CharacterAnimations, CharacterBehavior, CharacterDebug, CharacterRig, CharacterSettings } from "@/components/CharacterSettings";
+import { CharacterAnimations, CharacterBehavior, CharacterDebug, CharacterBeta, CharacterSettings } from "@/components/CharacterSettings";
+import { DancePlayer } from "@/components/DancePlayer";
 import { AppSetup } from "@/components/AppSetup";
 import { CharacterSetup } from "@/components/CharacterSetup";
 import { sharedKeys } from "@/runtime/client";
@@ -13,7 +14,7 @@ import { demoModel } from "@/runtime/mock";
 const row = "flex min-h-8 items-center gap-2 border-b border-border px-3 py-1.5";
 const sectionHeading = "panel-section-label";
 
-type Screen = "home" | "setup" | "character" | "behavior" | "animations" | "rig" | "details" | "debug" | "settings" | "defaults" | "appSetup" | "pluginGuide";
+type Screen = "home" | "setup" | "character" | "behavior" | "animations" | "dance" | "beta" | "details" | "debug" | "settings" | "defaults" | "defaultBeta" | "appSetup" | "pluginGuide";
 
 const titles = {
   home: "Companions",
@@ -21,7 +22,9 @@ const titles = {
   character: "Character settings",
   behavior: "Behavior",
   animations: "Animations",
-  rig: "Rig & IK",
+  dance: "Dance Player",
+  beta: "Beta features",
+  defaultBeta: "Beta defaults",
   details: "Character details",
   debug: "Debug",
   settings: "Settings",
@@ -46,20 +49,58 @@ export function App({ client }: { client: ManagementClient }) {
   const mutating = useRef(false);
   const [rename, setRename] = useState<{ id: string; name: string }>();
   const [selectedId, setSelectedId] = useState<string>();
+  const [pauseInput, setPauseInput] = useState("");
 
   useEffect(() => {
     let active = true;
     setSnapshot(undefined);
     setError("");
-    client.getSnapshot().then(
-      (result) => {
-        if (!active) return;
-        setSnapshot(result);
-        setScreen(result.language === null ? "appSetup" : "home");
-      },
-      (error) => { if (active) setError(String(error)); },
-    );
-    return () => { active = false; };
+    let stopWatching: (() => void) | undefined;
+    let loading = false;
+    let needsRefresh = false;
+    let needsNavigation = false;
+    let initialized = false;
+    async function load(navigate: boolean) {
+      needsNavigation ||= navigate;
+      needsRefresh = true;
+      if (loading) return;
+      loading = true;
+      while (active && needsRefresh) {
+        const navigateNow = needsNavigation;
+        needsRefresh = false;
+        needsNavigation = false;
+        try {
+          const result = await client.getSnapshot();
+          if (!active) break;
+          const target = navigateNow ? await client.takeDestination?.() : null;
+          if (!active) break;
+          setError("");
+          setSnapshot(result);
+          if (target || !initialized) {
+            const id = target?.startsWith("character:") ? target.slice("character:".length) : undefined;
+            if (result.language === null) setScreen("appSetup");
+            else if (id && result.companions.some((item) => item.id === id)) {
+              setSelectedId(id);
+              setScreen("character");
+            } else setScreen(target === "setup" ? "setup" : "home");
+            initialized = true;
+          }
+        } catch (error) {
+          if (active) setError(String(error));
+        }
+      }
+      loading = false;
+    }
+    if (client.watchDesktop) {
+      void client.watchDesktop(() => void load(true), () => void load(false)).then((unlisten) => {
+        if (!active) { unlisten(); return; }
+        stopWatching = unlisten;
+        void load(true);
+      }, () => { if (active) void load(true); });
+    } else {
+      void load(true);
+    }
+    return () => { active = false; stopWatching?.(); };
   }, [client]);
 
   const rendererStatus = snapshot?.rendererStatus;
@@ -91,13 +132,11 @@ export function App({ client }: { client: ManagementClient }) {
     if (screen !== "debug" || pending) return;
     let active = true;
     function refresh() {
-      void client.getSnapshot().then(({ footPlantStatus }) => {
+      void client.getSnapshot().then(({ footPlantStatuses }) => {
         if (!active) return;
         setSnapshot((current) => {
-          const before = current?.footPlantStatus;
-          if (!current || (before?.characterId === footPlantStatus?.characterId
-            && before?.stanceDetected === footPlantStatus?.stanceDetected)) return current;
-          return { ...current, footPlantStatus };
+          if (!current || JSON.stringify(current.footPlantStatuses) === JSON.stringify(footPlantStatuses)) return current;
+          return { ...current, footPlantStatuses };
         });
       }, () => {});
     }
@@ -114,7 +153,7 @@ export function App({ client }: { client: ManagementClient }) {
   const providers = snapshot?.providers ?? [];
   const plugins = snapshot?.builtInPlugins;
   const character = companions?.find(({ id }) => id === selectedId);
-  const backTo = ["details", "debug", "behavior", "animations", "rig"].includes(screen) ? "character" : ["appSetup", "defaults", "pluginGuide"].includes(screen) ? "settings" : "home";
+  const backTo = ["details", "debug", "behavior", "animations", "dance", "beta"].includes(screen) ? "character" : screen === "defaultBeta" ? "defaults" : ["appSetup", "defaults", "pluginGuide"].includes(screen) ? "settings" : "home";
 
   async function mutate(operation: () => ManagementSnapshot | Promise<ManagementSnapshot>, next?: Screen) {
     if (mutating.current) return;
@@ -176,7 +215,7 @@ export function App({ client }: { client: ManagementClient }) {
         ) : (
           <>
             {!firstRun && (
-              <Button type="button" variant="ghost" disabled={pending} aria-label={backTo === "character" ? "Back to character settings" : backTo === "settings" ? "Back to settings" : "Back to companions"} className="p-1.5" onClick={() => { setError(""); setScreen(backTo); }}>
+              <Button type="button" variant="ghost" disabled={pending} aria-label={backTo === "character" ? "Back to character settings" : backTo === "defaults" ? "Back to companion defaults" : backTo === "settings" ? "Back to settings" : "Back to companions"} className="p-1.5" onClick={() => { setError(""); setScreen(backTo); }}>
                 <ArrowLeft aria-hidden="true" size={16} />
               </Button>
             )}
@@ -274,21 +313,39 @@ export function App({ client }: { client: ManagementClient }) {
               onEnabled={(enabled) => void mutate(() => client.update(character.id, { enabled }))}
               openBehavior={() => setScreen("behavior")}
               openAnimations={() => setScreen("animations")}
-              openRig={() => setScreen("rig")}
+              openDance={() => setScreen("dance")}
+              openBeta={() => setScreen("beta")}
+              onResetPosition={() => void mutate(() => client.resetPosition(character.id))}
               openDebug={() => setScreen("debug")}
               openDetails={() => setScreen("details")}
             />
           )}
-          {screen === "behavior" && character && <CharacterBehavior settings={character.settings} onSettings={changeSettings} pickWanderArea={client.pickWanderArea} overrides={character.overrides} onReset={resetOverride} />}
+          {screen === "behavior" && character && <CharacterBehavior settings={character.settings} onSettings={changeSettings} lightingOptions={providers.find((provider) => provider.id === character.provider)?.lightingTechnologies} overrides={character.overrides} onReset={resetOverride} />}
           {screen === "animations" && character && (
             <CharacterAnimations names={snapshot?.motionNames} settings={character.settings} providers={snapshot?.motionProviders ?? []} pickMotionFiles={client.pickMotionFiles} onSettings={changeSettings} overrides={character.overrides} onReset={resetOverride} />
           )}
-          {screen === "rig" && character && <CharacterRig settings={character.settings} onSettings={changeSettings} />}
+          {screen === "dance" && character && (
+            <DancePlayer
+              character={character}
+              dance={snapshot?.dance}
+              motionNames={snapshot?.motionNames}
+              motionProviders={snapshot?.motionProviders ?? []}
+              pickMotionFiles={client.pickMotionFiles}
+              pickAudioFile={client.pickAudioFile}
+              onAddDances={(clips) => changeSettings({ dancePlaylist: { clips, weights: clips.map(() => 1) } })}
+              onSettings={changeSettings}
+              onControl={(command) => void mutate(() => client.danceControl(character.id, command))}
+            />
+          )}
+          {screen === "beta" && character && <CharacterBeta settings={character.settings} onSettings={changeSettings} pickWanderArea={client.pickWanderArea} overrides={character.overrides} onReset={resetOverride} />}
           {screen === "debug" && character && <CharacterDebug settings={character.settings} onSettings={changeSettings}
-            stanceDetected={snapshot?.footPlantStatus?.characterId === character.id
-              ? snapshot.footPlantStatus.stanceDetected : undefined} />}
+            stanceDetected={snapshot?.footPlantStatuses?.find((status) => status.characterId === character.id)?.stanceDetected} />}
+          {screen === "defaultBeta" && snapshot && <CharacterBeta settings={snapshot.defaults} onSettings={changeDefaults} />}
           {screen === "defaults" && snapshot && (
             <>
+              <Button type="button" variant="ghost" className="w-full justify-between rounded-none text-foreground" onClick={() => setScreen("defaultBeta")}>
+                Beta features <ChevronRight size={14} aria-hidden="true" />
+              </Button>
               <CharacterBehavior settings={snapshot.defaults} onSettings={changeDefaults} />
               <h2 className={sectionHeading}>Animations</h2>
               <CharacterAnimations names={snapshot?.motionNames} settings={snapshot.defaults} providers={snapshot.motionProviders}
@@ -304,15 +361,55 @@ export function App({ client }: { client: ManagementClient }) {
                 Companion defaults <ChevronRight size={14} aria-hidden="true" />
               </Button>
               {snapshot && (
-                <div className={`${row} justify-between`}>
-                  <span>Drag hit area</span>
-                  <Select<DragHitArea> label="Drag hit area" value={snapshot.dragHitArea ?? "silhouette"} disabled={pending}
-                    onChange={(mode) => void mutate(() => client.setDragHitArea(mode))}
-                    options={[
-                      { value: "silhouette", label: "Character silhouette" },
-                      { value: "bounds", label: "Bounding box" },
-                    ]} />
-                </div>
+                <>
+                  <div className={`${row} justify-between`}>
+                    <span>Drag hit area</span>
+                    <Select<DragHitArea> label="Drag hit area" value={snapshot.dragHitArea ?? "silhouette"} disabled={pending}
+                      onChange={(mode) => void mutate(() => client.setDragHitArea(mode))}
+                      options={[
+                        { value: "silhouette", label: "Character silhouette" },
+                        { value: "bounds", label: "Bounding box" },
+                      ]} />
+                  </div>
+                  <h2 id="pause-apps" className={sectionHeading}>Pause rendering for apps</h2>
+                  <p className="border-b border-border px-3 py-1.5 text-xs text-muted-foreground">
+                    Pause overlays while any matching process is running (e.g. flameshot, slurp).
+                  </p>
+                  <form className={`${row} gap-2`} onSubmit={(event) => {
+                    event.preventDefault();
+                    const next = pauseInput.trim();
+                    const current = snapshot.pauseProcesses ?? [];
+                    if (!next || current.includes(next)) {
+                      setPauseInput("");
+                      return;
+                    }
+                    setPauseInput("");
+                    void mutate(() => client.setPauseProcesses([...current, next]));
+                  }}>
+                    <input
+                      aria-label="Process name"
+                      placeholder="e.g. flameshot"
+                      maxLength={128}
+                      value={pauseInput}
+                      onChange={(event) => setPauseInput(event.currentTarget.value)}
+                      className="min-w-0 flex-1 rounded-sm border border-border bg-background px-2 py-0.5 focus-visible:outline-2 focus-visible:outline-ring"
+                    />
+                    <Button type="submit" variant="outline" disabled={!pauseInput.trim()}>Add</Button>
+                  </form>
+                  {(snapshot.pauseProcesses ?? []).length > 0 && (
+                    <ul aria-labelledby="pause-apps">
+                      {(snapshot.pauseProcesses ?? []).map((process) => (
+                        <li key={process} className={`${row} justify-between`}>
+                          <span className="truncate font-mono text-xs">{process}</span>
+                          <Button type="button" variant="ghost" className="p-1" aria-label={`Remove ${process}`}
+                            onClick={() => void mutate(() => client.setPauseProcesses((snapshot.pauseProcesses ?? []).filter((item) => item !== process)))}>
+                            <Trash2 aria-hidden="true" size={14} />
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
               )}
               <h2 id="built-in-plugins" className={sectionHeading}>Built-in plugins</h2>
               {plugins && plugins.length > 0 ? (

@@ -2,6 +2,8 @@
 
 #[cfg(target_os = "linux")]
 mod hit_mask;
+mod native_cache;
+pub(crate) mod native_model;
 pub(crate) mod skin;
 
 use crate::app::model::Model;
@@ -19,7 +21,7 @@ use bevy::{
     prelude::{
         App, AssetPlugin, AssetServer, Assets, Camera, Camera3d, ClearColor, ClearColorConfig,
         Color, Commands, DefaultPlugins, DirectionalLight, EulerRot, Handle, Image, Mesh3d, Msaa,
-        On, OrthographicProjection, PluginGroup, Projection, Quat, Query, Res, ResMut, Resource,
+        On, PerspectiveProjection, PluginGroup, Projection, Quat, Query, Res, ResMut, Resource,
         Startup, Transform, Update, Vec3, WindowPlugin, default,
     },
     render::{
@@ -34,8 +36,10 @@ use bevy_vrm::{VrmPlugin, instance::VrmInstance, loader::Vrm};
 use image::RgbaImage;
 use std::time::{Duration, Instant};
 
-const WIDTH: u32 = 480;
-const HEIGHT: u32 = 560;
+pub(crate) const WIDTH: u32 = 480;
+pub(crate) const HEIGHT: u32 = 560;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub(crate) const MAX_TARGET_DIMENSION: u32 = 4096;
 
 #[derive(bevy::prelude::Component)]
 struct AvatarCamera;
@@ -44,6 +48,7 @@ struct AvatarCamera;
 struct Capture {
     image: Option<Handle<Image>>,
     model: Handle<Vrm>,
+    native: bool,
     result: Option<Result<RgbaImage, String>>,
     requested: bool,
     ready_frames: u32,
@@ -99,6 +104,26 @@ impl Renderer {
         foot_ik: bool,
         reference: Option<crate::app::animation::mate::Reference>,
     ) -> Result<Self> {
+        Self::with_lighting(
+            model,
+            clip,
+            foot_ik,
+            reference,
+            crate::management::LightingTechnology::Auto,
+        )
+    }
+
+    /// Creates a renderer with explicit lighting technology and optional original-rig recording.
+    ///
+    /// # Errors
+    /// Reports unusable model geometry, provider setup or renderer initialization failure.
+    pub(crate) fn with_lighting(
+        model: Model,
+        clip: Option<crate::app::animation::Clip>,
+        foot_ik: bool,
+        reference: Option<crate::app::animation::mate::Reference>,
+        lighting: crate::management::LightingTechnology,
+    ) -> Result<Self> {
         // Reserve room for animated poses beyond the rest-pose bounds.
         let vertical =
             (model.extent.y * 1.28).max(model.extent.x * HEIGHT as f32 / WIDTH as f32 * 1.28);
@@ -144,6 +169,7 @@ impl Renderer {
             .insert_resource(Capture {
                 image: None,
                 model: Handle::default(),
+                native: false,
                 result: None,
                 requested: false,
                 ready_frames: 0,
@@ -188,8 +214,15 @@ impl Renderer {
                     bevy::camera::visibility::RenderLayers::layer(hit_mask::DEBUG_LAYER);
             }
         }
+        let native = model.path.extension().is_some_and(|ext| {
+            ["pmx", "vca", "vcax"]
+                .iter()
+                .any(|candidate| ext.eq_ignore_ascii_case(candidate))
+        });
+        let mut look = crate::app::animation::look::Look::default();
+        look.rest_forward = if native { Vec3::Z } else { Vec3::NEG_Z };
         app.insert_resource(playback)
-            .insert_resource(crate::app::animation::look::Look::default())
+            .insert_resource(look)
             .add_systems(
                 Update,
                 (
@@ -202,6 +235,20 @@ impl Renderer {
                 )
                     .chain(),
             );
+        if native {
+            let mut cached = Some(native_model::load_prepared(&model.path)?);
+            app.world_mut().resource_mut::<Capture>().native = true;
+            app.add_systems(Startup, move |world: &mut bevy::prelude::World| {
+                if let Some(cached) = cached.take()
+                    && let Err(error) = native_cache::spawn_cached(world, cached, lighting)
+                {
+                    world.resource_mut::<Capture>().result =
+                        Some(Err(format!("Loading native model: {error:#}")));
+                }
+            });
+        } else if lighting == crate::management::LightingTechnology::Unlit {
+            app.add_systems(Update, apply_vrm_unlit);
+        }
         let model_name = model
             .path
             .file_name()
@@ -224,20 +271,28 @@ impl Renderer {
                 capture.image = Some(target.clone());
                 // Preparation needs CPU geometry; uploading the original skins
                 // would allocate a second, unused set of large morph buffers.
-                capture.model = assets
-                    .load_builder()
-                    .with_settings(|settings: &mut bevy::gltf::GltfLoaderSettings| {
-                        settings.load_meshes = bevy::asset::RenderAssetUsages::MAIN_WORLD;
-                    })
-                    .load(model_name.clone());
-                commands.spawn((
-                    VrmInstance(capture.model.clone()),
-                    Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
-                ));
-                let center = Quat::from_rotation_y(std::f32::consts::PI) * model.center;
+                if !native {
+                    capture.model = assets
+                        .load_builder()
+                        .with_settings(|settings: &mut bevy::gltf::GltfLoaderSettings| {
+                            settings.load_meshes = bevy::asset::RenderAssetUsages::MAIN_WORLD;
+                        })
+                        .load(model_name.clone());
+                    commands.spawn((
+                        VrmInstance(capture.model.clone()),
+                        Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
+                    ));
+                }
+                let center = if native {
+                    model.center
+                } else {
+                    Quat::from_rotation_y(std::f32::consts::PI) * model.center
+                };
                 let layers = bevy::camera::visibility::RenderLayers::default();
                 #[cfg(target_os = "linux")]
                 let layers = layers.with(hit_mask::DEBUG_LAYER);
+                let fov = 35.0_f32.to_radians();
+                let distance = (vertical * 0.5) / (fov * 0.5).tan();
                 commands.spawn((
                     AvatarCamera,
                     layers,
@@ -247,13 +302,13 @@ impl Renderer {
                         ..default()
                     },
                     RenderTarget::Image(target.into()),
-                    Projection::Orthographic(OrthographicProjection {
-                        scaling_mode: bevy::camera::ScalingMode::FixedVertical {
-                            viewport_height: vertical,
-                        },
-                        ..OrthographicProjection::default_3d()
+                    Projection::Perspective(PerspectiveProjection {
+                        fov,
+                        near: 0.05,
+                        far: (distance + model.extent.length() * 4.0).max(20.0),
+                        ..default()
                     }),
-                    Transform::from_translation(center + Vec3::Z * (model.extent.length() * 2.0))
+                    Transform::from_translation(center + Vec3::Z * distance)
                         .looking_at(center, Vec3::Y),
                     Tonemapping::None,
                     DebandDither::Disabled,
@@ -294,6 +349,15 @@ impl Renderer {
             #[cfg(target_os = "linux")]
             body_width_fraction: model.extent.x / (vertical * WIDTH as f32 / HEIGHT as f32),
         })
+    }
+
+    /// Switches native model materials in-place without restarting the renderer; returns false for VRM.
+    pub(crate) fn set_lighting(&mut self, lighting: crate::management::LightingTechnology) -> bool {
+        if !self.app.world().resource::<Capture>().native {
+            return false;
+        }
+        native_model::set_lighting(self.app.world_mut(), lighting);
+        true
     }
 
     /// Updates the model-space gaze target; absence releases tracking through its transition.
@@ -338,10 +402,16 @@ impl Renderer {
     /// Supplies the navigation snapshot without transferring world-placement ownership to a provider.
     pub(crate) fn locomotion(&mut self, travel: crate::app::animation::Travel) {
         let x = travel.x;
-        let world = self.app.world_mut();
-        world
+        self.app
+            .world_mut()
             .resource_mut::<crate::app::animation::Playback>()
             .travel = Some(travel);
+        self.set_camera_x(x);
+    }
+
+    /// Shifts the avatar camera horizontally to follow desktop window placement.
+    pub(crate) fn set_camera_x(&mut self, x: f32) {
+        let world = self.app.world_mut();
         let delta = x - self.camera_x;
         let mut applied = false;
         for mut transform in world
@@ -445,10 +515,10 @@ impl Renderer {
     ///
     /// # Errors
     /// Rejects dimensions outside the supported range or a missing prepared target.
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub(crate) fn resize_target(&mut self, width: u32, height: u32) -> Result<()> {
         ensure!(
-            (1..=4096).contains(&width) && (1..=4096).contains(&height),
+            (1..=MAX_TARGET_DIMENSION).contains(&width) && (1..=MAX_TARGET_DIMENSION).contains(&height),
             "invalid render dimensions"
         );
         let mut capture = self.app.world_mut().resource_mut::<Capture>();
@@ -553,7 +623,7 @@ fn request_capture(
         capture.result = Some(Err(format!("VRM load failed: {error}")));
         return;
     }
-    if !server.is_loaded_with_dependencies(capture.model.id())
+    if (!capture.native && !server.is_loaded_with_dependencies(capture.model.id()))
         || meshes.is_empty()
         || !capture.pipelines_ready
     {
@@ -596,6 +666,35 @@ fn request_capture(
     );
     capture.requested = true;
     capture.in_flight += 1;
+}
+
+fn apply_vrm_unlit(
+    mut commands: Commands,
+    mtoon_entities: Query<(
+        bevy::prelude::Entity,
+        &bevy::prelude::MeshMaterial3d<bevy_shader_mtoon::MtoonMaterial>,
+    )>,
+    mtoons: Res<Assets<bevy_shader_mtoon::MtoonMaterial>>,
+    mut standards: ResMut<Assets<bevy::pbr::StandardMaterial>>,
+) {
+    for (entity, handle) in &mtoon_entities {
+        let Some(mtoon) = mtoons.get(&handle.0) else {
+            continue;
+        };
+        let replacement = standards.add(bevy::pbr::StandardMaterial {
+            base_color: mtoon.base_color,
+            base_color_texture: mtoon.base_color_texture.clone(),
+            emissive_texture: mtoon.emissive_texture.clone(),
+            alpha_mode: mtoon.alpha_mode,
+            cull_mode: (!mtoon.double_sided).then_some(bevy::render::render_resource::Face::Back),
+            unlit: true,
+            ..Default::default()
+        });
+        commands
+            .entity(entity)
+            .remove::<bevy::prelude::MeshMaterial3d<bevy_shader_mtoon::MtoonMaterial>>()
+            .insert(bevy::prelude::MeshMaterial3d(replacement));
+    }
 }
 
 #[derive(bevy::prelude::Component)]
@@ -732,6 +831,7 @@ mod preparation_tests {
                     .insert_resource(Capture {
                         image: None,
                         model: Handle::default(),
+                        native: false,
                         result: None,
                         requested: false,
                         ready_frames: 0,

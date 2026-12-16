@@ -1,13 +1,13 @@
 -- source/packaging/tests/resources.luau
 --!strict
 
-local Test = require("../../../libraries/testing/test")
+const Test = require("../../../libraries/testing/test")
 
 --# Modules
 
-local Fs = require("@lune/fs")
-local Serde = require("@lune/serde")
-local Resources = require("../resources")
+const Fs = require("@lune/fs")
+const Serde = require("@lune/serde")
+const Resources = require("../resources")
 
 --# Types
 
@@ -48,6 +48,7 @@ local function preservesBaseline(input: Input): boolean
 			Serde.encode("toml", { resources = { files = input.files, defaults = input.defaults } })
 		)
 
+		-- A valid declaration without defaults must replace the package and leave the defaults empty.
 		if input.valid then
 			Resources.Stage(root, destination)
 			local replacement = decodeManifest("json", Fs.readFile(destination .. "/manifest.json"))
@@ -55,6 +56,7 @@ local function preservesBaseline(input: Input): boolean
 			return
 		end
 
+		-- A rejected declaration must leave both the previous manifest and payload intact.
 		assert(not pcall(Resources.Stage, root, destination), "invalid resource declaration was accepted")
 		assert(Fs.readFile(destination .. "/manifest.json") == expected, "failed replacement changed the baseline")
 		assert(Fs.readFile(destination .. "/idle.vrma") == "baseline fixture", "failed replacement changed the payload")
@@ -66,7 +68,7 @@ end
 
 --# Declaration
 
-local cases: { Test.Case<Input, boolean> } = {}
+const cases: { Test.Case<Input, boolean> } = {}
 table.insert(
 	cases,
 	{
@@ -76,8 +78,8 @@ table.insert(
 	}
 )
 
-local decodeCases: (Serde.Format, string) -> { ResourceCase } = Serde.decode
-local resourceCases = decodeCases("json", Fs.readFile("source/packaging/tests/resource-cases.json"))
+const decodeCases: (Serde.Format, string) -> { ResourceCase } = Serde.decode
+const resourceCases = decodeCases("json", Fs.readFile("source/packaging/tests/resource-cases.json"))
 
 for _, case in resourceCases do
 	table.insert(cases, { Name = case.name, Input = { files = case.files, defaults = case.defaults }, Expected = true })

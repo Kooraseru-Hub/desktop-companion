@@ -14,8 +14,9 @@ use std::{
 };
 
 use contract::{REQUEST_ARGUMENT, Request, Snapshot};
+use tauri::{AppHandle, Manager, RunEvent, WebviewWindowBuilder, WindowEvent};
+#[cfg(not(target_os = "linux"))]
 use tauri::{
-    AppHandle, Manager, RunEvent, WebviewWindowBuilder, WindowEvent,
     image::Image,
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
@@ -25,13 +26,18 @@ const MANAGEMENT_WINDOW: &str = "management";
 
 struct Lifecycle {
     selecting: bool,
+    screenshot_paused: bool,
     quitting: bool,
 }
 
 static LIFECYCLE: Mutex<Lifecycle> = Mutex::new(Lifecycle {
     selecting: false,
+    screenshot_paused: false,
     quitting: false,
 });
+
+#[cfg(target_os = "linux")]
+static PAUSE_PROCESSES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn request_runtime(request: Request) -> Result<Snapshot, String> {
     let path = if let Some(configured) = std::env::var_os("DESKTOP_COMPANION_RUNTIME") {
@@ -53,7 +59,17 @@ fn request_runtime(request: Request) -> Result<Snapshot, String> {
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
     #[cfg(target_os = "linux")]
-    command.env("DESKTOP_COMPANION_MANAGE_RENDERER", "1");
+    {
+        use std::os::unix::process::CommandExt;
+        // Finish an in-flight request before the terminal shutdown acquires the lifecycle lock.
+        command
+            .env("DESKTOP_COMPANION_MANAGE_RENDERER", "1")
+            .env(
+                "DESKTOP_COMPANION_OWNER_PID",
+                std::process::id().to_string(),
+            )
+            .process_group(0);
+    }
     let mut runtime = command
         .arg(REQUEST_ARGUMENT)
         .stdin(Stdio::piped())
@@ -78,21 +94,61 @@ fn request_runtime(request: Request) -> Result<Snapshot, String> {
         });
     }
     written.map_err(|error| error.to_string())?;
-    serde_json::from_slice(&output.stdout)
-        .map_err(|error| format!("Invalid companion runtime response: {error}"))
+    let snapshot: Snapshot = serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("Invalid companion runtime response: {error}"))?;
+    #[cfg(target_os = "linux")]
+    if let Ok(mut processes) = PAUSE_PROCESSES.lock() {
+        *processes = snapshot.pause_processes.clone();
+    }
+    #[cfg(target_os = "linux")]
+    linux_integration::remember_companions(&snapshot);
+    Ok(snapshot)
 }
 
 #[tauri::command]
-async fn management_request(request: Request) -> Result<Snapshot, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+async fn management_request(app: AppHandle, request: Request) -> Result<Snapshot, String> {
+    let changed = !matches!(request, Request::Snapshot);
+    let snapshot = managed_request(move || request_runtime(request)).await?;
+    #[cfg(target_os = "linux")]
+    if changed {
+        plasma::publish_change(&app).await;
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (app, changed);
+    Ok(snapshot)
+}
+
+async fn managed_request<T: Send + 'static>(
+    request: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || {
         let lifecycle = LIFECYCLE.lock().map_err(|error| error.to_string())?;
-        if lifecycle.quitting || lifecycle.selecting {
+        if lifecycle.quitting || lifecycle.selecting || lifecycle.screenshot_paused {
             return Err("The desktop interface is busy".into());
         }
-        request_runtime(request)
+        request()
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[derive(Default)]
+struct EditorDestination(Mutex<Option<String>>);
+
+#[tauri::command]
+fn management_destination(destination: tauri::State<'_, EditorDestination>) -> Option<String> {
+    destination.0.lock().ok()?.take()
+}
+
+#[cfg(target_os = "linux")]
+fn open_destination(app: &AppHandle, destination: String) -> tauri::Result<()> {
+    use tauri::Emitter;
+
+    if let Ok(mut pending) = app.state::<EditorDestination>().0.lock() {
+        *pending = Some(destination);
+    }
+    open_management(app)?;
+    app.emit_to(MANAGEMENT_WINDOW, "management-destination", ())
 }
 
 #[tauri::command]
@@ -128,6 +184,10 @@ fn open_or_report(app: &AppHandle) {
 }
 
 fn quit(app: &AppHandle) {
+    quit_with_code(app, 0);
+}
+
+fn quit_with_code(app: &AppHandle, exit_code: i32) {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let Ok(mut lifecycle) = LIFECYCLE.lock() else {
@@ -145,10 +205,51 @@ fn quit(app: &AppHandle) {
             return;
         }
         drop(lifecycle);
-        app.exit(0);
+        app.exit(exit_code);
     });
 }
 
+fn hide_management(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(MANAGEMENT_WINDOW) {
+        let _ = window.hide();
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn pause_processes() -> Vec<String> {
+    PAUSE_PROCESSES
+        .lock()
+        .map(|list| list.clone())
+        .unwrap_or_default()
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn set_screenshot_paused(paused: bool) {
+    let Ok(mut lifecycle) = LIFECYCLE.lock() else {
+        return;
+    };
+    if lifecycle.quitting || lifecycle.screenshot_paused == paused {
+        return;
+    }
+    if paused {
+        if !lifecycle.selecting
+            && let Err(error) = request_runtime(Request::SetPaused { paused: true })
+        {
+            eprintln!("Pausing companion renderers for screenshot failed: {error}");
+            return;
+        }
+        lifecycle.screenshot_paused = true;
+    } else {
+        lifecycle.screenshot_paused = false;
+        if !lifecycle.selecting
+            && let Err(error) = request_runtime(Request::SetPaused { paused: false })
+        {
+            eprintln!("Restoring companion renderers after screenshot failed: {error}");
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
 fn install_tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open Desktop Companion", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
@@ -160,17 +261,19 @@ fn install_tray(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => open_or_report(app),
-            "hide" => {
-                if let Some(window) = app.get_webview_window(MANAGEMENT_WINDOW) {
-                    let _ = window.hide();
-                }
-            }
+            "hide" => hide_management(app),
             "quit" => quit(app),
             _ => {}
         })
         .build(app)?;
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+mod linux_integration;
+
+#[cfg(target_os = "linux")]
+mod plasma;
 
 #[tauri::command]
 async fn pick_wander_area(
@@ -179,27 +282,10 @@ async fn pick_wander_area(
     #[cfg(target_os = "linux")]
     {
         window.hide().map_err(|error| error.to_string())?;
-        let selection = tauri::async_runtime::spawn_blocking(|| {
-            {
-                let mut lifecycle = LIFECYCLE.lock().map_err(|error| error.to_string())?;
-                if lifecycle.quitting || lifecycle.selecting {
-                    return Err("The desktop interface is busy".into());
-                }
-                request_runtime(Request::Shutdown)?;
-                lifecycle.selecting = true;
-            }
-            let selection = area_picker::pick();
-            let mut lifecycle = LIFECYCLE.lock().map_err(|error| error.to_string())?;
-            lifecycle.selecting = false;
-            if !lifecycle.quitting {
-                request_runtime(Request::Snapshot)?;
-            }
-            selection
-        })
-        .await;
+        let selection = select_wander_area().await;
         window.show().map_err(|error| error.to_string())?;
         let _ = window.set_focus();
-        selection.map_err(|error| error.to_string())?
+        selection
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -209,10 +295,34 @@ async fn pick_wander_area(
 }
 
 #[cfg(target_os = "linux")]
+async fn select_wander_area() -> Result<Option<contract::WanderArea>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        {
+            let mut lifecycle = LIFECYCLE.lock().map_err(|error| error.to_string())?;
+            if lifecycle.quitting || lifecycle.selecting {
+                return Err("The desktop interface is busy".into());
+            }
+            request_runtime(Request::SetPaused { paused: true })?;
+            lifecycle.selecting = true;
+        }
+        let selection = area_picker::pick();
+        let mut lifecycle = LIFECYCLE.lock().map_err(|error| error.to_string())?;
+        lifecycle.selecting = false;
+        if !lifecycle.quitting && !lifecycle.screenshot_paused {
+            request_runtime(Request::SetPaused { paused: false })?;
+        }
+        selection
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[cfg(target_os = "linux")]
 mod area_picker;
 
 fn main() {
     tauri::Builder::default()
+        .manage(EditorDestination::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             open_or_report(app);
@@ -220,6 +330,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             management_request,
             management_palette,
+            management_destination,
             pick_wander_area
         ])
         .on_window_event(|window, event| {
@@ -227,13 +338,31 @@ fn main() {
                 && let WindowEvent::CloseRequested { api, .. } = event
             {
                 api.prevent_close();
+                #[cfg(target_os = "linux")]
+                if linux_integration::tray_available() {
+                    hide_management(window.app_handle());
+                } else {
+                    quit(window.app_handle());
+                }
+                #[cfg(not(target_os = "linux"))]
                 quit(window.app_handle());
             }
         })
         .setup(|app| {
-            open_management(app.handle())?;
-            if let Err(error) = install_tray(app.handle()) {
-                eprintln!("Creating the Desktop Companion tray icon failed: {error}");
+            #[cfg(target_os = "linux")]
+            {
+                let initialized = request_runtime(Request::SetPaused { paused: false })
+                    .is_ok_and(|snapshot| snapshot.language.is_some());
+                linux_integration::watch_signals(app.handle().clone())?;
+                linux_integration::watch_pause_processes();
+                linux_integration::install_tray(app.handle().clone(), !initialized);
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                open_management(app.handle())?;
+                if let Err(error) = install_tray(app.handle()) {
+                    eprintln!("Creating the Desktop Companion tray icon failed: {error}");
+                }
             }
             Ok(())
         })

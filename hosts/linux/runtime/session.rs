@@ -1,14 +1,17 @@
 use super::frame::Frame;
 use super::hit_area::{Rect, Silhouette};
 use super::present::Presenter;
-use crate::app::rendering::Renderer;
+use crate::app::rendering::{HEIGHT, MAX_TARGET_DIMENSION, Renderer, WIDTH};
 use crate::app::{
-    management::{FOOT_PLANT_STATUS, RENDERER_STATUS, active_character},
+    management::{
+        FOOT_PLANT_STATUS, OVERLAY_PAUSED, RENDERER_STATUS, active_character, character_key,
+    },
     navigation::Walk,
     preferences::Store,
 };
 use crate::management::{
-    Behavior, BehaviorProfile, Character, CharacterSettings, DragHitArea, WanderArea,
+    Behavior, BehaviorProfile, Character, CharacterSettings, DragHitArea, HoverBehavior, WanderArea,
+    WanderMode,
 };
 use anyhow::{Context, Result, anyhow, ensure};
 use calloop::{
@@ -103,6 +106,7 @@ impl Host {
                 .map(|character| Store::user().map(|store| ManagedSession::new(character, store)))
                 .transpose()?,
             reload: false,
+            paused: false,
             presenter: None,
             cursor: match super::cursor::Cursor::start() {
                 Ok(c) => Some(c),
@@ -293,7 +297,6 @@ pub(crate) fn validate_wander_area(area: WanderArea) -> Result<()> {
 struct Placement {
     ppm: f32,
     floor: f32,
-    side: f32,
     top: f32,
     width: f32,
     screen: (u32, u32),
@@ -302,8 +305,8 @@ struct Placement {
 impl Placement {
     fn horizontal_limits(&self) -> (f32, f32) {
         (
-            -self.side / self.ppm,
-            (self.screen.0 as f32 - self.width + self.side).max(-self.side) / self.ppm,
+            -self.width * 0.75 / self.ppm,
+            (self.screen.0 as f32 - self.width * 0.25) / self.ppm,
         )
     }
 
@@ -324,32 +327,53 @@ impl Placement {
     ) -> (f32, f32, f32, f32) {
         let (ox, oy) = origin;
         let (width, height) = self.screen;
-        let rect = settings.wander_area.and_then(|area| {
-            let x = i64::from(area.x) - i64::from(ox);
-            let y = i64::from(area.y) - i64::from(oy);
-            (x >= 0
-                && y >= 0
-                && x + i64::from(area.width) <= i64::from(width)
-                && y + i64::from(area.height) <= i64::from(height))
-            .then_some((x as f32, y as f32, area.width as f32, area.height as f32))
-        });
-        let (x, y, w, h) = rect.unwrap_or_else(|| {
-            let w = settings.roaming_width.min(width);
-            let h = settings.roaming_height.min(height);
-            ((width - w) as f32, (height - h) as f32, w as f32, h as f32)
-        });
-        let (min_x, max_x) = self.horizontal_limits();
-        let left = ((x - self.side) / self.ppm).clamp(min_x, max_x);
-        let right = ((x + w - self.width + self.side) / self.ppm).clamp(left, max_x);
-        let bottom = (y + h - height as f32).clamp(self.top_offset(), 0.0);
-        let upper = (y - self.floor - self.top).clamp(self.top_offset(), bottom);
-        (left, right, upper, bottom)
+        match settings.shared.wander_mode {
+            WanderMode::InArea => {
+                let rect = settings.wander_area.and_then(|area| {
+                    let x = i64::from(area.x) - i64::from(ox);
+                    let y = i64::from(area.y) - i64::from(oy);
+                    (x >= 0
+                        && y >= 0
+                        && x + i64::from(area.width) <= i64::from(width)
+                        && y + i64::from(area.height) <= i64::from(height))
+                    .then_some((x as f32, y as f32, area.width as f32, area.height as f32))
+                });
+                let (x, y, w, h) = rect.unwrap_or_else(|| {
+                    let w = settings.roaming_width.min(width);
+                    let h = settings.roaming_height.min(height);
+                    ((width - w) as f32, (height - h) as f32, w as f32, h as f32)
+                });
+                let (min_x, max_x) = self.horizontal_limits();
+                let half = self.width * 0.5;
+                let left = ((x - half) / self.ppm).clamp(min_x, max_x);
+                let right = ((x + w - half) / self.ppm).clamp(left, max_x);
+                let bottom = (y + h - height as f32).clamp(self.top_offset(), 0.0);
+                let upper = (y - self.floor - self.top).clamp(self.top_offset(), bottom);
+                (left, right, upper, bottom)
+            }
+            WanderMode::FullScreen => {
+                let half = self.width * 0.5;
+                (
+                    -half / self.ppm,
+                    (width as f32 - half) / self.ppm,
+                    self.top_offset(),
+                    0.0,
+                )
+            }
+            WanderMode::OffScreen => (
+                -self.width / self.ppm,
+                width as f32 / self.ppm,
+                self.top_offset(),
+                0.0,
+            ),
+        }
     }
 }
 
 struct Drag {
     grab_offset: (f64, f64),
     target: (f32, f32),
+    last_target: (f32, f32),
 }
 
 struct ManagedSession {
@@ -357,6 +381,8 @@ struct ManagedSession {
     store: Store,
     lists: super::playlist::PlaybackLists,
     stance_detected: Option<bool>,
+    audio: Option<crate::app::audio::AudioPlayer>,
+    last_dance_update: u64,
 }
 
 impl ManagedSession {
@@ -372,6 +398,8 @@ impl ManagedSession {
             store,
             lists,
             stance_detected: None,
+            audio: None,
+            last_dance_update: 0,
         }
     }
 
@@ -381,7 +409,8 @@ impl ManagedSession {
             || format!("Rendering {name}"),
             |warning| format!("Rendering {name} · {warning}"),
         );
-        self.store.set(RENDERER_STATUS, &status)
+        self.store
+            .set(&character_key(RENDERER_STATUS, &self.character.id), &status)
     }
 }
 
@@ -390,6 +419,7 @@ struct State {
     selection: crate::app::content::selection::Selection,
     managed: Option<ManagedSession>,
     reload: bool,
+    paused: bool,
     presenter: Option<Presenter>,
     cursor: Option<super::cursor::Cursor>,
     seats: SeatState,
@@ -463,8 +493,17 @@ impl State {
     }
 
     fn refresh_managed(&mut self, qh: &QueueHandle<Self>) -> Result<()> {
+        if let Some(owner) = std::env::var("DESKTOP_COMPANION_OWNER_PID")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            && !std::path::Path::new(&format!("/proc/{owner}")).exists()
+        {
+            self.exit = true;
+            return Ok(());
+        }
         let session = self.managed.as_ref().expect("managed session");
-        let (character, hit_area) = active_character(&session.store)?;
+        self.paused = session.store.get::<bool>(OVERLAY_PAUSED)?.unwrap_or(false);
+        let (character, hit_area) = active_character(&session.store, &session.character.id)?;
         let Some(character) = character else {
             self.reload = true;
             self.exit = true;
@@ -473,6 +512,16 @@ impl State {
         if character.id != session.character.id
             || character.identity.model != session.character.identity.model
             || character.identity.provider != session.character.identity.provider
+        {
+            self.reload = true;
+            self.exit = true;
+            return Ok(());
+        }
+        if character.settings.shared.lighting_technology
+            != session.character.settings.shared.lighting_technology
+            && !self
+                .renderer
+                .set_lighting(character.settings.shared.lighting_technology)
         {
             self.reload = true;
             self.exit = true;
@@ -493,9 +542,15 @@ impl State {
         if idle.is_some() || walk.is_some() {
             session.lists.replace(idle, walk, &session.store);
         }
+        let reset_position = character.position_revision != session.character.position_revision;
         session.character = character;
         if self.frames > 0 && status_changed {
             session.publish_status()?;
+        }
+        if reset_position {
+            self.placed = false;
+            self.drag = None;
+            self.refresh_pointer_cursor();
         }
         if self.frame.as_ref() != Some(&frame) {
             self.apply_frame(Some(frame), qh)?;
@@ -653,12 +708,11 @@ impl State {
     }
 
     fn placement(&self) -> Placement {
-        let height = 560.0 * self.avatar_scale;
-        let width = 480.0 * self.avatar_scale;
+        let height = HEIGHT as f32 * self.avatar_scale;
+        let width = WIDTH as f32 * self.avatar_scale;
         Placement {
             ppm: height / self.renderer.vertical,
             floor: self.size.1 as f32 - height * self.renderer.floor_fraction,
-            side: (width - width * self.renderer.body_width_fraction) * 0.5,
             top: height * (1.0 - self.renderer.floor_fraction),
             width,
             screen: self.size,
@@ -720,6 +774,35 @@ impl State {
         let now = Instant::now();
         let dt = now.duration_since(self.last_update).as_secs_f32();
         self.last_update = now;
+        if self.paused && self.renderer.ready() {
+            let changed = !self.input.is_empty();
+            let region = if changed {
+                Some(Region::new(&self.compositor)?)
+            } else {
+                None
+            };
+            let presenter = self.presenter.as_mut().context("missing GPU presenter")?;
+            if presenter.draw(
+                &self.renderer,
+                [0.0, 0.0, 1.0, 1.0],
+                false,
+                || {
+                    if let Some(region) = region.as_ref() {
+                        layer
+                            .wl_surface()
+                            .set_input_region(Some(region.wl_region()));
+                    }
+                    layer.wl_surface().frame(qh, layer.wl_surface().clone());
+                },
+            )? {
+                if changed {
+                    self.input.clear();
+                    self.refresh_pointer_cursor();
+                }
+                self.frame_ready = false;
+            }
+            return Ok(());
+        }
         // Frame bounds clip the character; they never change her logical size.
         let avatar_scale = self
             .frame
@@ -739,7 +822,7 @@ impl State {
         if let Some(behavior) = self.frame.as_ref().and_then(|f| f.locomotion.clone()) {
             self.walk.configure_behavior(behavior)?;
         }
-        let height = 560.0 * avatar_scale;
+        let height = HEIGHT as f32 * avatar_scale;
         let placement = self.placement();
         let width = placement.width;
         let pixels_per_meter = placement.ppm;
@@ -749,18 +832,21 @@ impl State {
         let bounds = self.managed.as_ref().map(|session| {
             placement.wander_bounds(&session.character.settings, self.output_origin)
         });
+        let needs_placement = !self.placed;
         if let Some((left, right, _, bottom)) = bounds
             && !self.placed
         {
-            let wandering = self.managed.as_ref().is_some_and(|session| {
-                session.character.settings.shared.behavior == Behavior::Roam
-            });
+            let session = self.managed.as_ref().expect("managed placement");
+            let wandering = session.character.settings.shared.behavior == Behavior::Roam;
+            let visible_left = 0.0_f32;
+            let visible_right = ((self.size.0 as f32 - width) / pixels_per_meter).max(visible_left);
+            let place_left = left.max(visible_left);
+            let place_right = right.min(visible_right).max(place_left);
+            let slot = crate::app::management::enabled_slot(&session.store, &session.character.id)?
+                .unwrap_or(if wandering { 0.5 } else { 0.0 });
+            let slot = if !wandering && slot == 0.0 { 0.5 } else { slot };
             self.walk.reposition(
-                if wandering {
-                    (left + right) * 0.5
-                } else {
-                    left
-                },
+                place_left + (place_right - place_left) * slot,
                 drag_bounds.0,
                 drag_bounds.1,
             );
@@ -770,9 +856,37 @@ impl State {
         if !accepts_pointer && self.drag.take().is_some() {
             self.refresh_pointer_cursor();
         }
-        if let Some(drag) = &self.drag {
+        let mut drag_delta = bevy::math::Vec2::ZERO;
+        if let Some(drag) = &mut self.drag {
+            drag_delta = bevy::math::Vec2::new(
+                (drag.target.0 - drag.last_target.0) / pixels_per_meter.max(1.0),
+                (drag.target.1 - drag.last_target.1) / pixels_per_meter.max(1.0),
+            );
+            drag.last_target = drag.target;
+            self.walk.yaw *= (-10.0 * dt).exp();
             self.drop_offset = placement.put(&mut self.walk, drag.target);
         }
+        let drag_gravity = self
+            .frame
+            .as_ref()
+            .and_then(|frame| frame.drag_gravity)
+            .unwrap_or(0.0);
+        let ragdoll_active = {
+            let mut playback = self
+                .renderer
+                .app
+                .world_mut()
+                .resource_mut::<crate::app::animation::Playback>();
+            playback.ragdoll.step(
+                self.drag.is_some(),
+                drag_delta,
+                if self.frames > 0 { dt } else { 0.0 },
+                &mut self.drop_offset,
+                pixels_per_meter,
+                drag_gravity,
+            );
+            playback.ragdoll.is_active()
+        };
         let (start, end, inside) =
             bounds.map_or((0.0, legacy_span, true), |(left, right, upper, bottom)| {
                 let inside = (left..=right).contains(&self.walk.x)
@@ -785,7 +899,25 @@ impl State {
                 .managed
                 .as_ref()
                 .is_none_or(|session| session.character.settings.shared.behavior == Behavior::Roam);
-        if roaming && self.renderer.animated && !self.hovered && self.drag.is_none() {
+        let hover_stops_travel = self.hovered
+            && self.managed.as_ref().is_none_or(|session| {
+                session.character.settings.shared.hover_behavior == HoverBehavior::Stop
+            });
+        let active_dance = self.managed.as_ref().and_then(|session| {
+            let dance = session
+                .store
+                .get::<crate::management::DancePlayback>(crate::app::management::DANCE_PLAYBACK)
+                .ok()
+                .flatten()?;
+            (dance.character_id == session.character.id).then_some(dance)
+        });
+        let dancing = active_dance.is_some();
+        let traveling =
+            roaming && !hover_stops_travel && self.drag.is_none() && !ragdoll_active && !dancing;
+        if dancing && self.drag.is_none() {
+            self.walk.yaw *= (-8.0 * dt).exp();
+        }
+        if traveling && self.renderer.animated {
             let playback = self
                 .renderer
                 .app
@@ -819,8 +951,10 @@ impl State {
             self.walk = Walk::default();
             self.renderer
                 .locomotion(crate::app::animation::Travel::default());
-        } else if !roaming || self.hovered || self.drag.is_some() {
-            self.walk.x = self.walk.x.clamp(drag_bounds.0, drag_bounds.1);
+        } else if !traveling {
+            if self.drag.is_some() {
+                self.walk.x = self.walk.x.clamp(drag_bounds.0, drag_bounds.1);
+            }
             self.renderer.locomotion(crate::app::animation::Travel {
                 x: self.walk.x,
                 yaw: self.walk.yaw,
@@ -829,8 +963,21 @@ impl State {
                 ..Default::default()
             });
         }
+        let dance_hips_x = if dancing {
+            let dance_x = self
+                .renderer
+                .app
+                .world()
+                .resource::<crate::app::animation::Playback>()
+                .dance_hips_x;
+            let followed_x = (self.walk.x + dance_x).clamp(start, end);
+            self.renderer.set_camera_x(followed_x);
+            followed_x
+        } else {
+            self.walk.x
+        };
         self.drop_offset = self.drop_offset.clamp(placement.top_offset(), 0.0);
-        self.position = (self.walk.x * pixels_per_meter, floor + self.drop_offset);
+        self.position = (dance_hips_x * pixels_per_meter, floor + self.drop_offset);
         let scale = self.scale as f32;
         let viewport = [
             self.position.0 * scale,
@@ -872,7 +1019,7 @@ impl State {
                 .resource_mut::<crate::app::animation::look::Look>();
             look.debug = frame.debug_gaze;
             look.track_while_moving = self.managed.is_some();
-            look.enabled = frame.mouse_tracking.unwrap_or(true);
+            look.enabled = frame.mouse_tracking.unwrap_or(true) && self.drag.is_none() && !dancing;
             look.transition_seconds = frame.look_transition.unwrap_or(0.65);
         }
         if let Some(session) = &mut self.managed {
@@ -881,17 +1028,79 @@ impl State {
                 .app
                 .world_mut()
                 .resource_mut::<crate::app::animation::Playback>();
+            playback.dancing = dancing;
+            playback.dance_locks = self.frame.as_ref().map_or([false; 3], |frame| {
+                [frame.dance_lock_x, frame.dance_lock_y, frame.dance_lock_z]
+            });
             playback.plant_pixels_per_meter = pixels_per_meter;
-            if scale_changed || self.drag.is_some() {
+            if scale_changed || needs_placement || self.drag.is_some() || dancing {
                 playback.clear_foot_plants();
             }
-            let traveling = roaming && !self.hovered && self.drag.is_none();
-            session.lists.advance(
-                &mut playback,
-                if self.frames > 0 { dt } else { 0.0 },
-                self.walk.walking(),
-                traveling && self.walk.blend > 0.0,
-            );
+            if let Some(dance) = active_dance {
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as u64);
+                let mut dance_time = if dance.playing {
+                    dance.position_seconds
+                        + (now_ms.saturating_sub(dance.updated_unix_ms)) as f64 / 1000.0
+                } else {
+                    dance.position_seconds
+                };
+                let audio_file =
+                    crate::app::content::motions::audio_path(std::path::Path::new(&dance.clip));
+                if audio_file.is_some() && session.audio.is_none() {
+                    session.audio = crate::app::audio::AudioPlayer::new().ok();
+                }
+                let seek_hint = dance.updated_unix_ms != session.last_dance_update;
+                session.last_dance_update = dance.updated_unix_ms;
+                if let Some(audio) = &mut session.audio {
+                    audio.sync(
+                        audio_file.as_deref(),
+                        dance.playing,
+                        dance_time,
+                        dance.volume,
+                        seek_hint,
+                    );
+                    if dance.playing
+                        && !seek_hint
+                        && let Some(audio_pos) = audio.position()
+                    {
+                        dance_time = audio_pos;
+                    }
+                }
+                if dance_time >= dance.duration_seconds {
+                    let _ = session.store.set(
+                        crate::app::management::DANCE_PLAYBACK,
+                        &Option::<crate::management::DancePlayback>::None,
+                    );
+                    if let Some(audio) = &mut session.audio {
+                        audio.stop();
+                    }
+                    session.lists.advance(
+                        &mut playback,
+                        if self.frames > 0 { dt } else { 0.0 },
+                        self.walk.walking(),
+                        traveling && self.walk.blend > 0.0,
+                    );
+                } else {
+                    session.lists.play_dance(
+                        &mut playback,
+                        &dance.clip,
+                        dance_time as f32,
+                        &session.store,
+                    );
+                }
+            } else {
+                if let Some(audio) = &mut session.audio {
+                    audio.stop();
+                }
+                session.lists.advance(
+                    &mut playback,
+                    if self.frames > 0 { dt } else { 0.0 },
+                    self.walk.walking(),
+                    traveling && self.walk.blend > 0.0,
+                );
+            }
         }
         self.renderer.look_at(point);
         let sample_silhouette =
@@ -899,12 +1108,21 @@ impl State {
         if self.managed.is_some() {
             self.renderer.update_hit_capture(sample_silhouette, now);
         }
+        let target_scale = (avatar_scale * scale)
+            .min(MAX_TARGET_DIMENSION as f32 / WIDTH.max(HEIGHT) as f32);
+        self.renderer.resize_target(
+            (WIDTH as f32 * target_scale).round() as u32,
+            (HEIGHT as f32 * target_scale).round() as u32,
+        )?;
         self.renderer.update(self.started.elapsed().as_secs_f32())?;
         if self.managed.is_some() {
             let (image, failed) = self.renderer.take_hit_capture();
             if !sample_silhouette || failed {
                 self.silhouette = Silhouette::default();
             } else if let Some(image) = image {
+                if std::env::var_os("DC_PMX_TRACE").is_some() {
+                    eprintln!("mask alpha={} pos={:?} dimensions={width}x{height}", image.pixels().map(|p| p[3]).max().unwrap_or(0), self.position);
+                }
                 self.silhouette = Silhouette::from_image(&image);
             }
         }
@@ -920,7 +1138,10 @@ impl State {
                     character_id: session.character.id.clone(),
                     stance_detected,
                 });
-                if let Err(error) = session.store.set(FOOT_PLANT_STATUS, &status) {
+                if let Err(error) = session.store.set(
+                    &character_key(FOOT_PLANT_STATUS, &session.character.id),
+                    &status,
+                ) {
                     eprintln!("Could not publish foot planting status: {error:#}");
                 }
                 session.stance_detected = stance;
@@ -1094,12 +1315,14 @@ impl PointerHandler for State {
                     button: PRIMARY_BUTTON,
                     ..
                 } if self.hovered => {
+                    self.walk.interrupt_for_drag();
                     self.drag = Some(Drag {
                         grab_offset: (
                             x - f64::from(self.position.0),
                             y - f64::from(self.position.1),
                         ),
                         target: self.position,
+                        last_target: self.position,
                     });
                     self.refresh_pointer_cursor();
                 }
@@ -1264,7 +1487,6 @@ mod placement_tests {
         let placement = Placement {
             ppm: 100.0,
             floor: 640.0,
-            side: 30.0,
             top: 40.0,
             width: 200.0,
             screen: (1024, 800),
@@ -1272,6 +1494,7 @@ mod placement_tests {
         let settings: CharacterSettings = serde_json::from_value(serde_json::json!({
             "size": 100, "roamingWidth": 1024, "roamingHeight": 800,
             "footIk": false, "debugIk": false, "debugSkeleton": false, "debugGaze": false,
+            "wanderMode": "inArea",
             "wanderArea": {"x": -900, "y": 100, "width": 350, "height": 350}
         }))
         .unwrap();
@@ -1286,5 +1509,33 @@ mod placement_tests {
         let y = placement.put(&mut walk, (-500.0, -500.0));
         assert_eq!(walk.x, placement.horizontal_limits().0);
         assert_eq!(y, placement.top_offset());
+    }
+
+    #[test]
+    fn full_screen_and_off_screen_modes_reach_and_cross_edges() {
+        let placement = Placement {
+            ppm: 100.0,
+            floor: 640.0,
+            top: 40.0,
+            width: 200.0,
+            screen: (1000, 800),
+        };
+        let full: CharacterSettings = serde_json::from_value(serde_json::json!({
+            "size": 100, "roamingWidth": 1000, "roamingHeight": 800,
+            "footIk": false, "debugIk": false, "debugSkeleton": false, "debugGaze": false,
+            "wanderMode": "fullScreen"
+        }))
+        .unwrap();
+        let (left, right, _, _) = placement.wander_bounds(&full, (0, 0));
+        assert_eq!((left, right), (-1.0, 9.0));
+
+        let off: CharacterSettings = serde_json::from_value(serde_json::json!({
+            "size": 100, "roamingWidth": 1000, "roamingHeight": 800,
+            "footIk": false, "debugIk": false, "debugSkeleton": false, "debugGaze": false,
+            "wanderMode": "offScreen"
+        }))
+        .unwrap();
+        let (left, right, _, _) = placement.wander_bounds(&off, (0, 0));
+        assert_eq!((left, right), (-2.0, 10.0));
     }
 }

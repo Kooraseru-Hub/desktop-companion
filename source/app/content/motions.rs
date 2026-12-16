@@ -18,6 +18,8 @@ pub(crate) struct Manifest {
     pub(crate) display_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) canonical: Option<CanonicalLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) audio: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -44,6 +46,82 @@ pub(crate) fn display_name(path: &Path) -> Option<String> {
             .display_name
             .unwrap_or_else(|| manifest.id.replace(['-', '_'], " ")),
     )
+}
+
+pub(crate) fn duration_seconds(path: &Path) -> Option<f32> {
+    manifest_for_source(path).map(|m| m.duration_seconds)
+}
+
+pub(crate) fn audio_path(path: &Path) -> Option<PathBuf> {
+    if let Some(manifest) = manifest_for_source(path) {
+        let audio = manifest.audio?;
+        let relative = Path::new(&audio);
+        if !matches!(
+            relative.components().next(),
+            Some(std::path::Component::Normal(_))
+        ) || relative.components().count() != 1
+        {
+            return None;
+        }
+        let resolved = path.parent()?.join(relative);
+        return resolved.is_file().then_some(resolved);
+    }
+    find_sibling_audio(path)
+}
+
+pub(crate) fn set_audio(motion_source: &Path, audio_source: Option<&Path>) -> Result<()> {
+    let folder = motion_source
+        .parent()
+        .context("Missing motion library folder")?;
+    let manifest_file = folder.join("manifest.json");
+    let mut manifest = manifest_for_source(motion_source)
+        .context("Animation manifest is missing or invalid")?;
+    if let Some(old) = manifest.audio.take() {
+        let old_path = folder.join(&old);
+        if old_path.is_file() {
+            let _ = std::fs::remove_file(old_path);
+        }
+    }
+    if let Some(src) = audio_source {
+        let ext = src
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .filter(|ext| matches!(ext.as_str(), "wav" | "mp3" | "ogg" | "flac"))
+            .context("Unsupported audio format (use .wav, .mp3, .ogg, or .flac)")?;
+        let filename = format!("audio.{ext}");
+        std::fs::copy(src, folder.join(&filename)).context("Copying audio file")?;
+        manifest.audio = Some(filename);
+    }
+    let json = serde_json::to_vec_pretty(&manifest)?;
+    std::fs::write(folder.join("manifest.json.tmp"), json)?;
+    std::fs::rename(folder.join("manifest.json.tmp"), manifest_file)?;
+    Ok(())
+}
+
+fn find_sibling_audio(motion_source: &Path) -> Option<PathBuf> {
+    let dir = motion_source.parent()?;
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut candidates: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|ext| {
+                        matches!(
+                            ext.to_ascii_lowercase().as_str(),
+                            "wav" | "mp3" | "ogg" | "flac"
+                        )
+                    })
+                && std::fs::metadata(path)
+                    .is_ok_and(|meta| meta.len() <= 128 * 1024 * 1024)
+        })
+        .collect();
+    candidates.sort();
+    candidates.into_iter().next()
 }
 
 pub(crate) fn linked_canonical(
@@ -235,11 +313,11 @@ pub(crate) fn decode(path: &Path, bytes: &[u8]) -> Result<Clip> {
         Some("unitypackage") => bail!(
             "Unity package import is not implemented: archive assets, GUID links and avatar dependencies must be resolved before evaluating clips"
         ),
-        Some("vmd" | "vpd") => bail!(
-            "MMD motion recognized by extension: bone mapping, interpolation and MMD constraints are not implemented"
+        Some("vpd") => bail!(
+            "MMD pose (.vpd) import is not implemented yet; .vmd motion files are supported"
         ),
         _ => bail!(
-            "unsupported animation format; currently playable: .vrma (Unity and MMD adapters are pending)"
+            "unsupported animation format; currently playable: .vrma, .vmd"
         ),
     }
 }
@@ -272,17 +350,29 @@ pub(crate) fn import_at(root: &Path, source: &Path, id: &str) -> Result<Manifest
         let compiled = Motion::compile(name.clone(), &clip, None)?.encode()?;
         (clip, Some(compiled))
     };
+    let is_vmd = source
+        .extension()
+        .is_some_and(|value| value.eq_ignore_ascii_case("vmd"));
+    let sibling_audio = find_sibling_audio(source);
+    let audio_filename = sibling_audio.as_ref().and_then(|audio| {
+        let ext = audio.extension()?.to_str()?.to_ascii_lowercase();
+        Some(format!("audio.{ext}"))
+    });
     let manifest = Manifest {
         version: 1,
         id: id.to_owned(),
         source: if canonical_input {
             "source.dcmotion"
+        } else if is_vmd {
+            "source.vmd"
         } else {
             "source.vrma"
         }
         .into(),
         format: if canonical_input {
             "dcmotion-1"
+        } else if is_vmd {
+            "vmd-2.0"
         } else {
             "vrma-1.0"
         }
@@ -295,6 +385,7 @@ pub(crate) fn import_at(root: &Path, source: &Path, id: &str) -> Result<Manifest
             source_sha256: format!("{:x}", Sha256::digest(&bytes)),
             canonical_sha256: format!("{:x}", Sha256::digest(compiled)),
         }),
+        audio: audio_filename.clone(),
     };
     std::fs::create_dir_all(root)?;
     let destination = root.join(id);
@@ -305,6 +396,9 @@ pub(crate) fn import_at(root: &Path, source: &Path, id: &str) -> Result<Manifest
         std::fs::write(destination.join(&manifest.source), bytes)?;
         if let Some(compiled) = compiled {
             std::fs::write(destination.join("compiled.dcmotion"), compiled)?;
+        }
+        if let (Some(audio_src), Some(audio_dst)) = (&sibling_audio, &audio_filename) {
+            std::fs::copy(audio_src, destination.join(audio_dst))?;
         }
         let json = serde_json::to_vec_pretty(&manifest)?;
         std::fs::write(destination.join("manifest.json.tmp"), json)?;

@@ -5,6 +5,8 @@ pub(crate) mod ik;
 pub(crate) mod look;
 pub(crate) mod mate;
 mod plant;
+pub(crate) mod ragdoll;
+pub(crate) mod vmd;
 
 pub(crate) use crate::app::clip::Clip;
 use crate::app::clip::PoseValue;
@@ -21,11 +23,15 @@ struct Joint {
     world: Mat4,
     dynamics: PoseDynamics,
 }
+#[derive(Resource)]
+pub(crate) struct CalibrateArms;
+
 struct Rig {
     joints: HashMap<Bone, Joint>,
     hips_height: f32,
     feet: [Vec3; 2],
     max_error: f32,
+    arm_calibration: [Quat; 2],
 }
 /// Bevy resource owning clip selection, rig binding and pose-correction state.
 /// Native hosts supply timing and travel; providers supply authored poses.
@@ -54,6 +60,10 @@ pub(crate) struct Playback {
     ik_weight: f32,
     ik_velocity: f32,
     pub(crate) travel: Option<Travel>,
+    pub(crate) ragdoll: ragdoll::Ragdoll,
+    pub(crate) dancing: bool,
+    pub(crate) dance_locks: [bool; 3],
+    pub(crate) dance_hips_x: f32,
 }
 impl Playback {
     /// Returns the active provider or fallback walking period in seconds.
@@ -154,6 +164,10 @@ impl Playback {
             ik_weight: if foot_ik { 1.0 } else { 0.0 },
             ik_velocity: 0.0,
             travel: None,
+            ragdoll: ragdoll::Ragdoll::default(),
+            dancing: false,
+            dance_locks: [false; 3],
+            dance_hips_x: 0.0,
         }
     }
 }
@@ -224,11 +238,33 @@ pub(crate) fn animate(world: &mut World) {
                 joints.len(),
                 playback.foot_ik
             );
+            let mut arm_calibration = [Quat::IDENTITY; 2];
+            if world.contains_resource::<CalibrateArms>() {
+                for (index, (upper, lower)) in [
+                    (Bone::LeftUpperArm, Bone::LeftLowerArm),
+                    (Bone::RightUpperArm, Bone::RightLowerArm),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if let (Some(upper), Some(lower)) = (joints.get(&upper), joints.get(&lower)) {
+                        let direction =
+                            lower.world.w_axis.truncate() - upper.world.w_axis.truncate();
+                        if let Some(from) = direction.try_normalize()
+                            && from.x.abs() > 0.5
+                        {
+                            arm_calibration[index] =
+                                Quat::from_rotation_arc(from, Vec3::X * from.x.signum());
+                        }
+                    }
+                }
+            }
             playback.rig = Some(Rig {
                 joints,
                 hips_height: position.y,
                 feet,
                 max_error: 0.0,
+                arm_calibration,
             });
         }
         if let Some(walk) = playback.managed_walk.clone()
@@ -302,7 +338,11 @@ pub(crate) fn animate(world: &mut World) {
         let dt = (playback.seconds - playback.last).clamp(0.0, 0.1);
         playback.last = playback.seconds;
         // Fade correction strength with continuous velocity when IK is toggled.
-        let goal = if playback.foot_ik { 1.0 } else { 0.0 };
+        let goal = if playback.foot_ik && !playback.ragdoll.is_active() && !playback.dancing {
+            1.0
+        } else {
+            0.0
+        };
         let offset = playback.ik_weight - goal;
         let change = (playback.ik_velocity + 18.0 * offset) * dt;
         let decay = (-18.0 * dt).exp();
@@ -312,12 +352,16 @@ pub(crate) fn animate(world: &mut World) {
         let foot_ik = ik_weight > 0.0001;
         let native_reference = playback.reference.is_some();
         let live = playback.live.is_some();
+        let dancing = playback.dancing;
+        let dance_locks = playback.dance_locks;
         let pixel_scale = playback.plant_pixels_per_meter;
         let Playback {
             rig,
             contacts,
             plants,
             plant_metrics,
+            ragdoll,
+            dance_hips_x: out_dance_hips_x,
             ..
         } = &mut *playback;
         let rig = rig.as_mut().expect("initialized rig");
@@ -340,6 +384,7 @@ pub(crate) fn animate(world: &mut World) {
         } else {
             Quat::from_rotation_y(travel.yaw)
         };
+        let mut dance_hips_x = 0.0;
         if let Some(hips) = rig.joints.get(&Bone::Hips) {
             let parent = parent_matrix(world, hips.entity);
             let (_, rotation, mut position) =
@@ -350,8 +395,21 @@ pub(crate) fn animate(world: &mut World) {
                 .iter()
                 .map(|bone| self::position(world, rig.joints[bone].entity).y)
                 .fold(f32::INFINITY, f32::min);
-            if !native_reference && !live {
+            if !native_reference && !live && !dancing {
                 position.y += rig.feet[0].y.min(rig.feet[1].y) - lowest;
+            }
+            if dancing {
+                let rest_world_hips = hips.world.w_axis.truncate();
+                if dance_locks[0] {
+                    position.x = rest_world_hips.x;
+                }
+                if dance_locks[1] {
+                    position.y = rest_world_hips.y;
+                }
+                if dance_locks[2] {
+                    position.z = rest_world_hips.z;
+                }
+                dance_hips_x = position.x - rest_world_hips.x;
             }
             let (_, parent_rotation, _) = parent.to_scale_rotation_translation();
             if let Some(mut local) = world.get_mut::<Transform>(hips.entity) {
@@ -361,6 +419,7 @@ pub(crate) fn animate(world: &mut World) {
                 local.rotation = (parent_rotation.inverse() * facing * rotation).normalize();
             }
         }
+        *out_dance_hips_x = dance_hips_x;
         // IK is a correction of the already-sampled pose, never a gait source.
         // Ground correction keeps authored X/Z and lifted feet. Rest-pose foot
         // locks would force every idle gesture into the same stance.
@@ -488,6 +547,7 @@ pub(crate) fn animate(world: &mut World) {
                 rig.max_error = rig.max_error.max(max_error);
             }
         }
+        ragdoll::apply(ragdoll, world, rig, facing);
         playback.legs = debug_legs;
     });
 }
@@ -529,6 +589,19 @@ fn sample(clip: &Clip, seconds: f32, rig: &Rig) -> HashMap<Bone, Transform> {
         match track.sample(seconds) {
             PoseValue::Rotation(normalized) => {
                 let (_, rest_world, _) = joint.world.to_scale_rotation_translation();
+                let normalized = match track.bone {
+                    Bone::LeftUpperArm => normalized * rig.arm_calibration[0],
+                    Bone::RightUpperArm => normalized * rig.arm_calibration[1],
+                    Bone::LeftLowerArm | Bone::LeftHand => {
+                        let c = rig.arm_calibration[0];
+                        c.inverse() * normalized * c
+                    }
+                    Bone::RightLowerArm | Bone::RightHand => {
+                        let c = rig.arm_calibration[1];
+                        c.inverse() * normalized * c
+                    }
+                    _ => normalized,
+                };
                 local.rotation = retarget(joint.rest.rotation, rest_world, normalized);
             }
             PoseValue::Hips(source) => {
@@ -542,7 +615,7 @@ fn sample(clip: &Clip, seconds: f32, rig: &Rig) -> HashMap<Bone, Transform> {
     pose
 }
 
-fn rotate_towards(world: &mut World, entity: Entity, from: Vec3, to: Vec3) {
+pub(super) fn rotate_towards(world: &mut World, entity: Entity, from: Vec3, to: Vec3) {
     let (Some(from), Some(to)) = (from.try_normalize(), to.try_normalize()) else {
         return;
     };
@@ -676,6 +749,7 @@ mod tests {
             hips_height: 1.0,
             feet: [Vec3::new(-0.1, 0.0, 0.0), Vec3::new(0.1, 0.0, 0.0)],
             max_error: 0.0,
+            arm_calibration: [Quat::IDENTITY; 2],
         });
         world.insert_resource(playback);
         for direction in [-1.0, 1.0] {
@@ -979,6 +1053,64 @@ mod dynamics_tests {
         assert!(
             follower.linear.dot(velocity) > 0.0,
             "reversing a target must not instantly reverse joint velocity"
+        );
+    }
+
+    #[test]
+    fn arm_calibration_aligns_a_pose_forearms_with_t_pose_target() {
+        let a_angle = -40.0_f32.to_radians();
+        let a_rot = Quat::from_rotation_z(a_angle);
+        let from_a_dir = a_rot * Vec3::X;
+        let cal_l = Quat::from_rotation_arc(from_a_dir, Vec3::X);
+
+        let mut world = World::new();
+        let upper = world.spawn(Transform::IDENTITY).id();
+        let lower = world.spawn(Transform::IDENTITY).id();
+        let make_joint = |entity| Joint {
+            entity,
+            rest: Transform::IDENTITY,
+            world: Mat4::IDENTITY,
+            dynamics: PoseDynamics::new(Transform::IDENTITY),
+        };
+        let rig = Rig {
+            joints: [
+                (Bone::LeftUpperArm, make_joint(upper)),
+                (Bone::LeftLowerArm, make_joint(lower)),
+            ]
+            .into_iter()
+            .collect(),
+            hips_height: 1.0,
+            feet: [Vec3::ZERO; 2],
+            max_error: 0.0,
+            arm_calibration: [cal_l, Quat::IDENTITY],
+        };
+
+        // T-pose target: upper arm hangs down -75 deg, forearm folds +120 deg upward.
+        let t_upper = Quat::from_rotation_z(-75.0_f32.to_radians());
+        let t_lower = Quat::from_rotation_y(-120.0_f32.to_radians());
+        let clip = crate::app::clip::Clip::from_sampled_tracks(
+            1.0,
+            vec![0.0, 1.0],
+            vec![
+                crate::app::clip::SampledTrack::Rotation {
+                    bone: Bone::LeftUpperArm,
+                    rotations: vec![t_upper.to_array(), t_upper.to_array()],
+                },
+                crate::app::clip::SampledTrack::Rotation {
+                    bone: Bone::LeftLowerArm,
+                    rotations: vec![t_lower.to_array(), t_lower.to_array()],
+                },
+            ],
+        );
+
+        let pose = sample(&clip, 0.0, &rig);
+        let a_upper = pose[&Bone::LeftUpperArm].rotation;
+        let a_lower = pose[&Bone::LeftLowerArm].rotation;
+        let forearm_dir_t_pose = (t_upper * t_lower) * Vec3::X;
+        let forearm_dir_a_pose = (a_upper * a_lower) * from_a_dir;
+        assert!(
+            forearm_dir_t_pose.angle_between(forearm_dir_a_pose) < 1e-4,
+            "A-pose forearm direction {forearm_dir_a_pose:?} diverged from T-pose {forearm_dir_t_pose:?}"
         );
     }
 }

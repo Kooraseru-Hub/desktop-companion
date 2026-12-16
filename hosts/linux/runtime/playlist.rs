@@ -88,6 +88,7 @@ pub(super) struct PlaybackLists {
     idle_clip: Arc<Clip>,
     idle_time: f32,
     was_walking: bool,
+    dance_clip: Option<(String, Arc<Clip>)>,
     pub(super) warning: Option<String>,
     idle_warnings: Vec<String>,
     walk_warnings: Vec<String>,
@@ -116,6 +117,7 @@ impl PlaybackLists {
             idle_clip,
             idle_time: 0.0,
             was_walking: false,
+            dance_clip: None,
             warning: None,
             idle_warnings,
             walk_warnings,
@@ -180,6 +182,32 @@ impl PlaybackLists {
             }
         }
         playback.managed_idle = Some((Arc::clone(&self.idle_clip), self.idle_time));
+    }
+
+    pub(super) fn play_dance(
+        &mut self,
+        playback: &mut Playback,
+        clip_path: &str,
+        time: f32,
+        store: &Store,
+    ) -> bool {
+        let loaded = if let Some((cached_path, clip)) = &self.dance_clip
+            && cached_path == clip_path
+        {
+            Some(Arc::clone(clip))
+        } else if let Ok(clip) = providers::motion_asset(Path::new(clip_path), store) {
+            let arc = Arc::new(clip);
+            self.dance_clip = Some((clip_path.to_owned(), Arc::clone(&arc)));
+            Some(arc)
+        } else {
+            None
+        };
+        let Some(clip) = loaded else {
+            return false;
+        };
+        let clamped = time.clamp(0.0, clip.duration);
+        playback.managed_idle = Some((Arc::clone(&clip), clamped));
+        time < clip.duration
     }
 }
 

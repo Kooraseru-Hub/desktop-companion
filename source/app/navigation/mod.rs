@@ -169,6 +169,14 @@ impl Walk {
         self.blend = 0.0;
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn interrupt_for_drag(&mut self) {
+        self.moving = false;
+        self.blend = 0.0;
+        self.yaw_velocity = 0.0;
+        self.phase = Phase::Idle(self.behavior.idle_min);
+    }
+
     /// Advances roaming within the supplied horizontal span using elapsed seconds.
     pub(crate) fn advance(&mut self, dt: f32, span: f32) {
         let dt = dt.clamp(0.0, 0.1);

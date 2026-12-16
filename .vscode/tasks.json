@@ -30,10 +30,33 @@
       "problemMatcher": []
     },
     {
-      "label": "Desktop: Tauri",
-      "type": "npm",
-      "script": "desktop",
-      "path": "source/frontend",
+      "label": "Desktop: Build",
+      "type": "process",
+      "command": "bash",
+      "args": [
+        "-c",
+        "set -e\nnpm --prefix source/frontend run build\ncargo build --locked --release --manifest-path source/cargo/Cargo.toml --target-dir build/temp/cargo --bin desktop-companion\nif [[ \"$(uname -s)\" == Linux ]]; then\n  cmake -S hosts/linux/runtime/plasma -B build/temp/cmake/plasma -DCOMPANION_WORKBENCH=ON\n  cmake --build build/temp/cmake/plasma --target companion-cursor companionbackend\n  install -m755 build/temp/cmake/plasma/companion-cursor build/temp/cargo/release/companion-cursor\nfi\nif [[ -n \"$PKG_CONFIG_PATH\" ]]; then PKG_CONFIG_PATH=\":$PKG_CONFIG_PATH\"; fi\nexport PKG_CONFIG_PATH=\"$PWD/build/management-sysroot/usr/lib/pkgconfig$PKG_CONFIG_PATH\"\ncargo build --locked --manifest-path source/desktop/Cargo.toml --features custom-protocol --target-dir build/temp/management"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Desktop: Run",
+      "type": "process",
+      "command": "bash",
+      "args": [
+        "-c",
+        "if [[ \"$(uname -s)\" == Linux ]]; then exec bash hosts/linux/runtime/plasma/run-workbench.sh --sync-widget; fi\nif [[ -x build/open-desktop-companion ]]; then exec ./build/open-desktop-companion; fi\nif [[ ! -v DESKTOP_COMPANION_RUNTIME ]]; then export DESKTOP_COMPANION_RUNTIME=\"$PWD/build/temp/cargo/release/desktop-companion\"; fi\nexec ./build/temp/management/debug/desktop-companion-management"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
       "problemMatcher": []
     }
   ]

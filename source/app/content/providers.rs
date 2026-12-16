@@ -51,6 +51,7 @@ struct Registration {
     descriptor: Descriptor,
     name: &'static str,
     capabilities: &'static [&'static str],
+    authorized_permissions: &'static [&'static str],
     live: Option<LiveMotionFactory>,
     model_extensions: &'static [&'static str],
     motion_extensions: &'static [&'static str],
@@ -91,7 +92,10 @@ impl Registration {
             "unavailable required capability"
         );
         ensure!(
-            self.descriptor.permissions.is_empty(),
+            self.descriptor
+                .permissions
+                .iter()
+                .all(|permission| self.authorized_permissions.contains(&permission.as_str())),
             "plugin permission is not authorized"
         );
         ensure!(
@@ -101,8 +105,16 @@ impl Registration {
             "registration has no file types"
         );
         ensure!(
-            self.model.is_some() == self.capabilities.contains(&"model.import.vrm")
-                && self.motion.is_some() == self.capabilities.contains(&"motion.import.vrma")
+            self.model.is_some()
+                == self
+                    .capabilities
+                    .iter()
+                    .any(|capability| capability.starts_with("model.import."))
+                && self.motion.is_some()
+                    == self
+                        .capabilities
+                        .iter()
+                        .any(|capability| capability.starts_with("motion.import."))
                 && self.decoder.is_some() == self.capabilities.contains(&"animation.decode.unity"),
             "registration does not implement its declared API"
         );
@@ -120,6 +132,7 @@ fn registrations() -> Result<Vec<Registration>> {
             ))?,
             name: "vrm",
             capabilities: &["model.import.vrm", "motion.import.vrma"],
+            authorized_permissions: &["filesystem.read"],
             live: None,
             model_extensions: &["vrm"],
             motion_extensions: &["vrma"],
@@ -134,6 +147,7 @@ fn registrations() -> Result<Vec<Registration>> {
             ))?,
             name: "unity",
             capabilities: &["animation.decode.unity", "motion.evaluate.humanoid"],
+            authorized_permissions: &[],
             live: Some(|path, rig| Ok(Box::new(companion_unity::worker::Player::bind(path, rig)?))),
             model_extensions: &[],
             motion_extensions: &[],
@@ -141,6 +155,22 @@ fn registrations() -> Result<Vec<Registration>> {
             model: None,
             motion: None,
             decoder: Some(|bytes, limits| companion_unity::Unity.decode(bytes, limits)),
+        },
+        #[cfg(target_os = "linux")]
+        Registration {
+            descriptor: serde_json::from_str(include_str!(
+                "../../../plugins/built-in/pmx/plugin.json"
+            ))?,
+            name: "pmx",
+            capabilities: &["model.import.pmx", "motion.import.vmd", "lighting.pbr"],
+            authorized_permissions: &["filesystem.read", "process.sandbox"],
+            live: None,
+            model_extensions: &["pmx"],
+            motion_extensions: &["vmd"],
+            source_extensions: &[],
+            model: Some(crate::app::rendering::native_model::inspect),
+            motion: Some(crate::app::animation::vmd::decode),
+            decoder: None,
         },
     ];
     let mut identifiers = HashSet::new();
@@ -289,10 +319,24 @@ pub(crate) fn file_catalog(
                     .iter()
                     .map(|value| (*value).into())
                     .chain(
-                        (kind == Kind::Motion && extensions.contains(&"vrma"))
+                        (kind == Kind::Motion
+                            && entry
+                                .capabilities
+                                .iter()
+                                .any(|capability| capability.starts_with("motion.import.")))
                             .then(|| "dcmotion".into()),
                     )
                     .collect(),
+                lighting_technologies: if kind == Kind::Model {
+                    use crate::management::LightingTechnology::*;
+                    if entry.capabilities.contains(&"lighting.pbr") {
+                        vec![Auto, Mtoon, Pbr, Unlit]
+                    } else {
+                        vec![Auto, Mtoon, Unlit]
+                    }
+                } else {
+                    Vec::new()
+                },
             });
         }
     }
@@ -396,6 +440,9 @@ pub(crate) fn validate_model_import(
 /// # Errors
 /// Reports missing support or invalid model contents.
 pub(crate) fn model(path: &Path) -> Result<Model> {
+    if virtual_character_asset::Encoding::from_path(path).is_ok() {
+        return crate::app::rendering::native_model::inspect(path);
+    }
     let registration = if let Some(registration) = select_from(path, Kind::Model, registrations()?)?
     {
         registration
@@ -446,6 +493,9 @@ pub(crate) fn model_requirement(
     store: &crate::app::preferences::Store,
 ) -> Result<Option<crate::app::content::selection::Failure>> {
     use crate::app::content::selection::{Failure, FailureKind};
+    if virtual_character_asset::Encoding::from_path(path).is_ok() {
+        return Ok(None);
+    }
     let registration = if let Some(registration) = select_from(path, Kind::Model, registrations()?)?
     {
         Some(registration)
@@ -499,7 +549,10 @@ mod tests {
     #[test]
     fn bundled_providers_match_host_interfaces() -> Result<()> {
         let descriptors = descriptors()?;
-        assert_eq!(descriptors.len(), 2);
+        assert_eq!(
+            descriptors.len(),
+            if cfg!(target_os = "linux") { 3 } else { 2 }
+        );
         assert_eq!(
             descriptors[0].provides,
             ["model.import.vrm", "motion.import.vrma"]

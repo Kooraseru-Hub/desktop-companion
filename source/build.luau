@@ -5,10 +5,10 @@ local Build = {}
 
 --# Modules
 
-local Process = require("@lune/process")
-local Hosts = require("@registry/hosts")
-local PreflightChecks = require("../libraries/testing/preflight-checks")
-local Registrations = require("../libraries/testing/registrations")
+const Process = require("@lune/process")
+const Hosts = require("@registry/hosts")
+const PreflightChecks = require("../libraries/testing/preflight-checks")
+const Registrations = require("../libraries/testing/registrations")
 
 --# Helpers
 
@@ -65,6 +65,7 @@ function Build.Run(arguments: { string }?)
 	)
 	local host, specification = resolve(target)
 
+	-- Toolchain preparation exits before packaging checks and the host build.
 	if arguments and #arguments > 0 then
 		assert(#arguments == 1 and arguments[1] == "--toolchain", "unexpected project build arguments")
 		local prepare = assert(host.Toolchain, "selected host does not expose toolchain preparation")
@@ -72,6 +73,7 @@ function Build.Run(arguments: { string }?)
 		return
 	end
 
+	-- Verify packaging inputs before the host produces build artifacts.
 	for _, check in Registrations.Read("source/packaging/tests") do
 		check.Run()
 	end

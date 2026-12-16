@@ -2,9 +2,10 @@ import { ChevronRight, Clapperboard, Ellipsis, Lock, Plus, Trash2 } from "lucide
 import { useState, type ComponentProps } from "react";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
+import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { bundledClips } from "@/runtime/client";
-import type { CharacterSettings as Settings, ManagedCharacter, ManagementClient, ModelProvider, Overrides, Playlist, SharedSettings } from "@/runtime/client";
+import type { CharacterSettings as Settings, LightingTechnology, ManagedCharacter, ManagementClient, ModelProvider, Overrides, Playlist, SharedSettings, WanderMode } from "@/runtime/client";
 
 const row = "flex min-h-9 items-center justify-between gap-2 border-b border-border px-3 py-1";
 const heading = "panel-section-label";
@@ -75,17 +76,19 @@ function clipName(path: string, bundled?: { id: string; name: string }) {
   if (bundled?.id === path) return bundled.name;
   const parts = path.split(/[/\\]/);
   const file = parts.at(-1);
-  if (file === "source.vrma" && parts.length > 1) return parts.at(-2)?.replace(/[-_]+/g, " ") ?? file;
-  return (file ?? path).replace(/\.(?:vrma|dcmotion)$/i, "");
+  if ((file === "source.vrma" || file === "source.vmd") && parts.length > 1) return parts.at(-2)?.replace(/[-_]+/g, " ") ?? file;
+  return (file ?? path).replace(/\.(?:vrma|vmd|dcmotion)$/i, "");
 }
 
-export function CharacterSettings({ character, onSettings, onEnabled, openBehavior, openAnimations, openRig, openDebug, openDetails }: {
+export function CharacterSettings({ character, onSettings, onEnabled, openBehavior, openAnimations, openDance, openBeta, onResetPosition, openDebug, openDetails }: {
   character: ManagedCharacter;
   onSettings: (changes: Partial<Settings>) => void;
   onEnabled: (enabled: boolean) => void;
   openBehavior: () => void;
   openAnimations: () => void;
-  openRig: () => void;
+  openDance: () => void;
+  openBeta: () => void;
+  onResetPosition: () => void;
   openDebug: () => void;
   openDetails: () => void;
 }) {
@@ -96,8 +99,14 @@ export function CharacterSettings({ character, onSettings, onEnabled, openBehavi
       <h2 className={heading}>Character</h2>
       <NavigationRow label="Behavior" onClick={openBehavior} />
       <NavigationRow label="Animations" onClick={openAnimations} />
-      <NavigationRow label="Rig & IK" onClick={openRig} />
+      <NavigationRow label="Dance Player" onClick={openDance} />
+      <NavigationRow label="Beta features" onClick={openBeta} />
       <h2 className={heading}>Tools</h2>
+      <div className={row}>
+        <Button type="button" variant="outline" disabled={!character.enabled} onClick={onResetPosition}>
+          Reset position
+        </Button>
+      </div>
       <NavigationRow label="Debug" onClick={openDebug} />
       <NavigationRow label="Character details" onClick={openDetails} />
     </>
@@ -112,28 +121,18 @@ function NavigationRow({ label, onClick }: { label: string; onClick: () => void 
   );
 }
 
-export function CharacterBehavior({ settings, onSettings, pickWanderArea, overrides, onReset }: {
-  settings: SharedSettings & Pick<Partial<Settings>, "wanderArea">;
+const lightingLabels: Record<LightingTechnology, string> = {
+  auto: "Model default",
+  mtoon: "MToon (Cel-shaded)",
+  pbr: "Standard PBR",
+  unlit: "Unlit (Flat)",
+};
+
+export function CharacterBehavior({ settings, onSettings, lightingOptions, overrides, onReset }: {
+  settings: SharedSettings;
   onSettings: (changes: Partial<Settings>) => void;
-  pickWanderArea?: ManagementClient["pickWanderArea"];
+  lightingOptions?: LightingTechnology[];
 } & Inheritance) {
-  const [selecting, setSelecting] = useState(false);
-  const [selectionError, setSelectionError] = useState("");
-
-  async function chooseArea() {
-    if (!pickWanderArea || selecting) return;
-    setSelecting(true);
-    setSelectionError("");
-    try {
-      const area = await pickWanderArea();
-      if (area) onSettings({ wanderArea: area });
-    } catch (error) {
-      setSelectionError(String(error));
-    } finally {
-      setSelecting(false);
-    }
-  }
-
   return (
     <>
       <h2 className={heading}>Behavior style</h2>
@@ -157,47 +156,37 @@ export function CharacterBehavior({ settings, onSettings, pickWanderArea, overri
           ? "Wanders less often and lets clicks pass through."
           : settings.behaviorProfile === "stationary"
             ? "Stays in place by default. You can still drag the character."
-            : "Hover to pause wandering. Drag to reposition."}
+            : "Drag to reposition the character."}
       </p>
-      <h2 className={heading}>Movement</h2>
+      <h2 className={heading}>Interactions</h2>
       <div className={row}>
-        Travel pattern
-        <Select<Settings["behavior"]>
-          label="Travel pattern"
-          value={settings.behavior}
-          onChange={(behavior) => onSettings({ behavior })}
+        While hovering
+        <Select<Settings["hoverBehavior"]>
+          label="While hovering"
+          value={settings.hoverBehavior}
+          onChange={(hoverBehavior) => onSettings({ hoverBehavior })}
           className="w-32"
-          options={[{ value: "idle", label: "Stay still" }, { value: "roam", label: "Wander" }]}
+          options={[{ value: "stop", label: "Stop" }, { value: "ignore", label: "Ignore" }]}
         />
       </div>
-      <DefaultStatus setting="behavior" overrides={overrides} onReset={onReset} />
-      {overrides && (
-        <>
-          <h2 className={heading}>Desktop area (logical pixels)</h2>
-          <div className={row}>
-            <span>{settings.wanderArea
-              ? `${settings.wanderArea.width} × ${settings.wanderArea.height}`
-              : "Default area"}</span>
-            <div className="flex gap-1">
-              <Button type="button" variant="outline" disabled={selecting || !pickWanderArea}
-                onClick={() => void chooseArea()}>{selecting ? "Selecting…" : "Choose area…"}</Button>
-              {settings.wanderArea && <Button type="button" variant="ghost" disabled={selecting}
-                onClick={() => onSettings({ wanderArea: null })}>Reset area</Button>}
-            </div>
-          </div>
-          {!pickWanderArea && <p className={`${row} text-xs text-muted-foreground`}>Desktop area selection is unavailable on this host.</p>}
-          {selectionError && <p role="alert" className={row}>{selectionError}</p>}
-        </>
-      )}
-      {settings.behavior === "roam" && (<>
-        <NumberRow label="Travel speed (px/s)" value={settings.roamingSpeed} min={1} max={2000} onChange={(roamingSpeed) => onSettings({ roamingSpeed })} />
-        <DefaultStatus setting="roamingSpeed" overrides={overrides} onReset={onReset} />
-      </>)}
-      <h2 className={heading}>Interactions</h2>
+      <DefaultStatus setting="hoverBehavior" overrides={overrides} onReset={onReset} />
       <ToggleRow label="Look toward cursor" checked={settings.followCursor} onCheckedChange={(followCursor) => onSettings({ followCursor })} />
       <DefaultStatus setting="followCursor" overrides={overrides} onReset={onReset} />
       <NumberRow label="Look transition (s)" value={settings.lookTransition} min={0.2} max={3} step={0.1} disabled={!settings.followCursor} onChange={(lookTransition) => onSettings({ lookTransition })} />
       <DefaultStatus setting="lookTransition" overrides={overrides} onReset={onReset} />
+      <h2 className={heading}>Appearance</h2>
+      <div className={row}>
+        Lighting
+        <Select<LightingTechnology>
+          label="Lighting technology"
+          value={settings.lightingTechnology}
+          onChange={(lightingTechnology) => onSettings({ lightingTechnology })}
+          className="w-40"
+          options={(lightingOptions?.length ? lightingOptions : (["auto", "mtoon", "pbr", "unlit"] as LightingTechnology[]))
+            .map((value) => ({ value, label: lightingLabels[value] }))}
+        />
+      </div>
+      <DefaultStatus setting="lightingTechnology" overrides={overrides} onReset={onReset} />
     </>
   );
 }
@@ -337,17 +326,103 @@ export function CharacterAnimations({ names, settings, providers, pickMotionFile
   );
 }
 
-export function CharacterRig({ settings, onSettings }: {
-  settings: Settings;
+export function CharacterBeta({ settings, onSettings, pickWanderArea, overrides, onReset }: {
+  settings: SharedSettings & Pick<Partial<Settings>, "wanderArea">;
   onSettings: (changes: Partial<Settings>) => void;
-}) {
+  pickWanderArea?: ManagementClient["pickWanderArea"];
+} & Inheritance) {
+  const [selecting, setSelecting] = useState(false);
+  const [selectionError, setSelectionError] = useState("");
+
+  async function chooseArea() {
+    if (!pickWanderArea || selecting) return;
+    setSelecting(true);
+    setSelectionError("");
+    try {
+      const area = await pickWanderArea();
+      if (area) onSettings({ wanderArea: area });
+    } catch (error) {
+      setSelectionError(String(error));
+    } finally {
+      setSelecting(false);
+    }
+  }
+
   return (
     <>
+      <h2 className={heading}>Drag physics</h2>
+      <label className={row}>
+        <span>Drop gravity</span>
+        <span className="flex items-center gap-2">
+          <Slider
+            aria-label="Drop gravity"
+            min={0}
+            max={2}
+            step={0.05}
+            value={settings.dragGravity}
+            onChange={(dragGravity) => onSettings({ dragGravity })}
+            className="w-28"
+          />
+          <span className="w-16 text-right font-mono text-xs text-muted-foreground">
+            {settings.dragGravity <= 0 ? "Off (0g)" : `${settings.dragGravity.toFixed(2)}g`}
+          </span>
+        </span>
+      </label>
+      <DefaultStatus setting="dragGravity" overrides={overrides} onReset={onReset} />
+      <p className="border-b border-border px-3 py-2 text-xs text-muted-foreground">
+        Controls how fast the companion falls back to the floor after being dropped (0 disables falling).
+      </p>
       <h2 className={heading}>Inverse kinematics</h2>
-      <ToggleRow label="Foot grounding" checked={settings.footIk} onCheckedChange={(footIk) => onSettings({ footIk })} />
+      <ToggleRow label="Foot IK" checked={settings.footIk} onCheckedChange={(footIk) => onSettings({ footIk })} />
+      <DefaultStatus setting="footIk" overrides={overrides} onReset={onReset} />
       <p className="border-b border-border px-3 py-2 text-xs text-muted-foreground">
         Keeps the supporting foot in place during walking when a stance can be detected.
       </p>
+      <h2 className={heading}>Movement</h2>
+      <ToggleRow label="Walk Around" checked={settings.behavior === "roam"}
+        onCheckedChange={(enabled) => onSettings({ behavior: enabled ? "roam" : "idle" })} />
+      <DefaultStatus setting="behavior" overrides={overrides} onReset={onReset} />
+      {settings.behavior === "roam" && (
+        <>
+          <div className={row}>
+            Wander bounds
+            <Select<WanderMode>
+              label="Wander bounds"
+              value={settings.wanderMode}
+              onChange={(wanderMode) => onSettings({ wanderMode })}
+              className="w-36"
+              options={[
+                { value: "inArea", label: "In area" },
+                { value: "fullScreen", label: "Full screen" },
+                { value: "offScreen", label: "Allow off-screen" },
+              ]}
+            />
+          </div>
+          <DefaultStatus setting="wanderMode" overrides={overrides} onReset={onReset} />
+        </>
+      )}
+      {settings.behavior === "roam" && overrides && settings.wanderMode === "inArea" && (
+        <>
+          <h2 className={heading}>Desktop area (logical pixels)</h2>
+          <div className={row}>
+            <span>{settings.wanderArea
+              ? `${settings.wanderArea.width} × ${settings.wanderArea.height}`
+              : "Default area"}</span>
+            <div className="flex gap-1">
+              <Button type="button" variant="outline" disabled={selecting || !pickWanderArea}
+                onClick={() => void chooseArea()}>{selecting ? "Selecting…" : "Choose area…"}</Button>
+              {settings.wanderArea && <Button type="button" variant="ghost" disabled={selecting}
+                onClick={() => onSettings({ wanderArea: null })}>Reset area</Button>}
+            </div>
+          </div>
+          {!pickWanderArea && <p className={`${row} text-xs text-muted-foreground`}>Desktop area selection is unavailable on this host.</p>}
+          {selectionError && <p role="alert" className={row}>{selectionError}</p>}
+        </>
+      )}
+      {settings.behavior === "roam" && (<>
+        <NumberRow label="Travel speed (px/s)" value={settings.roamingSpeed} min={1} max={2000} onChange={(roamingSpeed) => onSettings({ roamingSpeed })} />
+        <DefaultStatus setting="roamingSpeed" overrides={overrides} onReset={onReset} />
+      </>)}
     </>
   );
 }

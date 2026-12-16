@@ -8,12 +8,13 @@ import { tauriClient } from "./runtime/tauri";
 import "./index.css";
 
 const desktop = isTauri();
-const client = desktop ? tauriClient : createMockClient();
+const root = createRoot(document.getElementById("root")!);
+
 if (desktop) void applyHostAppearance().catch(console.error);
-createRoot(document.getElementById("root")!).render(
+root.render(
   <StrictMode>
     <div className={desktop ? "h-dvh" : "panel-preview"}>
-      <App client={client} />
+      <App client={desktop ? tauriClient : createMockClient()} />
     </div>
   </StrictMode>,
 );

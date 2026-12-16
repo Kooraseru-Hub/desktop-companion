@@ -59,50 +59,55 @@ impl Renderer {
             {
                 return;
             }
-            let camera = match capture.camera {
-                Some(camera) => camera,
-                None => {
-                    let Some((transform, projection)) = world
-                        .query_filtered::<(&Transform, &Projection), With<AvatarCamera>>()
-                        .iter(world)
-                        .next()
-                        .map(|(transform, projection)| (*transform, projection.clone()))
-                    else {
-                        return;
-                    };
-                    let target =
-                        world
-                            .resource_mut::<Assets<Image>>()
-                            .add(Image::new_target_texture(
-                                WIDTH,
-                                HEIGHT,
-                                TextureFormat::Rgba8UnormSrgb,
-                                None,
-                            ));
-                    let camera = world
-                        .spawn((
-                            Camera3d::default(),
-                            Camera {
-                                order: -1,
-                                clear_color: ClearColorConfig::Custom(Color::NONE),
-                                ..Default::default()
-                            },
-                            RenderTarget::Image(target.into()),
-                            projection,
-                            transform,
-                            Msaa::Off,
-                        ))
-                        .id();
-                    capture.camera = Some(camera);
-                    camera
-                }
-            };
-            world.get_mut::<Camera>(camera).unwrap().is_active = true;
-            let RenderTarget::Image(target) = world.get::<RenderTarget>(camera).unwrap() else {
-                unreachable!("the hit capture camera targets an image");
+            let target = {
+                let camera = match capture.camera {
+                    Some(camera) => camera,
+                    None => {
+                        let Some((transform, projection)) = world
+                            .query_filtered::<(&Transform, &Projection), With<AvatarCamera>>()
+                            .iter(world)
+                            .next()
+                            .map(|(transform, projection)| (*transform, projection.clone()))
+                        else {
+                            return;
+                        };
+                        let target =
+                            world
+                                .resource_mut::<Assets<Image>>()
+                                .add(Image::new_target_texture(
+                                    WIDTH,
+                                    HEIGHT,
+                                    TextureFormat::Rgba8UnormSrgb,
+                                    None,
+                                ));
+                        let camera = world
+                            .spawn((
+                                Camera3d::default(),
+                                Camera {
+                                    order: -1,
+                                    clear_color: ClearColorConfig::Custom(Color::NONE),
+                                    ..Default::default()
+                                },
+                                RenderTarget::Image(target.into()),
+                                projection,
+                                transform,
+                                bevy::core_pipeline::tonemapping::Tonemapping::None,
+                                bevy::core_pipeline::tonemapping::DebandDither::Disabled,
+                                Msaa::Off,
+                            ))
+                            .id();
+                        capture.camera = Some(camera);
+                        camera
+                    }
+                };
+                world.get_mut::<Camera>(camera).unwrap().is_active = true;
+                let RenderTarget::Image(target) = world.get::<RenderTarget>(camera).unwrap() else {
+                    unreachable!("the hit capture camera targets an image");
+                };
+                target.handle.clone()
             };
             let request = world
-                .spawn(Screenshot::image(target.handle.clone()))
+                .spawn(Screenshot::image(target))
                 .observe(
                     |event: On<ScreenshotCaptured>, mut capture: ResMut<HitCapture>| {
                         if !capture
@@ -113,7 +118,19 @@ impl Renderer {
                         }
                         capture.pending = None;
                         match event.image.clone().try_into_dynamic() {
-                            Ok(image) => capture.result = Some(image.into_rgba8()),
+                            Ok(image) => {
+                                let image = image.into_rgba8();
+                                capture.result = Some(if image.dimensions() == (WIDTH, HEIGHT) {
+                                    image
+                                } else {
+                                    image::imageops::resize(
+                                        &image,
+                                        WIDTH,
+                                        HEIGHT,
+                                        image::imageops::FilterType::Triangle,
+                                    )
+                                });
+                            }
                             Err(error) => {
                                 capture.result = None;
                                 capture.failed = true;

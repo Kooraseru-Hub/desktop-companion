@@ -10,7 +10,7 @@ pub(crate) const SCHEMA: u32 = 1;
 pub(crate) const COMPILER_REVISION: u32 = 1;
 pub(crate) const MAX_FILE: u64 = 64 * 1024 * 1024;
 const SAMPLE_RATE: f32 = 60.0;
-const MAX_VALUES: usize = 1_000_000;
+const MAX_VALUES: usize = 4_000_000;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

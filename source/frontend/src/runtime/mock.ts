@@ -2,15 +2,28 @@ import { bundledClips } from "./client";
 import type { DragHitArea, Language, ManagedCharacter, ManagementClient, ManagementSnapshot, ModelProvider, RuntimeSnapshot, CharacterSettings, SharedSettings } from "./client";
 
 export const demoModel = "demo.vrm";
-const vrm: ModelProvider = { id: "org.desktop-companion.vrm", name: "VRM", extensions: ["vrm"] };
+const vrm: ModelProvider = {
+  id: "org.desktop-companion.vrm",
+  name: "VRM",
+  extensions: ["vrm"],
+  lightingTechnologies: ["auto", "mtoon", "unlit"],
+};
 
 const empty = { clips: [] };
 const sharedDefaults: SharedSettings = {
   behaviorProfile: "interactive",
   behavior: "roam",
   roamingSpeed: 50,
+  footIk: false,
+  dragGravity: 0,
+  danceLockX: false,
+  danceLockY: false,
+  danceLockZ: false,
+  hoverBehavior: "stop",
   followCursor: false,
   lookTransition: 0.2,
+  lightingTechnology: "auto",
+  wanderMode: "fullScreen",
   idlePlaylist: { clips: [bundledClips.idle.id], weights: [1] },
   walkPlaylist: { clips: [bundledClips.walk.id], weights: [1] },
   reactionPlaylist: empty,
@@ -23,7 +36,6 @@ const defaultSettings: CharacterSettings = {
   size: 100,
   roamingWidth: 1920,
   roamingHeight: 1080,
-  footIk: false,
   debugIk: false,
   debugSkeleton: false,
   debugGaze: false,
@@ -40,6 +52,7 @@ export function createMockClient(
   let language = initialLanguage;
   let defaults = sharedDefaults;
   let dragHitArea: DragHitArea = "silhouette";
+  let pauseProcesses: string[] = [];
   const snapshot = (): ManagementSnapshot => ({
     language,
     providers: [vrm],
@@ -52,6 +65,7 @@ export function createMockClient(
     ],
     defaults,
     dragHitArea,
+    pauseProcesses,
     companions: Array.from(characters.values(), (item) => ({
       ...item,
       settings: { ...item.settings, ...defaults, ...item.overrides },
@@ -68,6 +82,10 @@ export function createMockClient(
     },
     setDragHitArea(mode) {
       dragHitArea = mode;
+      return snapshot();
+    },
+    setPauseProcesses(processes) {
+      pauseProcesses = processes;
       return snapshot();
     },
     save(identity, id) {
@@ -91,9 +109,11 @@ export function createMockClient(
       if (existing) characters.set(id, { ...existing, ...changes });
       return snapshot();
     },
+    resetPosition: snapshot,
     remove(id) {
       characters.delete(id);
       return snapshot();
     },
+    danceControl: () => snapshot(),
   };
 }

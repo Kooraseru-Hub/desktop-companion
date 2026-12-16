@@ -6,7 +6,7 @@
     "motion.import.vrma"
   ],
   "requires": [],
-  "permissions": [],
+  "permissions": ["filesystem.read"],
   "entry": {
     "mode": "builtin",
     "name": "vrm"

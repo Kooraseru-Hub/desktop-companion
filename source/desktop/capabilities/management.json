@@ -1,5 +1,5 @@
 {
   "identifier": "management",
   "windows": ["management"],
-  "permissions": ["allow-management-request", "allow-management-palette", "allow-pick-wander-area", "dialog:allow-open"]
+  "permissions": ["allow-management-request", "allow-management-palette", "allow-management-destination", "core:event:allow-listen", "core:event:allow-unlisten", "allow-pick-wander-area", "dialog:allow-open"]
 }

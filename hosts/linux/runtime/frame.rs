@@ -17,6 +17,14 @@ pub struct Frame {
     #[serde(default)]
     pub foot_ik: Option<bool>,
     #[serde(default)]
+    pub drag_gravity: Option<f32>,
+    #[serde(default)]
+    pub dance_lock_x: bool,
+    #[serde(default)]
+    pub dance_lock_y: bool,
+    #[serde(default)]
+    pub dance_lock_z: bool,
+    #[serde(default)]
     pub debug_ik: bool,
     #[serde(default)]
     pub debug_skeleton: bool,
@@ -49,6 +57,11 @@ impl Frame {
             self.look_transition
                 .is_none_or(|v| v.is_finite() && (0.2..=3.0).contains(&v)),
             "look transition must be 0.2–3.0 seconds"
+        );
+        ensure!(
+            self.drag_gravity
+                .is_none_or(|v| v.is_finite() && (0.0..=3.0).contains(&v)),
+            "drag gravity must be 0.0–3.0"
         );
         ensure!(
             self.x >= 0 && self.y >= 0,

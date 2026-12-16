@@ -7,6 +7,24 @@ mod hosts;
 mod management;
 
 fn main() -> anyhow::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let mut args = std::env::args_os().skip(1);
+        if args.next().as_deref() == Some(std::ffi::OsStr::new("--pmx-import-native")) {
+            use std::io::Write;
+            let path = args
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("Missing PMX path"))?;
+            anyhow::ensure!(args.next().is_none(), "Unexpected PMX import arguments");
+            let limit = 2 * 1024 * 1024 * 1024;
+            nix::sys::resource::setrlimit(nix::sys::resource::Resource::RLIMIT_AS, limit, limit)?;
+            let asset = companion_pmx::import(std::path::Path::new(&path))?;
+            let bytes =
+                virtual_character_asset::encode(&asset, virtual_character_asset::Encoding::Binary)?;
+            std::io::stdout().lock().write_all(&bytes)?;
+            return Ok(());
+        }
+    }
     if std::env::args_os().skip(1).eq(["--management-probe"]) {
         println!(
             "{}",
@@ -24,8 +42,18 @@ fn main() -> anyhow::Result<()> {
         return app::management::run();
     }
     #[cfg(target_os = "linux")]
-    if std::env::args_os().skip(1).eq(["--managed-renderer"]) {
-        return hosts::implementation::run_managed();
+    {
+        let mut arguments = std::env::args().skip(1);
+        if arguments.next().as_deref() == Some("--managed-renderer") {
+            let id = arguments
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("Missing managed companion ID"))?;
+            anyhow::ensure!(
+                arguments.next().is_none(),
+                "Unexpected managed renderer arguments"
+            );
+            return hosts::implementation::run_managed(&id);
+        }
     }
     app::run::<hosts::Native>()
 }

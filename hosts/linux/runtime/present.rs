@@ -1,5 +1,6 @@
 use crate::app::rendering::Renderer;
 use anyhow::{Context, Result, bail, ensure};
+use bevy::render::render_resource::TextureViewId;
 use bevy::render::renderer::{RenderAdapter, RenderDevice, RenderInstance, RenderQueue};
 use companion_wayland_gpu::LayerGpuSurface;
 use smithay_client_toolkit::shell::wlr_layer::LayerSurface;
@@ -14,7 +15,7 @@ pub struct Presenter {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    binding: Option<wgpu::BindGroup>,
+    binding: Option<(TextureViewId, wgpu::BindGroup)>,
     rectangle: wgpu::Buffer,
 }
 
@@ -184,9 +185,11 @@ impl Presenter {
         let Some(view) = renderer.source_view() else {
             return Ok(false);
         };
-        if self.binding.is_none() {
-            self.binding = Some(self.device.wgpu_device().create_bind_group(
-                &wgpu::BindGroupDescriptor {
+        if self.binding.as_ref().is_none_or(|(id, _)| *id != view.id()) {
+            let binding = self
+                .device
+                .wgpu_device()
+                .create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("avatar image on GPU"),
                     layout: &self.layout,
                     entries: &[
@@ -203,8 +206,8 @@ impl Presenter {
                             resource: wgpu::BindingResource::Sampler(&self.sampler),
                         },
                     ],
-                },
-            ));
+                });
+            self.binding = Some((view.id(), binding));
         }
         let frame = match self.native.surface().get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
@@ -248,7 +251,7 @@ impl Presenter {
                 1.0,
             );
             pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, self.binding.as_ref(), &[]);
+            pass.set_bind_group(0, self.binding.as_ref().map(|(_, binding)| binding), &[]);
             if visible {
                 pass.draw(0..3, 0..1);
             }
