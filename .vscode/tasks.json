@@ -58,6 +58,45 @@
         "cwd": "${workspaceFolder}"
       },
       "problemMatcher": []
+    },
+    {
+      "label": "installer-preview",
+      "type": "process",
+      "command": "bash",
+      "args": [
+        "-c",
+        "set -e\ncmake -S source/qt -B build/temp/qt-preview -G Ninja\ncmake --build build/temp/qt-preview --target dc-installer-preview dc-app-preview\nexec ./build/temp/qt-preview/installer/dc-installer-preview"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "app-preview",
+      "type": "process",
+      "command": "bash",
+      "args": [
+        "-c",
+        "set -e\ncmake -S source/qt -B build/temp/qt-preview -G Ninja\ncmake --build build/temp/qt-preview --target dc-app-preview\nif [[ ! -v DESKTOP_COMPANION_RUNTIME ]] && [[ -x \"$PWD/build/temp/cargo/release/desktop-companion\" ]]; then export DESKTOP_COMPANION_RUNTIME=\"$PWD/build/temp/cargo/release/desktop-companion\"; fi\nexec ./build/temp/qt-preview/app/dc-app-preview"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "radial-preview",
+      "type": "process",
+      "command": "bash",
+      "args": [
+        "-c",
+        "set -e\ncmake -S source/qt -B build/temp/qt-preview -G Ninja\ncmake --build build/temp/qt-preview --target dc-radial-preview\nif [[ ! -v DESKTOP_COMPANION_RUNTIME ]] && [[ -x \"$PWD/build/temp/cargo/release/desktop-companion\" ]]; then export DESKTOP_COMPANION_RUNTIME=\"$PWD/build/temp/cargo/release/desktop-companion\"; fi\nexec ./build/temp/qt-preview/radial/dc-radial-preview"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
     }
   ]
 }
