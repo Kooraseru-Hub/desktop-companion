@@ -3,7 +3,8 @@
   "displayName": "VRM",
   "provides": [
     "model.import.vrm",
-    "motion.import.vrma"
+    "motion.import.vrma",
+    "physics.spring-presets"
   ],
   "requires": [],
   "permissions": ["filesystem.read"],

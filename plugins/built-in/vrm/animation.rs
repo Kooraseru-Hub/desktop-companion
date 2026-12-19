@@ -9,9 +9,71 @@ use std::{collections::HashMap, sync::Arc};
 pub struct Clip {
     pub demo: bool,
     pub tracks: Vec<Track>,
+    pub named_tracks: Vec<NamedTrack>,
+    pub morph_tracks: Vec<MorphTrack>,
+    /// Face bones explicitly present in the source, for facial companion clips.
+    pub authored_face_bones: Vec<HumanBoneName>,
     pub duration: f32,
     pub hips_height: f32,
     pub rest_hips: Vec3,
+}
+
+/// A named facial expression sampled on the animation timeline.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SampledMorphTrack {
+    pub name: String,
+    pub weights: Vec<f32>,
+}
+
+pub struct MorphTrack {
+    pub name: String,
+    times: Arc<[f32]>,
+    weights: Vec<f32>,
+}
+
+impl MorphTrack {
+    pub fn sample(&self, seconds: f32) -> f32 {
+        let index = self.times.partition_point(|time| *time <= seconds).saturating_sub(1);
+        let next = (index + 1).min(self.times.len() - 1);
+        let dt = self.times[next] - self.times[index];
+        let t = if dt > 0.0 { ((seconds - self.times[index]) / dt).clamp(0.0, 1.0) } else { 0.0 };
+        self.weights[index] + (self.weights[next] - self.weights[index]) * t
+    }
+}
+
+/// Model-specific local transform offsets, bound by an unambiguous node name.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NamedSampledTrack {
+    pub name: String,
+    pub translations: Vec<[f32; 3]>,
+    pub rotations: Vec<[f32; 4]>,
+}
+
+pub struct NamedTrack {
+    pub name: String,
+    times: Arc<[f32]>,
+    translations: Vec<Vec3>,
+    rotations: Vec<Quat>,
+}
+
+impl NamedTrack {
+    pub fn sample(&self, seconds: f32) -> (Vec3, Quat) {
+        let index = self.times.partition_point(|time| *time <= seconds).saturating_sub(1);
+        let next = (index + 1).min(self.times.len() - 1);
+        let dt = self.times[next] - self.times[index];
+        let t = if dt > 0.0 { ((seconds - self.times[index]) / dt).clamp(0.0, 1.0) } else { 0.0 };
+        (self.translations[index].lerp(self.translations[next], t), self.rotations[index].slerp(self.rotations[next], t))
+    }
+
+    pub fn has_motion(&self) -> bool {
+        self.translations.iter().any(|t| t.length_squared() > 1e-8)
+            || self
+                .rotations
+                .iter()
+                .any(|r| r.angle_between(Quat::IDENTITY) > 1e-5)
+    }
 }
 /// Samples one humanoid bone channel using its authored interpolation and rest frame.
 /// Keyframe storage is private so imported tracks retain validated sample counts.
@@ -93,10 +155,51 @@ impl Clip {
         Self {
             demo: false,
             tracks,
+            named_tracks: Vec::new(),
+            morph_tracks: Vec::new(),
+            authored_face_bones: Vec::new(),
             duration,
             hips_height: 1.0,
             rest_hips: Vec3::ZERO,
         }
+    }
+
+    /// Installs validated named morph curves sharing a timeline.
+    pub fn set_morph_tracks(&mut self, times: Vec<f32>, tracks: Vec<SampledMorphTrack>) -> Result<()> {
+        ensure!(!times.is_empty() && times.iter().all(|t| t.is_finite()) && times.windows(2).all(|w| w[0] < w[1]), "invalid morph timeline");
+        ensure!(times.len().saturating_mul(tracks.len()) <= 4_000_000, "morph motion exceeds sample limit");
+        let mut names = std::collections::HashSet::new();
+        for track in &tracks {
+            ensure!(!track.name.trim().is_empty() && track.name.len() <= 1024 && names.insert(&track.name), "invalid or duplicate morph name");
+            ensure!(track.weights.len() == times.len() && track.weights.iter().all(|value| value.is_finite() && (0.0..=1.0).contains(value)), "invalid morph weights");
+        }
+        let times: Arc<[f32]> = times.into();
+        self.morph_tracks = tracks.into_iter().map(|track| MorphTrack {
+            name: track.name, times: Arc::clone(&times), weights: track.weights,
+        }).collect();
+        Ok(())
+    }
+
+    /// Adds model-specific channels sharing a validated timeline.
+    pub fn set_named_tracks(&mut self, times: Vec<f32>, tracks: Vec<NamedSampledTrack>) -> Result<()> {
+        ensure!(!times.is_empty() && times.iter().all(|t| t.is_finite()) && times.windows(2).all(|w| w[0] < w[1]), "invalid named track timeline");
+        ensure!(times.len().saturating_mul(tracks.len()) <= 4_000_000, "named motion exceeds sample limit");
+        let mut names = std::collections::HashSet::new();
+        for track in &tracks {
+            ensure!(!track.name.trim().is_empty() && track.name.len() <= 1024 && names.insert(&track.name), "invalid or duplicate named track");
+            ensure!(track.translations.len() == times.len() && track.rotations.len() == times.len(), "invalid named track sample count");
+            ensure!(track.translations.iter().all(|v| Vec3::from_array(*v).is_finite()) && track.rotations.iter().all(|v| {
+                let q = Quat::from_array(*v); q.is_finite() && q.length_squared() > 1e-8
+            }), "invalid named track transform");
+        }
+        let times: Arc<[f32]> = times.into();
+        self.named_tracks = tracks.into_iter().map(|track| NamedTrack {
+            name: track.name,
+            times: Arc::clone(&times),
+            translations: track.translations.into_iter().map(Vec3::from_array).collect(),
+            rotations: track.rotations.into_iter().map(|q| Quat::from_array(q).normalize()).collect(),
+        }).collect();
+        Ok(())
     }
 
     /// Loads the bundled idle animation and marks it as the demonstration clip.
@@ -265,6 +368,9 @@ impl Clip {
         Ok(Self {
             demo: false,
             tracks,
+            named_tracks: Vec::new(),
+            morph_tracks: Vec::new(),
+            authored_face_bones: Vec::new(),
             duration,
             hips_height,
             rest_hips,

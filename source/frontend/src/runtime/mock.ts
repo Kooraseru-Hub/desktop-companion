@@ -1,4 +1,4 @@
-import { bundledClips } from "./client";
+import { bundledClips, sharedKeys } from "./client";
 import type { DragHitArea, Language, ManagedCharacter, ManagementClient, ManagementSnapshot, ModelProvider, RuntimeSnapshot, CharacterSettings, SharedSettings } from "./client";
 
 export const demoModel = "demo.vrm";
@@ -11,6 +11,7 @@ const vrm: ModelProvider = {
 
 const empty = { clips: [] };
 const sharedDefaults: SharedSettings = {
+  size: 100,
   behaviorProfile: "interactive",
   behavior: "roam",
   roamingSpeed: 50,
@@ -53,6 +54,7 @@ export function createMockClient(
   let defaults = sharedDefaults;
   let dragHitArea: DragHitArea = "silhouette";
   let pauseProcesses: string[] = [];
+  let wanderArea: ManagementSnapshot["wanderArea"] = null;
   const snapshot = (): ManagementSnapshot => ({
     language,
     providers: [vrm],
@@ -64,11 +66,15 @@ export function createMockClient(
         motionExtensions: [], sourceExtensions: ["anim"], developmentMotion: true },
     ],
     defaults,
+    wanderArea,
     dragHitArea,
     pauseProcesses,
     companions: Array.from(characters.values(), (item) => ({
       ...item,
-      settings: { ...item.settings, ...defaults, ...item.overrides },
+      settings: {
+        ...item.settings, ...defaults, ...item.overrides, wanderMode: defaults.wanderMode,
+        danceLockX: defaults.danceLockX, danceLockY: defaults.danceLockY, danceLockZ: defaults.danceLockZ,
+      },
     })),
     runtime: initial.runtime,
   });
@@ -104,9 +110,30 @@ export function createMockClient(
       defaults = value;
       return snapshot();
     },
+    setWanderArea(area) {
+      wanderArea = area;
+      defaults = { ...defaults, wanderMode: "inArea" };
+      return snapshot();
+    },
+    syncCharacter(id) {
+      const existing = characters.get(id);
+      if (existing) characters.set(id, { ...existing, overrides: {} });
+      return snapshot();
+    },
     update(id, changes) {
       const existing = characters.get(id);
-      if (existing) characters.set(id, { ...existing, ...changes });
+      if (existing) {
+        const next = { ...existing, ...changes };
+        if (changes.overrides) {
+          const effective = { ...defaults, ...existing.overrides, ...changes.overrides };
+          const independent = Object.keys(existing.overrides).length > 0
+            || sharedKeys.some((key) => JSON.stringify(effective[key]) !== JSON.stringify(defaults[key]));
+          next.overrides = independent
+            ? Object.fromEntries(sharedKeys.map((key) => [key, effective[key]]))
+            : {};
+        }
+        characters.set(id, next);
+      }
       return snapshot();
     },
     resetPosition: snapshot,

@@ -2,6 +2,29 @@
 
 pub mod vmd;
 
+pub fn secondary_motion_presets() -> &'static [companion_plugin_api::SecondaryMotionPreset] {
+    use companion_plugin_api::SecondaryMotionPreset as Preset;
+    static PRESETS: [Preset; 2] = [
+        Preset {
+            id: "org.desktop-companion.pmx.skirt",
+            name: "MMD Skirt",
+            stiffness: 0.18,
+            damping: 0.55,
+            gravity_power: 0.65,
+            gravity_direction: [0.0, -1.0, 0.0],
+        },
+        Preset {
+            id: "org.desktop-companion.pmx.cape",
+            name: "MMD Cape",
+            stiffness: 0.12,
+            damping: 0.32,
+            gravity_power: 0.75,
+            gravity_direction: [0.0, -1.0, 0.0],
+        },
+    ];
+    &PRESETS
+}
+
 use anyhow::{Context, Result, ensure};
 use pmx_parser::{morph::MorphData, vertex::Skin as Weights};
 use std::{
@@ -92,8 +115,14 @@ pub fn import(path: &Path) -> Result<Asset> {
             }
         })
         .collect();
+    let unsupported_morphs = source.morphs.morphs.len().saturating_sub(morphs.len());
+    if unsupported_morphs > 0 {
+        let examples = source.morphs.morphs.iter().filter(|morph| !matches!(morph.morph_data, MorphData::Vertex(_)))
+            .take(12).map(|morph| format!("{} ({:?})", morph.name, morph.morph_data)).collect::<Vec<_>>().join(", ");
+        eprintln!("PMX facial import: {unsupported_morphs} non-vertex morphs are not supported: {examples}");
+    }
     ensure!(
-        count.saturating_mul(morphs.len()) <= 4_000_000,
+        count.saturating_mul(morphs.len()) <= 16_000_000,
         "PMX morphs exceed import budget"
     );
     let mut start = 0usize;
@@ -299,21 +328,15 @@ pub fn import(path: &Path) -> Result<Asset> {
         });
     }
     ensure!(start == indices.len(), "PMX has unassigned triangles");
-    let expressions = morphs
-        .iter()
-        .enumerate()
-        .map(|(i, (name, _))| Expression {
-            name: format!("{name} ({})", i + 1),
-            morphs: mesh_nodes
-                .iter()
-                .map(|&node| MorphBinding {
-                    node,
-                    target: i as u32,
-                    weight: 1.,
-                })
-                .collect(),
-        })
-        .collect();
+    // Preserve PMX names so VMD facial tracks can bind to them. If a model
+    // repeats a name, one expression drives all targets with that name.
+    let mut expression_map = std::collections::BTreeMap::<String, Vec<MorphBinding>>::new();
+    for (i, (name, _)) in morphs.iter().enumerate() {
+        let name = if name.trim().is_empty() { format!("Unnamed morph {}", i + 1) } else { name.to_string() };
+        let bindings = expression_map.entry(name).or_default();
+        bindings.extend(mesh_nodes.iter().map(|&node| MorphBinding { node, target: i as u32, weight: 1. }));
+    }
+    let expressions = expression_map.into_iter().map(|(name, morphs)| Expression { name, morphs }).collect();
     let asset = Asset {
         model: Some(Model {
             nodes,
@@ -345,12 +368,39 @@ fn position([x, y, z]: [f32; 3]) -> [f32; 3] {
     [x, y, -z].map(|value| value * METERS_PER_UNIT)
 }
 
+fn resolve_case_insensitive(root: &Path, relative: &str) -> Option<std::path::PathBuf> {
+    let mut current = root.to_path_buf();
+    for component in relative.split('/').filter(|s| !s.is_empty() && *s != ".") {
+        if component == ".." {
+            current.pop();
+            continue;
+        }
+        let exact = current.join(component);
+        if exact.exists() {
+            current = exact;
+            continue;
+        }
+        let target = component.to_ascii_lowercase();
+        let matched = fs::read_dir(&current)
+            .ok()?
+            .filter_map(|e| e.ok())
+            .find(|e| e.file_name().to_string_lossy().to_ascii_lowercase() == target)?;
+        current = matched.path();
+    }
+    Some(current)
+}
+
 fn read_texture(root: &Path, name: &str) -> Result<Vec<u8>> {
     let relative = name.replace('\\', "/");
     ensure!(!relative.contains(':'), "Invalid texture path {name}");
-    let file = root
-        .join(relative)
+    let candidate = root.join(&relative);
+    let file = candidate
         .canonicalize()
+        .or_else(|_| {
+            resolve_case_insensitive(root, &relative)
+                .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "not found"))?
+                .canonicalize()
+        })
         .with_context(|| format!("Missing PMX texture {name}"))?;
     ensure!(
         file.starts_with(root) && file.is_file() && fs::metadata(&file)?.len() <= 32 * 1024 * 1024,
@@ -410,39 +460,98 @@ fn skin_weights(value: &Weights) -> Result<([u32; 4], [f32; 4])> {
     Ok((joints, weights))
 }
 
-fn humanoid(name: &str) -> Option<Bone> {
+fn pmx_joint_table() -> &'static companion_joints::MappingTable {
+    static TABLE: std::sync::OnceLock<companion_joints::MappingTable> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        companion_joints::MappingTable::from_json_str(include_str!("joints.json"))
+            .expect("bundled pmx/joints.json is valid")
+    })
+}
+
+fn canonical_to_vca_bone(joint: companion_joints::CanonicalJoint) -> Option<Bone> {
+    use companion_joints::CanonicalJoint as J;
     use Bone::*;
-    Some(match name {
-        "下半身" => Hips,
-        "上半身" => Spine,
-        "上半身2" | "上半身２" => Chest,
-        "首" => Neck,
-        "頭" => Head,
-        "左目" => LeftEye,
-        "右目" => RightEye,
-        "左肩" => LeftShoulder,
-        "右肩" => RightShoulder,
-        "左腕" => LeftUpperArm,
-        "右腕" => RightUpperArm,
-        "左ひじ" => LeftLowerArm,
-        "右ひじ" => RightLowerArm,
-        "左手首" => LeftHand,
-        "右手首" => RightHand,
-        "左足" => LeftUpperLeg,
-        "右足" => RightUpperLeg,
-        "左ひざ" => LeftLowerLeg,
-        "右ひざ" => RightLowerLeg,
-        "左足首" => LeftFoot,
-        "右足首" => RightFoot,
-        "左つま先" => LeftToes,
-        "右つま先" => RightToes,
+    Some(match joint {
+        J::Hips => Hips,
+        J::Spine => Spine,
+        J::Chest => Chest,
+        J::UpperChest => UpperChest,
+        J::Neck => Neck,
+        J::Head => Head,
+        J::LeftEye => LeftEye,
+        J::RightEye => RightEye,
+        J::LeftShoulder => LeftShoulder,
+        J::RightShoulder => RightShoulder,
+        J::LeftUpperArm => LeftUpperArm,
+        J::RightUpperArm => RightUpperArm,
+        J::LeftLowerArm => LeftLowerArm,
+        J::RightLowerArm => RightLowerArm,
+        J::LeftHand => LeftHand,
+        J::RightHand => RightHand,
+        J::LeftUpperLeg => LeftUpperLeg,
+        J::RightUpperLeg => RightUpperLeg,
+        J::LeftLowerLeg => LeftLowerLeg,
+        J::RightLowerLeg => RightLowerLeg,
+        J::LeftFoot => LeftFoot,
+        J::RightFoot => RightFoot,
+        J::LeftToes => LeftToes,
+        J::RightToes => RightToes,
+        J::Jaw => Jaw,
+        J::LeftThumbMetacarpal => LeftThumbMetacarpal,
+        J::LeftThumbProximal => LeftThumbProximal,
+        J::LeftThumbDistal => LeftThumbDistal,
+        J::RightThumbMetacarpal => RightThumbMetacarpal,
+        J::RightThumbProximal => RightThumbProximal,
+        J::RightThumbDistal => RightThumbDistal,
+        J::LeftIndexProximal => LeftIndexProximal,
+        J::LeftIndexIntermediate => LeftIndexIntermediate,
+        J::LeftIndexDistal => LeftIndexDistal,
+        J::RightIndexProximal => RightIndexProximal,
+        J::RightIndexIntermediate => RightIndexIntermediate,
+        J::RightIndexDistal => RightIndexDistal,
+        J::LeftMiddleProximal => LeftMiddleProximal,
+        J::LeftMiddleIntermediate => LeftMiddleIntermediate,
+        J::LeftMiddleDistal => LeftMiddleDistal,
+        J::RightMiddleProximal => RightMiddleProximal,
+        J::RightMiddleIntermediate => RightMiddleIntermediate,
+        J::RightMiddleDistal => RightMiddleDistal,
+        J::LeftRingProximal => LeftRingProximal,
+        J::LeftRingIntermediate => LeftRingIntermediate,
+        J::LeftRingDistal => LeftRingDistal,
+        J::RightRingProximal => RightRingProximal,
+        J::RightRingIntermediate => RightRingIntermediate,
+        J::RightRingDistal => RightRingDistal,
+        J::LeftLittleProximal => LeftLittleProximal,
+        J::LeftLittleIntermediate => LeftLittleIntermediate,
+        J::LeftLittleDistal => LeftLittleDistal,
+        J::RightLittleProximal => RightLittleProximal,
+        J::RightLittleIntermediate => RightLittleIntermediate,
+        J::RightLittleDistal => RightLittleDistal,
         _ => return None,
     })
+}
+
+fn humanoid(name: &str) -> Option<Bone> {
+    let companion_joints::JointId::Canonical(joint) = pmx_joint_table().resolve_bone(name)? else {
+        return None;
+    };
+    canonical_to_vca_bone(*joint)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maps_mmd_fingers_to_optional_humanoid_bones() {
+        assert_eq!(humanoid("左親指０"), Some(Bone::LeftThumbMetacarpal));
+        assert_eq!(humanoid("右人指３"), Some(Bone::RightIndexDistal));
+        assert_eq!(humanoid("左中指2"), Some(Bone::LeftMiddleIntermediate));
+        assert_eq!(humanoid("右薬指１"), Some(Bone::RightRingProximal));
+        assert_eq!(humanoid("左小指３"), Some(Bone::LeftLittleDistal));
+        assert_eq!(humanoid("上半身３"), Some(Bone::UpperChest));
+        assert_eq!(humanoid("左腕捩"), None);
+    }
 
     #[test]
     fn reports_missing_textures_and_rejects_absolute_windows_paths() {

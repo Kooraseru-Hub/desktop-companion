@@ -1,13 +1,13 @@
 //! Uses the same Spectacle region selector as the Plasma controls.
 
-use crate::contract::WanderArea;
+use super::WanderArea;
 use std::{
     fs,
     process::{Command, Stdio},
     time::Duration,
 };
 
-pub(super) fn pick() -> Result<Option<WanderArea>, String> {
+pub(crate) fn pick() -> Result<Option<WanderArea>, String> {
     let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
     let config = temp.path().join("spectaclerc");
     let capture = temp.path().join("selection.png");

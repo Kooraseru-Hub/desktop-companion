@@ -44,7 +44,15 @@ fn main() -> anyhow::Result<()> {
     #[cfg(target_os = "linux")]
     {
         let mut arguments = std::env::args().skip(1);
-        if arguments.next().as_deref() == Some("--managed-renderer") {
+        let first = arguments.next();
+        if first.as_deref() == Some("--shared-world") {
+            anyhow::ensure!(
+                arguments.next().is_none(),
+                "Unexpected shared world arguments"
+            );
+            return hosts::implementation::run_shared_world();
+        }
+        if first.as_deref() == Some("--managed-renderer") {
             let id = arguments
                 .next()
                 .ok_or_else(|| anyhow::anyhow!("Missing managed companion ID"))?;

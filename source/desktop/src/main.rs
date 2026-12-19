@@ -14,6 +14,8 @@ use std::{
 };
 
 use contract::{REQUEST_ARGUMENT, Request, Snapshot};
+#[cfg(target_os = "linux")]
+use contract::WanderArea;
 use tauri::{AppHandle, Manager, RunEvent, WebviewWindowBuilder, WindowEvent};
 #[cfg(not(target_os = "linux"))]
 use tauri::{
@@ -318,6 +320,7 @@ async fn select_wander_area() -> Result<Option<contract::WanderArea>, String> {
 }
 
 #[cfg(target_os = "linux")]
+#[path = "../../../hosts/linux/runtime/area_picker.rs"]
 mod area_picker;
 
 fn main() {

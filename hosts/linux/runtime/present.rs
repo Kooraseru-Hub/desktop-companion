@@ -25,7 +25,11 @@ impl Presenter {
     /// # Errors
     /// Reports unsupported surface formats, alpha modes or GPU setup failure.
     pub fn new(renderer: &Renderer, connection: Connection, layer: LayerSurface) -> Result<Self> {
-        let world = renderer.app.sub_app(bevy::render::RenderApp).world();
+        Self::from_app(&renderer.app, connection, layer)
+    }
+
+    pub fn from_app(app: &bevy::prelude::App, connection: Connection, layer: LayerSurface) -> Result<Self> {
+        let world = app.sub_app(bevy::render::RenderApp).world();
         let instance = world.resource::<RenderInstance>();
         let adapter = world.resource::<RenderAdapter>();
         let device = world.resource::<RenderDevice>().clone();
@@ -173,6 +177,16 @@ impl Presenter {
         visible: bool,
         before_present: impl FnOnce(),
     ) -> Result<bool> {
+        self.draw_view(renderer.source_view(), viewport, visible, before_present)
+    }
+
+    pub fn draw_view(
+        &mut self,
+        source_view: Option<bevy::render::render_resource::TextureView>,
+        viewport: [f32; 4],
+        visible: bool,
+        before_present: impl FnOnce(),
+    ) -> Result<bool> {
         // Clip in the full surface rather than using an invalid negative GPU viewport.
         let rect = [
             viewport[0] / self.config.width as f32,
@@ -182,7 +196,7 @@ impl Presenter {
         ];
         let bytes: Vec<u8> = rect.into_iter().flat_map(f32::to_ne_bytes).collect();
         self.queue.write_buffer(&self.rectangle, 0, &bytes);
-        let Some(view) = renderer.source_view() else {
+        let Some(view) = source_view else {
             return Ok(false);
         };
         if self.binding.as_ref().is_none_or(|(id, _)| *id != view.id()) {
@@ -261,4 +275,5 @@ impl Presenter {
         self.queue.present(frame);
         Ok(true)
     }
+
 }

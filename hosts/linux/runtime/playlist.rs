@@ -89,6 +89,7 @@ pub(super) struct PlaybackLists {
     idle_time: f32,
     was_walking: bool,
     dance_clip: Option<(String, Arc<Clip>)>,
+    dance_facial: Option<Arc<Clip>>,
     pub(super) warning: Option<String>,
     idle_warnings: Vec<String>,
     walk_warnings: Vec<String>,
@@ -118,6 +119,7 @@ impl PlaybackLists {
             idle_time: 0.0,
             was_walking: false,
             dance_clip: None,
+            dance_facial: None,
             warning: None,
             idle_warnings,
             walk_warnings,
@@ -169,6 +171,7 @@ impl PlaybackLists {
         walking: bool,
         moving_pose: bool,
     ) {
+        playback.facial_overlay = None;
         if walking && !self.was_walking {
             playback.managed_walk = Some(self.walk.next());
         }
@@ -197,17 +200,39 @@ impl PlaybackLists {
             Some(Arc::clone(clip))
         } else if let Ok(clip) = providers::motion_asset(Path::new(clip_path), store) {
             let arc = Arc::new(clip);
+            self.dance_facial = crate::app::content::motions::facial_companion(Path::new(clip_path)).and_then(|path| {
+                match providers::motion_asset(&path, store) {
+                    Ok(facial) => {
+                        eprintln!("Using facial companion: {}", path.display());
+                        Some(Arc::new(facial))
+                    }
+                    Err(error) => {
+                        eprintln!("Could not load facial companion {}: {error:#}", path.display());
+                        None
+                    }
+                }
+            });
             self.dance_clip = Some((clip_path.to_owned(), Arc::clone(&arc)));
             Some(arc)
         } else {
+            self.dance_facial = None;
             None
         };
         let Some(clip) = loaded else {
+            playback.facial_overlay = None;
             return false;
         };
         let clamped = time.clamp(0.0, clip.duration);
         playback.managed_idle = Some((Arc::clone(&clip), clamped));
+        playback.facial_overlay = self.dance_facial.as_ref().map(|facial| {
+            (Arc::clone(facial), time.clamp(0.0, facial.duration))
+        });
         time < clip.duration
+    }
+
+    pub(super) fn clear_dance(&mut self) {
+        self.dance_clip = None;
+        self.dance_facial = None;
     }
 }
 
@@ -224,6 +249,23 @@ fn bundled_idle() -> Clip {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires CODEX_REAL_DANCE and an isolated DESKTOP_COMPANION_DATA directory"]
+    fn real_dance_loads_facial_companion_and_clears_it_after_dance() {
+        let path = std::env::var("CODEX_REAL_DANCE").expect("set CODEX_REAL_DANCE");
+        let store = Store::open(&std::env::temp_dir().join("codex-facial-probe/store.sqlite")).unwrap();
+        let mut lists = PlaybackLists::new(&Playlist::default(), &Playlist::default(), &store);
+        let mut playback = Playback::new(None, false);
+        assert!(lists.play_dance(&mut playback, &path, 44.7, &store));
+        let (facial, time) = playback.facial_overlay.as_ref().expect("facial sibling must load");
+        let mouth = facial.morph_tracks.iter().find(|track| track.name == "あ").expect("mouth track");
+        assert!(mouth.sample(*time) > 0.3, "expected an authored mouth movement");
+        assert!(!facial.authored_face_bones.is_empty(), "expected authored eye tracks");
+        lists.clear_dance();
+        lists.advance(&mut playback, 0.0, false, false);
+        assert!(playback.facial_overlay.is_none());
+    }
 
     #[test]
     fn weighted_selection_favors_the_heavier_clip() {

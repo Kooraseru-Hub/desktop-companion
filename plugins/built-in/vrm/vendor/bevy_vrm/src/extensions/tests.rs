@@ -24,6 +24,7 @@ use serde_vrm::{
 };
 
 use super::{
+    expression_bindings,
     avatar::{
         Avatar,
         Facing,
@@ -34,6 +35,38 @@ use super::{
     vrm0::spring_from_group,
     vrm1::springs_from_vrm1,
 };
+
+#[test]
+fn facial_expression_bindings_are_read_for_vrm0_and_vrm1() {
+    let vrm1 = br#"{
+        "asset": {"version":"2.0"},
+        "nodes": [{"mesh":0}], "meshes": [{"primitives":[]}],
+        "extensionsUsed": ["VRMC_vrm"],
+        "extensions": {"VRMC_vrm": {"expressions": {"preset": {
+            "aa": {"isBinary":true, "morphTargetBinds":[{"node":0,"index":1,"weight":0.75}]}
+        }}}}
+    }"#;
+    let gltf = gltf::Gltf::from_slice_without_validation(vrm1).unwrap();
+    let bindings = expression_bindings(&gltf);
+    assert_eq!(bindings[&0][0].names, ["aa"]);
+    assert_eq!(bindings[&0][0].target, 1);
+    assert_eq!(bindings[&0][0].weight, 0.75);
+    assert!(bindings[&0][0].binary);
+
+    let vrm0 = br#"{
+        "asset": {"version":"2.0"},
+        "nodes": [{"mesh":0}, {"mesh":0}], "meshes": [{"primitives":[]}],
+        "extensionsUsed": ["VRM"],
+        "extensions": {"VRM": {"blendShapeMaster": {"blendShapeGroups": [{
+            "name":"Mouth", "presetName":"a", "binds":[{"mesh":0,"index":2,"weight":50}]
+        }]}}}
+    }"#;
+    let gltf = gltf::Gltf::from_slice_without_validation(vrm0).unwrap();
+    let bindings = expression_bindings(&gltf);
+    assert_eq!(bindings[&0][0].names, ["Mouth", "a"]);
+    assert_eq!(bindings[&1][0].target, 2);
+    assert_eq!(bindings[&1][0].weight, 0.5);
+}
 use crate::spring_bones::{
     SpringBones,
     SpringSettings,

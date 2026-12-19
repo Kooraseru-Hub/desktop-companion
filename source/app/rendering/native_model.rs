@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use virtual_character_asset as vca;
 
-const MODEL_CACHE_VERSION: &str = "dcnc-v3";
+const MODEL_CACHE_VERSION: &str = "dcnc-v6";
 
 #[derive(Component, Clone)]
 pub(super) struct NativeMaterialSpec {
@@ -103,12 +103,34 @@ pub(super) fn build_material(
     }
 }
 
-pub(super) fn set_lighting(world: &mut World, lighting: crate::management::LightingTechnology) {
-    let entries: Vec<(Entity, NativeMaterialSpec)> = world
-        .query::<(Entity, &NativeMaterialSpec)>()
-        .iter(world)
-        .map(|(entity, spec)| (entity, spec.clone()))
-        .collect();
+pub(crate) fn set_lighting(world: &mut World, lighting: crate::management::LightingTechnology) {
+    set_lighting_under(world, lighting, None);
+}
+
+pub(crate) fn set_lighting_under(
+    world: &mut World,
+    lighting: crate::management::LightingTechnology,
+    scope_root: Option<Entity>,
+) {
+    let entries: Vec<(Entity, NativeMaterialSpec)> = if let Some(root) = scope_root {
+        let mut out = Vec::new();
+        let mut stack = vec![root];
+        while let Some(e) = stack.pop() {
+            if let Some(spec) = world.get::<NativeMaterialSpec>(e) {
+                out.push((e, spec.clone()));
+            }
+            if let Some(children) = world.get::<Children>(e) {
+                stack.extend(children.iter());
+            }
+        }
+        out
+    } else {
+        world
+            .query::<(Entity, &NativeMaterialSpec)>()
+            .iter(world)
+            .map(|(entity, spec)| (entity, spec.clone()))
+            .collect()
+    };
     for (entity, spec) in entries {
         let handle = build_material(world, &spec, lighting);
         let mut entity_mut = world.entity_mut(entity);
@@ -122,6 +144,26 @@ pub(super) fn set_lighting(world: &mut World, lighting: crate::management::Light
             MaterialHandle::Standard(handle) => {
                 entity_mut.insert(MeshMaterial3d(handle));
             }
+        }
+    }
+}
+
+pub(super) fn apply_mtoon_tint(world: &mut World, backdrop: Option<([f32; 3], f32)>) {
+    let mut materials = world.resource_mut::<Assets<MtoonMaterial>>();
+    for (_, mat) in materials.iter_mut() {
+        if let Some(([r, g, b], strength)) = backdrop {
+            let s = strength.clamp(0.0, 1.0);
+            mat.parametric_rim_color = Color::srgb(r, g, b);
+            mat.rim_lighting_mix_factor = (0.35 * s).clamp(0.0, 1.0);
+            mat.shade_factor = Color::srgb(
+                0.82 * (1.0 - 0.25 * s) + r * (0.25 * s),
+                0.80 * (1.0 - 0.25 * s) + g * (0.25 * s),
+                0.85 * (1.0 - 0.25 * s) + b * (0.25 * s),
+            );
+        } else {
+            mat.parametric_rim_color = Color::BLACK;
+            mat.rim_lighting_mix_factor = 0.0;
+            mat.shade_factor = Color::srgb(0.82, 0.80, 0.85);
         }
     }
 }
@@ -148,7 +190,7 @@ pub(super) fn load_prepared(path: &Path) -> Result<super::native_cache::CachedMo
     Ok(cached)
 }
 
-pub(super) fn load(path: &Path) -> Result<vca::Model> {
+pub(crate) fn load(path: &Path) -> Result<vca::Model> {
     let asset = if path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("pmx"))
@@ -157,6 +199,16 @@ pub(super) fn load(path: &Path) -> Result<vca::Model> {
         bail!("PMX import is currently available on Linux");
         #[cfg(target_os = "linux")]
         {
+            // Cargo's test harness owns `current_exe()` and rejects the
+            // application's private importer argument. Exercise the same
+            // provider import directly in tests; production still isolates
+            // untrusted PMX parsing in the bounded subprocess below.
+            #[cfg(test)]
+            {
+                companion_pmx::import(path)?
+            }
+            #[cfg(not(test))]
+            {
             let output = std::process::Command::new(std::env::current_exe()?)
                 .arg("--pmx-import-native")
                 .arg(path)
@@ -166,7 +218,12 @@ pub(super) fn load(path: &Path) -> Result<vca::Model> {
                 "PMX import failed: {}",
                 String::from_utf8_lossy(&output.stderr).trim()
             );
+            let diagnostics = String::from_utf8_lossy(&output.stderr);
+            if !diagnostics.trim().is_empty() {
+                eprintln!("{}", diagnostics.trim());
+            }
             vca::decode(&output.stdout, vca::Encoding::Binary)?
+            }
         }
     } else {
         let encoding = vca::Encoding::from_path(path)?;

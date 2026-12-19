@@ -7,6 +7,20 @@ use bevy::{
 };
 use serde_vrm::vrm1::vrmc_vrm::humanoid::HumanBoneName as Bone;
 
+// Held-pose pitch is distributed over the torso so it reads as a curl rather
+// than a single rigid lean. Negative pitch rotates the torso toward +Z/front.
+const HELD_HIP_CURL: f32 = -0.22;
+const HELD_SPINE_CURL: [f32; 3] = [-0.24, -0.20, -0.15];
+const HELD_HEAD_COUNTER: f32 = 0.14;
+const HELD_ARM_UPPER_FORWARD: f32 = 0.55;
+const HELD_ARM_LOWER_FORWARD: f32 = 1.45;
+const HELD_LEG_UPPER_FORWARD: f32 = 0.55;
+const HELD_LEG_LOWER_FORWARD: f32 = 1.45;
+
+fn hanging_direction(fwd: Vec3, right: Vec3, swing: Vec2, forward: f32) -> Vec3 {
+    (Vec3::NEG_Y + right * swing.x + fwd * (forward + swing.y)).normalize_or(Vec3::NEG_Y)
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 struct Spring {
     angle: Vec2,
@@ -243,7 +257,7 @@ pub(super) fn apply(ragdoll: &Ragdoll, world: &mut World, rig: &Rig, facing: Qua
     let right = body_facing * Vec3::X;
 
     let torso_swing = Quat::from_axis_angle(fwd, (-ragdoll.torso.angle.x + 0.05 * yaw_sign) * w)
-        * Quat::from_axis_angle(right, (0.06 + ragdoll.torso.angle.y * 0.45) * w);
+        * Quat::from_axis_angle(right, (HELD_HIP_CURL + ragdoll.torso.angle.y * 0.45) * w);
 
     if let Some(hips) = rig.joints.get(&Bone::Hips) {
         let (_, parent_rot, _) = parent_matrix(world, hips.entity).to_scale_rotation_translation();
@@ -254,12 +268,16 @@ pub(super) fn apply(ragdoll: &Ragdoll, world: &mut World, rig: &Rig, facing: Qua
         }
     }
 
-    for spine_bone in [Bone::Spine, Bone::Chest, Bone::UpperChest] {
+    for (spine_bone, held_curl) in [
+        (Bone::Spine, HELD_SPINE_CURL[0]),
+        (Bone::Chest, HELD_SPINE_CURL[1]),
+        (Bone::UpperChest, HELD_SPINE_CURL[2]),
+    ] {
         if let Some(spine) = rig.joints.get(&spine_bone) {
             let (_, parent_rot, _) =
                 parent_matrix(world, spine.entity).to_scale_rotation_translation();
             let bend = Quat::from_axis_angle(fwd, -ragdoll.torso.angle.x * 0.14 * w)
-                * Quat::from_axis_angle(right, (0.06 + ragdoll.torso.angle.y * 0.18) * w);
+                * Quat::from_axis_angle(right, (held_curl + ragdoll.torso.angle.y * 0.18) * w);
             if let Some(mut local) = world.get_mut::<Transform>(spine.entity) {
                 let world_rot = parent_rot * local.rotation;
                 local.rotation = (parent_rot.inverse() * bend * world_rot).normalize();
@@ -270,14 +288,15 @@ pub(super) fn apply(ragdoll: &Ragdoll, world: &mut World, rig: &Rig, facing: Qua
     if let Some(head) = rig.joints.get(&Bone::Head) {
         let (_, parent_rot, _) = parent_matrix(world, head.entity).to_scale_rotation_translation();
         let head_rot = Quat::from_axis_angle(fwd, -ragdoll.head.angle.x * 0.3 * w)
-            * Quat::from_axis_angle(right, ragdoll.head.angle.y * w);
+            * Quat::from_axis_angle(right, (HELD_HEAD_COUNTER + ragdoll.head.angle.y) * w);
         if let Some(mut local) = world.get_mut::<Transform>(head.entity) {
             let world_rot = parent_rot * local.rotation;
             local.rotation = (parent_rot.inverse() * head_rot * world_rot).normalize();
         }
     }
 
-    // Gravity pulls arms downward (Vec3::NEG_Y) with 2-link pendulum swing.
+    // Forearms hang forward of the torso with a visible elbow bend, while drag
+    // impulses continue to swing both links around the held-pose targets.
     for (side, (upper_bone, lower_bone, hand_bone)) in [
         (Bone::LeftUpperArm, Bone::LeftLowerArm, Bone::LeftHand),
         (Bone::RightUpperArm, Bone::RightLowerArm, Bone::RightHand),
@@ -286,18 +305,15 @@ pub(super) fn apply(ragdoll: &Ragdoll, world: &mut World, rig: &Rig, facing: Qua
     .enumerate()
     {
         let chain = ragdoll.arms[side];
-        let upper_dir = (Vec3::NEG_Y
-            + right * chain.upper.angle.x
-            + fwd * chain.upper.angle.y)
-            .normalize_or(Vec3::NEG_Y);
-        let lower_dir = (Vec3::NEG_Y
-            + right * chain.lower.angle.x
-            + fwd * chain.lower.angle.y)
-            .normalize_or(Vec3::NEG_Y);
-        dangle_limb(world, rig, upper_bone, lower_bone, hand_bone, upper_dir, lower_dir, w);
+        let upper_dir = hanging_direction(fwd, right, chain.upper.angle, HELD_ARM_UPPER_FORWARD);
+        let lower_dir = hanging_direction(fwd, right, chain.lower.angle, HELD_ARM_LOWER_FORWARD);
+        dangle_limb(
+            world, rig, upper_bone, lower_bone, hand_bone, upper_dir, lower_dir, w,
+        );
     }
 
-    // Gravity pulls legs downward (Vec3::NEG_Y) with 2-link pendulum swing.
+    // Thighs and shins angle progressively forward to keep both leg segments
+    // visible in front of the body while retaining spring-driven motion.
     for (side, (upper_bone, lower_bone, foot_bone)) in [
         (Bone::LeftUpperLeg, Bone::LeftLowerLeg, Bone::LeftFoot),
         (Bone::RightUpperLeg, Bone::RightLowerLeg, Bone::RightFoot),
@@ -306,15 +322,11 @@ pub(super) fn apply(ragdoll: &Ragdoll, world: &mut World, rig: &Rig, facing: Qua
     .enumerate()
     {
         let chain = ragdoll.legs[side];
-        let upper_dir = (Vec3::NEG_Y
-            + right * chain.upper.angle.x
-            + fwd * chain.upper.angle.y)
-            .normalize_or(Vec3::NEG_Y);
-        let lower_dir = (Vec3::NEG_Y
-            + right * chain.lower.angle.x
-            + fwd * chain.lower.angle.y)
-            .normalize_or(Vec3::NEG_Y);
-        dangle_limb(world, rig, upper_bone, lower_bone, foot_bone, upper_dir, lower_dir, w);
+        let upper_dir = hanging_direction(fwd, right, chain.upper.angle, HELD_LEG_UPPER_FORWARD);
+        let lower_dir = hanging_direction(fwd, right, chain.lower.angle, HELD_LEG_LOWER_FORWARD);
+        dangle_limb(
+            world, rig, upper_bone, lower_bone, foot_bone, upper_dir, lower_dir, w,
+        );
     }
 
     // Pin the Neck/scruff anchor so the body hangs from the neck rather than pivoting at the hips.
@@ -370,6 +382,29 @@ fn dangle_limb(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn held_pose_curls_the_torso_forward_across_the_spine() {
+        let torso_pitch = HELD_HIP_CURL + HELD_SPINE_CURL.into_iter().sum::<f32>();
+        assert!(HELD_HIP_CURL < 0.0);
+        assert!(HELD_SPINE_CURL.iter().all(|angle| *angle < 0.0));
+        assert!(torso_pitch < -0.75);
+        assert!(HELD_HEAD_COUNTER > 0.0);
+    }
+
+    #[test]
+    fn held_limb_segments_dangle_forward_with_visible_bends() {
+        let upper_arm = hanging_direction(Vec3::Z, Vec3::X, Vec2::ZERO, HELD_ARM_UPPER_FORWARD);
+        let lower_arm = hanging_direction(Vec3::Z, Vec3::X, Vec2::ZERO, HELD_ARM_LOWER_FORWARD);
+        let upper_leg = hanging_direction(Vec3::Z, Vec3::X, Vec2::ZERO, HELD_LEG_UPPER_FORWARD);
+        let lower_leg = hanging_direction(Vec3::Z, Vec3::X, Vec2::ZERO, HELD_LEG_LOWER_FORWARD);
+
+        for (upper, lower) in [(upper_arm, lower_arm), (upper_leg, lower_leg)] {
+            assert!(upper.z > 0.0 && lower.z > upper.z);
+            assert!(upper.y < 0.0 && lower.y < 0.0);
+            assert!(upper.distance(lower) > 0.2);
+        }
+    }
 
     #[test]
     fn limb_chain_converges_and_enforces_joint_limits() {

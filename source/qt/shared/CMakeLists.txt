@@ -13,6 +13,7 @@ qt_add_resources(dc-qt-shared "lucide_icons"
         icons/lucide/folder-open.svg
         icons/lucide/monitor.svg
         icons/lucide/music.svg
+        icons/lucide/person-ellipse.svg
         icons/lucide/pause.svg
         icons/lucide/play.svg
         icons/lucide/plus.svg
@@ -34,23 +35,4 @@ target_link_libraries(dc-qt-shared PUBLIC
     Qt6::Core
     Qt6::Gui
     Qt6::Svg
-    Qt6::Qml
-    Qt6::Quick
-)
-
-set_source_files_properties(qml/DesktopCompanion/Theme.qml PROPERTIES
-    QT_QML_SINGLETON_TYPE TRUE
-)
-
-qt_add_qml_module(dc-qt-shared
-    URI DesktopCompanion
-    VERSION 1.0
-    RESOURCE_PREFIX /qt/qml
-    QML_FILES
-        qml/DesktopCompanion/Theme.qml
-        qml/DesktopCompanion/DcButton.qml
-        qml/DesktopCompanion/DcCard.qml
-        qml/DesktopCompanion/DcHeader.qml
-        qml/DesktopCompanion/DcSectionLabel.qml
-        qml/DesktopCompanion/DcSwitch.qml
 )

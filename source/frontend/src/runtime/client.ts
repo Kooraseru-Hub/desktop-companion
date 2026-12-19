@@ -32,7 +32,8 @@ export type LightingTechnology = "auto" | "mtoon" | "pbr" | "unlit";
 export type WanderMode = "inArea" | "fullScreen" | "offScreen";
 
 export interface SharedSettings {
-  behaviorProfile: "interactive" | "ambient" | "stationary";
+  size: number;
+  behaviorProfile: "interactive" | "stationary";
   behavior: "idle" | "roam";
   roamingSpeed: number;
   footIk: boolean;
@@ -55,13 +56,12 @@ export interface SharedSettings {
 export type Overrides = Partial<SharedSettings>;
 
 export const sharedKeys = [
-  "behaviorProfile", "behavior", "roamingSpeed", "followCursor", "lookTransition", "lightingTechnology", "wanderMode", "footIk", "dragGravity", "danceLockX", "danceLockY", "danceLockZ", "hoverBehavior",
+  "size", "behaviorProfile", "behavior", "roamingSpeed", "followCursor", "lookTransition", "lightingTechnology", "footIk", "dragGravity", "hoverBehavior",
   "idlePlaylist", "walkPlaylist", "reactionPlaylist", "gesturePlaylist", "dancePlaylist",
 ] as const satisfies readonly (keyof SharedSettings)[];
 
 export interface CharacterSettings extends SharedSettings {
   wanderArea?: WanderArea | null;
-  size: number;
   roamingWidth: number;
   roamingHeight: number;
   debugIk: boolean;
@@ -131,6 +131,7 @@ export interface ManagementSnapshot extends Omit<RuntimeSnapshot, "companions"> 
   footPlantStatuses?: { characterId: string; stanceDetected: boolean }[];
   motionNames?: Record<string, string>;
   defaults: SharedSettings;
+  wanderArea?: WanderArea | null;
   dragHitArea: DragHitArea;
   pauseProcesses?: string[];
   dance?: DancePlayback | null;
@@ -149,6 +150,8 @@ export interface ManagementClient {
   setPauseProcesses(processes: string[]): Mutation;
   save(identity: CharacterIdentity, id?: string): Mutation;
   setDefaults(defaults: SharedSettings): Mutation;
+  setWanderArea(area: WanderArea): Mutation;
+  syncCharacter(id: string): Mutation;
   update(id: string, changes: Partial<Pick<ManagedCharacter, "enabled" | "settings" | "overrides">>): Mutation;
   resetPosition(id: string): Mutation;
   remove(id: string): Mutation;

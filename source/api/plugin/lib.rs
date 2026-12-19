@@ -5,6 +5,17 @@ use serde::Serialize;
 
 pub mod motion;
 
+/// Declarative spring-chain preset exported by a trusted built-in plugin.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct SecondaryMotionPreset {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub stiffness: f32,
+    pub damping: f32,
+    pub gravity_power: f32,
+    pub gravity_direction: [f32; 3],
+}
+
 /// Bounded content decoder; implementing it does not grant filesystem or process access.
 pub trait AnimationDecoder: Send + Sync {
     /// Decodes supplied bytes without obtaining ambient host execution authority.

@@ -53,6 +53,25 @@ pub struct VrmHandler {
     vrm0_materials:  Vec<MaterialProperty>,
     mtoon_materials: HashSet<usize>,
     node_entities:   HashMap<usize, Entity>,
+    expressions:     HashMap<usize, Vec<ExpressionBinding>>,
+}
+
+/// Stable source glTF node index carried onto each imported scene node.
+#[derive(Component, Clone, Copy, Debug, Reflect)]
+#[reflect(Component)]
+pub struct GltfNodeIndex(pub usize);
+
+/// Named model expressions bound to morph targets on one mesh node.
+#[derive(Component, Clone, Debug, Reflect)]
+#[reflect(Component)]
+pub struct ExpressionBindings(pub Vec<ExpressionBinding>);
+
+#[derive(Clone, Debug, Reflect)]
+pub struct ExpressionBinding {
+    pub names: Vec<String>,
+    pub target: usize,
+    pub weight: f32,
+    pub binary: bool,
 }
 
 impl GltfExtensionHandler for VrmHandler {
@@ -66,6 +85,7 @@ impl GltfExtensionHandler for VrmHandler {
         gltf: &gltf::Gltf,
         _settings: &GltfLoaderSettings,
     ) {
+        self.expressions = expression_bindings(gltf);
         if let Some(value) = gltf.extension_value(VrmcVrm::EXTENSION_NAME) {
             match serde_json::from_value::<VrmcVrm>(value.clone()) {
                 Ok(vrm) => {
@@ -140,6 +160,7 @@ impl GltfExtensionHandler for VrmHandler {
         entity: &mut EntityWorldMut,
     ) {
         self.node_entities.insert(gltf_node.index(), entity.id());
+        entity.insert(GltfNodeIndex(gltf_node.index()));
     }
 
     fn on_spawn_mesh_and_material(
@@ -172,8 +193,73 @@ impl GltfExtensionHandler for VrmHandler {
         if let Some(avatar) = &self.avatar {
             avatar.apply(scene_world, world_root_id, &self.node_entities);
         }
+        for (&index, bindings) in &self.expressions {
+            if let Some(&entity) = self.node_entities.get(&index)
+                && let Ok(mut entity) = scene_world.get_entity_mut(entity)
+            {
+                entity.insert(ExpressionBindings(bindings.clone()));
+            }
+        }
         self.node_entities.clear();
     }
+}
+
+/// Reads the morph bindings in VRM 0 and VRM 1 expressions.
+pub fn expression_bindings(gltf: &gltf::Gltf) -> HashMap<usize, Vec<ExpressionBinding>> {
+    let mut result = HashMap::<usize, Vec<ExpressionBinding>>::new();
+    if let Some(vrm) = gltf.extension_value("VRMC_vrm") {
+        if let Some(expressions) = vrm.get("expressions") {
+            for section in ["preset", "custom"] {
+                if let Some(entries) = expressions.get(section).and_then(|value| value.as_object()) {
+                    for (name, expression) in entries {
+                        let binary = expression.get("isBinary").and_then(|value| value.as_bool()).unwrap_or(false);
+                        if let Some(binds) = expression.get("morphTargetBinds").and_then(|value| value.as_array()) {
+                            for binding in binds {
+                                let (Some(node), Some(target), Some(weight)) = (
+                                    binding.get("node").and_then(|value| value.as_u64()),
+                                    binding.get("index").and_then(|value| value.as_u64()),
+                                    binding.get("weight").and_then(|value| value.as_f64()),
+                                ) else { continue };
+                                if !weight.is_finite() { continue; }
+                                result.entry(node as usize).or_default().push(ExpressionBinding {
+                                    names: vec![name.clone()], target: target as usize,
+                                    weight: (weight as f32).clamp(0.0, 1.0), binary,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else if let Some(vrm) = gltf.extension_value("VRM") {
+        let groups = vrm.get("blendShapeMaster").and_then(|v| v.get("blendShapeGroups")).and_then(|v| v.as_array());
+        if let Some(groups) = groups {
+            for group in groups {
+                let mut names = Vec::new();
+                for key in ["name", "presetName"] {
+                    if let Some(name) = group.get(key).and_then(|v| v.as_str()) {
+                        if !name.is_empty() && name != "unknown" && !names.iter().any(|n| n == name) { names.push(name.to_owned()); }
+                    }
+                }
+                if names.is_empty() { continue; }
+                let binary = group.get("isBinary").and_then(|v| v.as_bool()).unwrap_or(false);
+                if let Some(binds) = group.get("binds").and_then(|v| v.as_array()) {
+                    for binding in binds {
+                        let (Some(mesh), Some(target)) = (binding.get("mesh").and_then(|v| v.as_u64()), binding.get("index").and_then(|v| v.as_u64())) else { continue };
+                        let weight = binding.get("weight").and_then(|v| v.as_f64()).unwrap_or(100.0);
+                        if !weight.is_finite() { continue; }
+                        for node in gltf.nodes().filter(|node| node.mesh().is_some_and(|m| m.index() == mesh as usize)) {
+                            result.entry(node.index()).or_default().push(ExpressionBinding {
+                                names: names.clone(), target: target as usize,
+                                weight: (weight as f32 / 100.0).clamp(0.0, 1.0), binary,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    result
 }
 
 fn mtoon_label(material_label: &str) -> String {

@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Desktop Companion Canonical Joint Policy",
+  "description": "Specification for the 105 fixed canonical joint identifiers, variable-length chains, custom identifiers, aliases, and semantic separation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "canonicalIdentifiers",
+    "variableChains"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "canonicalIdentifiers": {
+      "type": "object",
+      "description": "105 fixed PascalCase canonical identifiers grouped by category (56 baseline humanoid/facial/hand, 34 optional deformation/appendage, 15 animation controls).",
+      "additionalProperties": false,
+      "required": [
+        "humanoid",
+        "facial",
+        "hand",
+        "extendedDeformation",
+        "appendage",
+        "animationControl"
+      ],
+      "properties": {
+        "humanoid": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/canonicalEntry" }
+        },
+        "facial": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/canonicalEntry" }
+        },
+        "hand": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/canonicalEntry" }
+        },
+        "extendedDeformation": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/canonicalEntry" }
+        },
+        "appendage": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/canonicalEntry" }
+        },
+        "animationControl": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/canonicalEntry" }
+        }
+      }
+    },
+    "variableChains": {
+      "type": "array",
+      "description": "Variable-length chain bases supporting zero-based segment indices and optional period-free instance identifiers.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["prefix", "category"],
+        "properties": {
+          "prefix": { "$ref": "#/$defs/pascalIdentifier" },
+          "category": {
+            "enum": ["variableChain"]
+          },
+          "notes": { "type": "string" }
+        }
+      }
+    },
+    "customIdentifiers": {
+      "type": "array",
+      "description": "User-defined non-canonical bone, chain, or control identifiers.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": { "$ref": "#/$defs/jointIdentifier" },
+          "notes": { "type": "string" }
+        }
+      }
+    },
+    "customAliases": {
+      "type": "object",
+      "description": "Global or per-model user-defined aliases targeting canonical, chain, or custom identifiers. Must not be cyclic, ambiguous, or collide with reserved canonical identifiers.",
+      "additionalProperties": { "$ref": "#/$defs/jointIdentifier" }
+    },
+    "perModelOverrides": {
+      "type": "object",
+      "description": "Per-model custom identifiers and custom aliases keyed by model identifier or path.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "customIdentifiers": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/jointIdentifier" }
+          },
+          "customAliases": {
+            "type": "object",
+            "additionalProperties": { "$ref": "#/$defs/jointIdentifier" }
+          }
+        }
+      }
+    },
+    "semanticSeparation": {
+      "type": "object",
+      "description": "Explicitly separates bone identity, source bone name, hierarchy, deformation behavior, animation controls, and retargeting constraints.",
+      "additionalProperties": false,
+      "properties": {
+        "boneIdentity": { "type": "string" },
+        "sourceBoneName": { "type": "string" },
+        "hierarchy": { "type": "string" },
+        "deformation": { "type": "string" },
+        "animationControl": { "type": "string" },
+        "retargeting": { "type": "string" }
+      }
+    },
+    "facialExpressions": {
+      "type": "object",
+      "description": "Morph targets, blend shapes, and expression identifiers are standardized separately from skeletal joints.",
+      "additionalProperties": true
+    }
+  },
+  "$defs": {
+    "pascalIdentifier": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Za-z0-9]*$"
+    },
+    "chainIdentifier": {
+      "type": "string",
+      "description": "Variable-length chain: {Chain}.{Index} for default instance or {Chain}.{Instance}.{Index} for named/numbered instance. Index is zero-based; Instance contains no periods.",
+      "pattern": "^[A-Z][A-Za-z0-9]*(\\.[^.]+)?\\.(0|[1-9][0-9]*)$"
+    },
+    "jointIdentifier": {
+      "anyOf": [
+        { "$ref": "#/$defs/pascalIdentifier" },
+        { "$ref": "#/$defs/chainIdentifier" },
+        {
+          "type": "string",
+          "minLength": 1
+        }
+      ]
+    },
+    "canonicalEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": { "$ref": "#/$defs/pascalIdentifier" },
+        "standardAliases": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/pascalIdentifier" }
+        },
+        "notes": { "type": "string" }
+      }
+    }
+  }
+}

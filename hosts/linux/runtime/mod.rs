@@ -1,14 +1,22 @@
 //! Linux application integration and native Wayland/Plasma coordination.
 
+pub(crate) mod backdrop;
+mod behavior;
 pub(crate) mod cursor;
 mod frame;
 mod hit_area;
 mod managed;
-pub(crate) use managed::{run_managed, start_managed, stop_managed};
+pub(crate) use managed::{
+    run_managed, run_shared_world, start_managed, start_shared_world, stop_managed,
+};
 mod playlist;
 pub(crate) mod present;
 mod session;
+mod world;
 pub(crate) use session::validate_wander_area;
+mod area_picker;
+use crate::management::WanderArea;
+pub(crate) use area_picker::pick as pick_wander_area;
 
 use crate::app::{
     self, animation,

@@ -1,4 +1,4 @@
-import type { CharacterIdentity, DanceCommand, DragHitArea, Language, ManagedCharacter, ManagementClient, ManagementSnapshot, SharedSettings } from "./client";
+import type { CharacterIdentity, DanceCommand, DragHitArea, Language, ManagedCharacter, ManagementClient, ManagementSnapshot, SharedSettings, WanderArea } from "./client";
 
 export type Request =
   | { action: "snapshot" }
@@ -8,6 +8,8 @@ export type Request =
   | { action: "setPauseProcesses"; processes: string[] }
   | { action: "save"; identity: CharacterIdentity; id?: string }
   | { action: "setDefaults"; defaults: SharedSettings }
+  | { action: "setWanderArea"; area: WanderArea }
+  | { action: "syncCharacter"; id: string }
   | ({ action: "update"; id: string } & Partial<Pick<ManagedCharacter, "enabled" | "settings" | "overrides">>)
   | { action: "resetPosition"; id: string }
   | { action: "remove"; id: string }
@@ -32,6 +34,8 @@ export function managementClient(send: (value: Request) => Promise<RuntimeManage
     setPauseProcesses: (processes) => request({ action: "setPauseProcesses", processes }),
     save: (identity, id) => request({ action: "save", identity, id }),
     setDefaults: (defaults) => request({ action: "setDefaults", defaults }),
+    setWanderArea: (area) => request({ action: "setWanderArea", area }),
+    syncCharacter: (id) => request({ action: "syncCharacter", id }),
     update: (id, changes) => request({ action: "update", id, ...changes }),
     resetPosition: (id) => request({ action: "resetPosition", id }),
     remove: (id) => request({ action: "remove", id }),

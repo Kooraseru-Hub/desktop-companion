@@ -1,10 +1,10 @@
 //! Bevy plugin for loading [VRM](https://vrm.dev/en/) avatars.
 //! Loads VRM 0.0 and 1.0 avatars into a single 1.0-shaped component model.
 //!
-//! Supports humanoid bones, MToon materials, first person and spring
-//! bones.
-//! Not yet supported: expressions, look-at, node constraints and spring
-//! colliders.
+//! Supports humanoid bones, MToon materials, first person, spring bones, and
+//! expression morph bindings for the host's facial animation player.
+//! Expression material and texture bindings, look-at, node constraints and
+//! spring colliders are not supported here.
 
 use bevy::{
     gltf::{
@@ -60,6 +60,9 @@ impl Plugin for VrmPlugin {
         app.add_plugins(MtoonPlugin)
             .init_asset::<Vrm>()
             .register_type::<HumanBoneName>()
+            .register_type::<extensions::GltfNodeIndex>()
+            .register_type::<extensions::ExpressionBinding>()
+            .register_type::<extensions::ExpressionBindings>()
             .register_type::<FirstPersonType>()
             .add_observer(first_person::setup_first_person)
             .add_systems(Update, spawn_vrm_scenes);

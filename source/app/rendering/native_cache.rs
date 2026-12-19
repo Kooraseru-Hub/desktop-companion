@@ -17,7 +17,7 @@ use serde_vrm::vrm1::vrmc_vrm::humanoid::HumanBoneName;
 use std::path::Path;
 use virtual_character_asset as vca;
 
-const MAGIC: &[u8; 8] = b"DCNC0003";
+const MAGIC: &[u8; 8] = b"DCNC0005";
 
 pub(super) struct CachedTexture {
     pub(super) width: u32,
@@ -37,6 +37,7 @@ pub(super) struct CachedMaterial {
 }
 
 pub(super) struct CachedNode {
+    pub(super) name: Option<String>,
     pub(super) parent: Option<u32>,
     pub(super) translation: [f32; 3],
     pub(super) rotation: [f32; 4],
@@ -77,6 +78,7 @@ pub(super) struct CachedModel {
     pub(super) humanoid: Vec<(u32, HumanBoneName)>,
     pub(super) skins: Vec<CachedSkin>,
     pub(super) meshes: Vec<CachedMesh>,
+    pub(super) expressions: Vec<vca::Expression>,
 }
 
 pub(super) fn read_bounds(path: &Path) -> Result<(Vec3, Vec3)> {
@@ -185,6 +187,7 @@ pub(super) fn from_vca(model: &vca::Model) -> Result<CachedModel> {
         .nodes
         .iter()
         .map(|node| CachedNode {
+            name: node.name.clone(),
             parent: node.parent,
             translation: node.translation,
             rotation: node.rotation,
@@ -290,6 +293,7 @@ pub(super) fn from_vca(model: &vca::Model) -> Result<CachedModel> {
         humanoid,
         skins,
         meshes,
+        expressions: model.expressions.clone(),
     })
 }
 
@@ -334,6 +338,10 @@ pub(super) fn write(path: &Path, model: &CachedModel) -> Result<()> {
 
     push_u32(&mut out, model.nodes.len() as u32);
     for node in &model.nodes {
+        let name = node.name.as_deref().unwrap_or("").as_bytes();
+        ensure!(name.len() <= 65_536, "Cached node name is too long");
+        push_u32(&mut out, name.len() as u32);
+        out.extend_from_slice(name);
         push_i32(&mut out, node.parent.map_or(-1, |v| v as i32));
         push_f32_slice(&mut out, &node.translation);
         push_f32_slice(&mut out, &node.rotation);
@@ -428,6 +436,11 @@ pub(super) fn write(path: &Path, model: &CachedModel) -> Result<()> {
         }
     }
 
+    let expressions = serde_json::to_vec(&model.expressions)?;
+    ensure!(expressions.len() <= 16 * 1024 * 1024, "Cached expressions exceed size limit");
+    push_u32(&mut out, expressions.len() as u32);
+    out.extend_from_slice(&expressions);
+
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -499,6 +512,10 @@ pub(super) fn read(path: &Path) -> Result<CachedModel> {
     let node_count = reader.u32()? as usize;
     let mut nodes = Vec::with_capacity(node_count);
     for _ in 0..node_count {
+        let name_len = reader.u32()? as usize;
+        ensure!(name_len <= 65_536, "Cached node name is too long");
+        let name = std::str::from_utf8(reader.take(name_len)?)?;
+        let name = (!name.is_empty()).then(|| name.to_owned());
         let parent = reader.opt_u32(node_count)?;
         let translation = reader.f32_array()?;
         let rotation = reader.f32_array()?;
@@ -506,6 +523,7 @@ pub(super) fn read(path: &Path) -> Result<CachedModel> {
         let mesh = reader.opt_u32_unbounded()?;
         let skin = reader.opt_u32_unbounded()?;
         nodes.push(CachedNode {
+            name,
             parent,
             translation,
             rotation,
@@ -647,6 +665,17 @@ pub(super) fn read(path: &Path) -> Result<CachedModel> {
             primitives,
         });
     }
+    let expression_len = reader.u32()? as usize;
+    ensure!(expression_len <= 16 * 1024 * 1024, "Cached expressions exceed size limit");
+    let expressions: Vec<vca::Expression> = serde_json::from_slice(reader.take(expression_len)?)?;
+    for expression in &expressions {
+        ensure!(!expression.name.is_empty() && expression.name.len() <= 1024, "Invalid cached expression name");
+        for binding in &expression.morphs {
+            let node = nodes.get(binding.node as usize).ok_or_else(|| anyhow::anyhow!("Invalid cached expression node"))?;
+            let mesh = node.mesh.and_then(|index| meshes.get(index as usize)).ok_or_else(|| anyhow::anyhow!("Invalid cached expression mesh"))?;
+            ensure!((binding.target as usize) < mesh.morph_weights.len() && binding.weight.is_finite(), "Invalid cached expression target");
+        }
+    }
     ensure!(reader.pos == bytes.len(), "Trailing bytes in model cache");
     Ok(CachedModel {
         center,
@@ -657,6 +686,7 @@ pub(super) fn read(path: &Path) -> Result<CachedModel> {
         humanoid,
         skins,
         meshes,
+        expressions,
     })
 }
 
@@ -703,12 +733,21 @@ pub(super) fn mesh_from_cached(primitive: CachedPrimitive) -> Result<Mesh> {
     Ok(mesh)
 }
 
-pub(super) fn spawn_cached(
+pub(crate) fn spawn_cached(
     world: &mut World,
     model: CachedModel,
     lighting: crate::management::LightingTechnology,
 ) -> Result<Vec<Handle<Image>>> {
-    world.insert_resource(crate::app::animation::CalibrateArms);
+    spawn_cached_under(world, model, lighting, None)
+}
+
+pub(crate) fn spawn_cached_under(
+    world: &mut World,
+    model: CachedModel,
+    lighting: crate::management::LightingTechnology,
+    parent_root: Option<Entity>,
+) -> Result<Vec<Handle<Image>>> {
+    let expressions = model.expressions;
     let textures: Vec<_> = {
         let mut images = world.resource_mut::<Assets<Image>>();
         model
@@ -738,17 +777,22 @@ pub(super) fn spawn_cached(
     let entities: Vec<_> = model
         .nodes
         .iter()
-        .map(|node| {
-            world
+        .enumerate()
+        .map(|(index, node)| {
+            let mut entity = world
                 .spawn((
+                    crate::app::animation::ModelNodeIndex(index as u32),
                     Transform {
                         translation: node.translation.into(),
                         rotation: Quat::from_array(node.rotation),
                         scale: node.scale.into(),
                     },
                     Visibility::Inherited,
-                ))
-                .id()
+                ));
+            if let Some(name) = &node.name {
+                entity.insert(Name::new(name.clone()));
+            }
+            entity.id()
         })
         .collect();
     for (node, bone) in model.humanoid {
@@ -781,6 +825,10 @@ pub(super) fn spawn_cached(
             world
                 .entity_mut(entity)
                 .insert(ChildOf(entities[parent as usize]));
+        } else if let Some(root_parent) = parent_root {
+            world
+                .entity_mut(entity)
+                .insert(ChildOf(root_parent));
         }
         let Some(mesh) = node.mesh.and_then(|idx| meshes[idx as usize].take()) else {
             continue;
@@ -790,6 +838,17 @@ pub(super) fn spawn_cached(
                 .material
                 .map_or_else(|| default_spec.clone(), |id| materials[id as usize].clone());
             let target_indices = primitive.morph_target_indices.clone();
+            let mut facial_bindings = Vec::new();
+            for expression in &expressions {
+                for binding in expression.morphs.iter().filter(|binding| binding.node as usize == index) {
+                    if let Some(target) = target_indices.iter().position(|&target| target == binding.target) {
+                        facial_bindings.push(bevy_vrm::extensions::ExpressionBinding {
+                            names: vec![expression.name.clone()], target,
+                            weight: binding.weight, binary: false,
+                        });
+                    }
+                }
+            }
             let skinned = primitive.joints.is_some() && primitive.weights.is_some();
             let geometry = world.resource_mut::<Assets<Mesh>>().add(mesh_from_cached(primitive)?);
             let material_handle = super::native_model::build_material(world, &spec, lighting);
@@ -816,6 +875,9 @@ pub(super) fn spawn_cached(
                         .map(|idx| mesh.morph_weights[idx as usize])
                         .collect(),
                 });
+            }
+            if !facial_bindings.is_empty() {
+                child.insert(bevy_vrm::extensions::ExpressionBindings(facial_bindings));
             }
         }
     }
@@ -920,6 +982,7 @@ mod tests {
                 emissive_texture: None,
             }],
             nodes: vec![CachedNode {
+                name: Some("custom-bone".into()),
                 parent: None,
                 translation: [0.0, 0.8, 0.0],
                 rotation: [0.0, 0.0, 0.0, 1.0],
@@ -954,12 +1017,15 @@ mod tests {
                     ],
                 }],
             }],
+            expressions: vec![vca::Expression { name: "あ".into(), morphs: vec![vca::MorphBinding { node: 0, target: 0, weight: 1.0 }] }],
         };
         write(&file, &sample).unwrap();
         assert_eq!(read_bounds(&file).unwrap(), (sample.center, sample.extent));
         let restored = read(&file).unwrap();
+        assert_eq!(restored.nodes[0].name.as_deref(), Some("custom-bone"));
         assert_eq!(restored.textures[0].rgba, vec![255, 128, 64, 255]);
         assert_eq!(restored.meshes[0].primitives[0].morph_deltas.len(), 3);
+        assert_eq!(restored.expressions[0].name, "あ");
 
         let bytes = std::fs::read(&file).unwrap();
         std::fs::write(&file, &bytes[..bytes.len() - 4]).unwrap();

@@ -10,6 +10,7 @@ path = "lib.rs"
 
 [dependencies]
 anyhow = "1"
+companion-joints = { path = "../../../source/api/joints" }
 companion-plugin-api = { path = "../../../source/api/plugin" }
 yaml-rust2 = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }

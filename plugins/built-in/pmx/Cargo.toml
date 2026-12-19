@@ -14,6 +14,8 @@ path = "convert.rs"
 
 [dependencies]
 anyhow = "1"
+companion-joints = { path = "../../../source/api/joints" }
+companion-plugin-api = { path = "../../../source/api/plugin" }
 glam = "0.32"
 mmd-anim-format = "0.5"
 mmd-anim-runtime = "0.5"

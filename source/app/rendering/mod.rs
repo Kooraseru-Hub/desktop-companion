@@ -20,9 +20,10 @@ use bevy::{
     },
     prelude::{
         App, AssetPlugin, AssetServer, Assets, Camera, Camera3d, ClearColor, ClearColorConfig,
-        Color, Commands, DefaultPlugins, DirectionalLight, EulerRot, Handle, Image, Mesh3d, Msaa,
-        On, PerspectiveProjection, PluginGroup, Projection, Quat, Query, Res, ResMut, Resource,
-        Startup, Transform, Update, Vec3, WindowPlugin, default,
+        Color, Commands, Component, DefaultPlugins, DirectionalLight, Entity, EulerRot,
+        GlobalAmbientLight, Handle, Image, Mesh3d, Msaa, On, PerspectiveProjection, PluginGroup,
+        PointLight, Projection, Quat, Query, Res, ResMut, Resource, Startup, Transform, Update,
+        Vec3, WindowPlugin, With, default,
     },
     render::{
         render_resource::PipelineCache,
@@ -34,10 +35,32 @@ use bevy::{
 use bevy_shader_mtoon::MtoonSun;
 use bevy_vrm::{VrmPlugin, instance::VrmInstance, loader::Vrm};
 use image::RgbaImage;
+use std::collections::{BTreeMap, HashSet};
 use std::time::{Duration, Instant};
 
 pub(crate) const WIDTH: u32 = 480;
 pub(crate) const HEIGHT: u32 = 560;
+
+#[derive(Clone)]
+pub(crate) struct SharedGpu {
+    device: bevy::render::renderer::RenderDevice,
+    queue: bevy::render::renderer::RenderQueue,
+    adapter_info: bevy::render::renderer::RenderAdapterInfo,
+    adapter: bevy::render::renderer::RenderAdapter,
+    instance: bevy::render::renderer::RenderInstance,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BackdropSample {
+    pub color: [f32; 3],
+    pub luminance: f32,
+}
+
+#[derive(Component)]
+struct ManagedPointLight;
+
+#[derive(Resource, Default)]
+struct ModelCenter(Vec3);
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub(crate) const MAX_TARGET_DIMENSION: u32 = 4096;
 
@@ -57,6 +80,215 @@ struct Capture {
     streaming: bool,
     in_flight: usize,
     size: (u32, u32),
+}
+
+#[derive(Component, Clone, Default)]
+struct ManualBoneMappings {
+    bindings: BTreeMap<u32, Option<String>>,
+    applied: HashSet<u32>,
+}
+
+#[derive(Resource, Default)]
+struct GlobalManualBoneMappings(ManualBoneMappings);
+
+#[derive(Resource, Default)]
+struct ManualMappingWorkPending(bool);
+
+impl ManualBoneMappings {
+    fn from_overrides(overrides: &BTreeMap<String, Option<String>>) -> Self {
+        let bindings = overrides.iter().filter_map(|(node, target)| {
+            let index = node.strip_prefix("n:")?.parse::<u32>().ok()?;
+            if let Some(target) = target
+                && humanoid_bone_for_mapping(target).is_none()
+                && !chain_target_for_mapping(target).is_some()
+            {
+                eprintln!("Manual mapping {node} -> {target} is not a supported retarget target; named source tracks remain available.");
+            }
+            Some((index, target.clone()))
+        }).collect();
+        Self { bindings, applied: HashSet::new() }
+    }
+}
+
+fn humanoid_bone_for_mapping(mapping: &str) -> Option<serde_vrm::vrm1::vrmc_vrm::humanoid::HumanBoneName> {
+    let companion_joints::JointId::Canonical(joint) = companion_joints::JointId::parse(mapping).ok()? else {
+        return None;
+    };
+    let mut chars = joint.as_str().chars();
+    let first = chars.next()?;
+    let name = first.to_lowercase().collect::<String>() + chars.as_str();
+    serde_json::from_value(serde_json::Value::String(name)).ok()
+}
+
+fn chain_target_for_mapping(mapping: &str) -> Option<String> {
+    let joint = companion_joints::JointId::parse(mapping).ok()?;
+    match &joint {
+        companion_joints::JointId::Chain { base, .. }
+            if companion_joints::JointId::is_standardized_chain_base(base) =>
+        {
+            Some(joint.to_string())
+        }
+        _ => None,
+    }
+}
+
+fn is_descendant_of(world: &bevy::prelude::World, entity: Entity, root: Entity) -> bool {
+    let mut current = entity;
+    for _ in 0..4096 {
+        if current == root { return true; }
+        let Some(parent) = world.get::<bevy::prelude::ChildOf>(current) else { return false; };
+        current = parent.parent();
+    }
+    false
+}
+
+fn apply_mapping_set(
+    world: &mut bevy::prelude::World,
+    scope: Option<Entity>,
+    mappings: &mut ManualBoneMappings,
+    nodes: &[(Entity, u32)],
+) {
+    if mappings.bindings.is_empty() { return; }
+    for &(entity, index) in nodes {
+        let Some(mapping) = mappings.bindings.get(&index).cloned() else { continue; };
+        if mappings.applied.contains(&index)
+            || scope.is_some_and(|root| !is_descendant_of(world, entity, root))
+        {
+            continue;
+        }
+        if mapping.is_none()
+            || mapping.as_deref().is_some_and(|value| {
+                humanoid_bone_for_mapping(value).is_some() || chain_target_for_mapping(value).is_some()
+            })
+        {
+            let mut node = world.entity_mut(entity);
+            node.remove::<serde_vrm::vrm1::vrmc_vrm::humanoid::HumanBoneName>();
+            node.remove::<crate::app::animation::MappedJointTarget>();
+            if let Some(target) = mapping.as_deref().and_then(humanoid_bone_for_mapping) {
+                node.insert(target);
+            } else if let Some(target) = mapping.as_deref().and_then(chain_target_for_mapping) {
+                node.insert(crate::app::animation::MappedJointTarget(target));
+            }
+        }
+        mappings.applied.insert(index);
+    }
+}
+
+fn apply_manual_mappings(world: &mut bevy::prelude::World) {
+    if world
+        .get_resource::<ManualMappingWorkPending>()
+        .is_some_and(|pending| !pending.0)
+    {
+        return;
+    }
+    let indexed_nodes: Vec<_> = {
+        let mut query = world.query::<(
+            Entity,
+            Option<&crate::app::animation::ModelNodeIndex>,
+            Option<&bevy_vrm::extensions::GltfNodeIndex>,
+        )>();
+        query.iter(world).filter_map(|(entity, native, gltf)| {
+            native.map(|index| (entity, index.0))
+                .or_else(|| gltf.map(|index| (entity, index.0 as u32)))
+        }).collect()
+    };
+
+    if let Some(mut mappings) = world.remove_resource::<GlobalManualBoneMappings>() {
+        apply_mapping_set(world, None, &mut mappings.0, &indexed_nodes);
+        world.insert_resource(mappings);
+    }
+
+    let roots: Vec<_> = {
+        let mut query = world.query_filtered::<Entity, bevy::prelude::With<WorldActorRoot>>();
+        query.iter(world).collect()
+    };
+    for root in roots {
+        let Some(mut mappings) = world.entity_mut(root).take::<ManualBoneMappings>() else { continue; };
+        apply_mapping_set(world, Some(root), &mut mappings, &indexed_nodes);
+        world.entity_mut(root).insert(mappings);
+    }
+    let global_pending = world
+        .get_resource::<GlobalManualBoneMappings>()
+        .is_some_and(|mappings| mappings.0.applied.len() < mappings.0.bindings.len());
+    let actor_pending = {
+        let mut query = world.query_filtered::<&ManualBoneMappings, bevy::prelude::With<WorldActorRoot>>();
+        query.iter(world).any(|mappings| mappings.applied.len() < mappings.bindings.len())
+    };
+    if let Some(mut pending) = world.get_resource_mut::<ManualMappingWorkPending>() {
+        pending.0 = global_pending || actor_pending;
+    }
+}
+
+#[cfg(test)]
+mod manual_mapping_tests {
+    use super::*;
+    use serde_vrm::vrm1::vrmc_vrm::humanoid::HumanBoneName;
+
+    #[test]
+    fn canonical_targets_translate_to_renderer_humanoid_bones() {
+        assert_eq!(humanoid_bone_for_mapping("Hips"), Some(HumanBoneName::Hips));
+        assert_eq!(humanoid_bone_for_mapping("LeftHand"), Some(HumanBoneName::LeftHand));
+        assert_eq!(humanoid_bone_for_mapping("Tail.0"), None);
+        assert_eq!(chain_target_for_mapping("Tail.0"), Some("Tail.0".to_owned()));
+        assert_eq!(humanoid_bone_for_mapping("unknown"), None);
+    }
+
+    #[test]
+    fn mappings_are_indexed_by_imported_node_identity() {
+        let mappings = ManualBoneMappings::from_overrides(&[
+            ("n:12".to_owned(), Some("Head".to_owned())),
+            ("n:13".to_owned(), None),
+            ("n:14".to_owned(), Some("Tail.0".to_owned())),
+            ("bad".to_owned(), Some("Hips".to_owned())),
+        ].into_iter().collect());
+        assert_eq!(mappings.bindings.len(), 3);
+        assert_eq!(mappings.bindings.get(&12), Some(&Some("Head".to_owned())));
+        assert_eq!(mappings.bindings.get(&13), Some(&None));
+        assert_eq!(mappings.bindings.get(&14), Some(&Some("Tail.0".to_owned())));
+    }
+
+    #[test]
+    fn explicit_mapping_and_unmapping_apply_only_under_their_actor_root() {
+        use bevy::prelude::{ChildOf, Name, World};
+
+        let mut world = World::new();
+        let first_root = world.spawn((WorldActorRoot, Name::new("first"))).id();
+        let second_root = world.spawn((WorldActorRoot, Name::new("second"))).id();
+        let first_hips = world.spawn((
+            crate::app::animation::ModelNodeIndex(0),
+            HumanBoneName::Head,
+            ChildOf(first_root),
+        )).id();
+        let second_hips = world.spawn((
+            crate::app::animation::ModelNodeIndex(0),
+            HumanBoneName::Head,
+            ChildOf(second_root),
+        )).id();
+        let explicit_unmap = world.spawn((
+            crate::app::animation::ModelNodeIndex(1),
+            HumanBoneName::Head,
+            ChildOf(first_root),
+        )).id();
+        let mapped_chain = world.spawn((
+            crate::app::animation::ModelNodeIndex(2),
+            ChildOf(first_root),
+        )).id();
+        world.entity_mut(first_root).insert(ManualBoneMappings::from_overrides(&[
+            ("n:0".to_owned(), Some("Hips".to_owned())),
+            ("n:1".to_owned(), None),
+            ("n:2".to_owned(), Some("Tail.0".to_owned())),
+        ].into_iter().collect()));
+
+        apply_manual_mappings(&mut world);
+
+        assert_eq!(world.get::<HumanBoneName>(first_hips), Some(&HumanBoneName::Hips));
+        assert_eq!(world.get::<HumanBoneName>(second_hips), Some(&HumanBoneName::Head));
+        assert!(world.get::<HumanBoneName>(explicit_unmap).is_none());
+        assert_eq!(
+            world.get::<crate::app::animation::MappedJointTarget>(mapped_chain),
+            Some(&crate::app::animation::MappedJointTarget("Tail.0".to_owned())),
+        );
+    }
 }
 
 /// Owns the Bevy scene, GPU target and bounded capture lifecycle for one prepared avatar.
@@ -124,23 +356,46 @@ impl Renderer {
         reference: Option<crate::app::animation::mate::Reference>,
         lighting: crate::management::LightingTechnology,
     ) -> Result<Self> {
-        // Reserve room for animated poses beyond the rest-pose bounds.
-        let vertical =
-            (model.extent.y * 1.28).max(model.extent.x * HEIGHT as f32 / WIDTH as f32 * 1.28);
-        let gpu = bevy::render::settings::WgpuSettings::default();
-        #[cfg(target_os = "windows")]
-        let gpu = bevy::render::settings::WgpuSettings {
-            // Prefer the native Windows backend. Adreno's Vulkan storage-binding
-            // limit is too small for some VRM morph buffers. Keep explicit user overrides.
-            backends: Some(wgpu::Backends::from_env().unwrap_or(wgpu::Backends::DX12)),
-            ..gpu
+        Self::with_lighting_and_gpu(model, clip, foot_ik, reference, lighting, None)
+    }
+
+    /// Creates a renderer optionally reusing an existing GPU device/queue/instance.
+    pub(crate) fn with_lighting_and_gpu(
+        model: Model,
+        clip: Option<crate::app::animation::Clip>,
+        foot_ik: bool,
+        reference: Option<crate::app::animation::mate::Reference>,
+        lighting: crate::management::LightingTechnology,
+        shared_gpu: Option<SharedGpu>,
+    ) -> Result<Self> {
+        let (vertical, floor_fraction) = framing_metrics(&model);
+        let render_creation = if let Some(shared) = shared_gpu {
+            bevy::render::settings::RenderCreation::manual(
+                shared.device,
+                shared.queue,
+                shared.adapter_info,
+                shared.adapter,
+                shared.instance,
+            )
+        } else {
+            let gpu = bevy::render::settings::WgpuSettings::default();
+            #[cfg(target_os = "windows")]
+            let gpu = bevy::render::settings::WgpuSettings {
+                // Prefer the native Windows backend. Adreno's Vulkan storage-binding
+                // limit is too small for some VRM morph buffers. Keep explicit user overrides.
+                backends: Some(wgpu::Backends::from_env().unwrap_or(wgpu::Backends::DX12)),
+                ..gpu
+            };
+            gpu.into()
         };
         let mut app = App::new();
         app.insert_resource(ClearColor(Color::NONE))
+            .insert_resource(GlobalManualBoneMappings::default())
+            .insert_resource(ManualMappingWorkPending::default())
             .add_plugins(
                 DefaultPlugins
                     .set(bevy::render::RenderPlugin {
-                        render_creation: gpu.into(),
+                        render_creation,
                         ..default()
                     })
                     .set(AssetPlugin {
@@ -221,14 +476,14 @@ impl Renderer {
         });
         let mut look = crate::app::animation::look::Look::default();
         look.rest_forward = if native { Vec3::Z } else { Vec3::NEG_Z };
-        app.insert_resource(playback)
+        app.insert_resource(crate::app::animation::CalibrateArms)
+            .insert_resource(playback)
             .insert_resource(look)
             .add_systems(
                 Update,
                 (
-                    crate::app::animation::look::restore,
-                    crate::app::animation::animate,
-                    crate::app::animation::look::update,
+                    apply_manual_mappings,
+                    crate::app::animation::animate_character_resources,
                     crate::app::animation::collect_debug,
                     crate::app::animation::draw_ik,
                     crate::app::animation::look::draw_debug,
@@ -314,6 +569,7 @@ impl Renderer {
                     DebandDither::Disabled,
                     Msaa::Sample4,
                 ));
+                commands.insert_resource(ModelCenter(center));
                 commands.spawn((
                     DirectionalLight {
                         illuminance: 10_000.0,
@@ -345,7 +601,7 @@ impl Renderer {
             vertical,
             camera_x: 0.0,
             #[cfg(target_os = "linux")]
-            floor_fraction: 0.5 + model.extent.y / (2.0 * vertical),
+            floor_fraction,
             #[cfg(target_os = "linux")]
             body_width_fraction: model.extent.x / (vertical * WIDTH as f32 / HEIGHT as f32),
         })
@@ -358,6 +614,105 @@ impl Renderer {
         }
         native_model::set_lighting(self.app.world_mut(), lighting);
         true
+    }
+
+    /// Updates scene lights (key sun, dynamic point lights, and ambient/backdrop tint) in-place.
+    pub(crate) fn set_lighting_settings(
+        &mut self,
+        settings: &crate::management::LightingSettings,
+        backdrop: Option<BackdropSample>,
+    ) {
+        let world = self.app.world_mut();
+        let center = world
+            .get_resource::<ModelCenter>()
+            .map_or(Vec3::ZERO, |c| c.0);
+
+        let mut sun_query = world.query_filtered::<(&mut DirectionalLight, &mut Transform), With<MtoonSun>>();
+        for (mut light, mut transform) in sun_query.iter_mut(world) {
+            light.illuminance = settings.sun_intensity.clamp(0.0, 100_000.0);
+            light.color = Color::srgb(
+                settings.sun_color[0].clamp(0.0, 1.0),
+                settings.sun_color[1].clamp(0.0, 1.0),
+                settings.sun_color[2].clamp(0.0, 1.0),
+            );
+            *transform = Transform::from_rotation(Quat::from_euler(
+                EulerRot::XYZ,
+                settings.sun_pitch.clamp(-1.55, 1.55),
+                settings.sun_yaw,
+                0.0,
+            ));
+        }
+
+        let backdrop_active = settings.backdrop.enabled
+            && settings.backdrop.source != crate::management::BackdropSource::Off
+            && backdrop.is_some();
+        let (amb_color, amb_brightness) = if let (true, Some(sample)) = (backdrop_active, backdrop) {
+            let s = settings.backdrop.strength.clamp(0.0, 1.0);
+            let r = 1.0 * (1.0 - s) + sample.color[0].clamp(0.0, 1.0) * s;
+            let g = 1.0 * (1.0 - s) + sample.color[1].clamp(0.0, 1.0) * s;
+            let b = 1.0 * (1.0 - s) + sample.color[2].clamp(0.0, 1.0) * s;
+            let base = settings.ambient_strength.clamp(0.0, 2.0) * 800.0;
+            let boost = sample.luminance.clamp(0.0, 1.0) * s * 600.0;
+            (Color::srgb(r, g, b), base + boost)
+        } else {
+            (
+                Color::WHITE,
+                settings.ambient_strength.clamp(0.0, 2.0) * 800.0,
+            )
+        };
+        world.insert_resource(GlobalAmbientLight {
+            color: amb_color,
+            brightness: amb_brightness,
+            ..default()
+        });
+
+        let old_lights: Vec<Entity> = world
+            .query_filtered::<Entity, With<ManagedPointLight>>()
+            .iter(world)
+            .collect();
+        for entity in old_lights {
+            world.despawn(entity);
+        }
+
+        for spec in settings.point_lights.iter().filter(|p| p.enabled).take(8) {
+            world.spawn((
+                PointLight {
+                    color: Color::srgb(
+                        spec.color[0].clamp(0.0, 1.0),
+                        spec.color[1].clamp(0.0, 1.0),
+                        spec.color[2].clamp(0.0, 1.0),
+                    ),
+                    intensity: spec.intensity.clamp(0.0, 500_000.0),
+                    range: spec.range.clamp(0.2, 50.0),
+                    shadow_maps_enabled: false,
+                    ..default()
+                },
+                Transform::from_translation(center + Vec3::from_array(spec.position)),
+                ManagedPointLight,
+            ));
+        }
+
+        let mtoon_tint = if let (true, Some(sample)) = (backdrop_active, backdrop) {
+            Some((sample.color, settings.backdrop.strength))
+        } else {
+            None
+        };
+        native_model::apply_mtoon_tint(world, mtoon_tint);
+    }
+
+    /// Applies saved manual mappings to this character's imported rig.
+    pub(crate) fn set_manual_mapping_overrides(
+        &mut self,
+        overrides: &BTreeMap<String, Option<String>>,
+    ) {
+        let mappings = ManualBoneMappings::from_overrides(overrides);
+        let pending = !mappings.bindings.is_empty();
+        self.app
+            .world_mut()
+            .insert_resource(GlobalManualBoneMappings(mappings));
+        if let Some(mut work) = self.app.world_mut().get_resource_mut::<ManualMappingWorkPending>() {
+            work.0 = pending;
+        }
     }
 
     /// Updates the model-space gaze target; absence releases tracking through its transition.
@@ -712,7 +1067,7 @@ fn prepare_skins(
     mut skins: Query<SkinSource<'_>, bevy::prelude::Without<SkinReady>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
-    mut capture: ResMut<Capture>,
+    mut capture: Option<ResMut<Capture>>,
 ) {
     for (entity, mut mesh_handle, skin, outline) in &mut skins {
         // MToon's outline system reads vertex attributes on subsequent updates.
@@ -756,7 +1111,11 @@ fn prepare_skins(
                 commands.entity(entity).insert(SkinReady);
             }
             Err(error) => {
-                capture.result = Some(Err(format!("preparing skin: {error:#}")));
+                if let Some(cap) = capture.as_deref_mut() {
+                    cap.result = Some(Err(format!("preparing skin: {error:#}")));
+                } else {
+                    eprintln!("preparing skin: {error:#}");
+                }
             }
         }
     }
@@ -779,8 +1138,467 @@ fn straight_pixel(pixel: [u8; 4]) -> [u8; 4] {
     Srgba::from(linear).to_u8_array()
 }
 
+pub(crate) fn framing_metrics(model: &Model) -> (f32, f32) {
+    // Reserve generous room for animated poses, jumps, hats, and ears beyond rest-pose bounds.
+    let vertical =
+        (model.extent.y * 1.65).max(model.extent.x * HEIGHT as f32 / WIDTH as f32 * 1.55);
+    let floor_fraction = 0.5 + model.extent.y / (2.0 * vertical);
+    (vertical, floor_fraction)
+}
+
+pub(crate) const WORLD_PIXELS_PER_UNIT: f32 = 250.0;
+
+#[derive(Component)]
+pub(crate) struct WorldActorRoot;
+
+/// Native models without a humanoid anchor remain visible as static models.
+#[derive(Component)]
+struct StaticWorldActor;
+
+#[derive(Component)]
+pub(crate) struct ActorLook(pub(crate) crate::app::animation::look::Look);
+
+/// Component wrapper: Playback itself is a unique Bevy resource in isolated renderers.
+#[derive(Component)]
+pub(crate) struct ActorPlayback(pub(crate) crate::app::animation::Playback);
+
+impl std::ops::Deref for ActorPlayback {
+    type Target = crate::app::animation::Playback;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for ActorPlayback {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+pub(crate) struct WorldActorHandle {
+    pub(crate) root: Entity,
+    pub(crate) model_center: Vec3,
+    pub(crate) vertical: f32,
+    pub(crate) floor_fraction: f32,
+    pub(crate) native: bool,
+}
+
+#[derive(Resource)]
+struct WorldRenderTarget {
+    image: Handle<Image>,
+}
+
+/// Single shared Bevy `App` + single `OrthographicProjection` `Camera3d` rendering all characters.
+pub(crate) struct SharedWorldRenderer {
+    pub(crate) app: App,
+}
+
+impl SharedWorldRenderer {
+    pub(crate) fn new(output_size: (u32, u32), render_scale: f32) -> Result<Self> {
+        let scale = render_scale.clamp(0.5, 1.5);
+        let target_w = ((output_size.0.max(64) as f32) * scale).round().max(64.0) as u32;
+        let target_h = ((output_size.1.max(64) as f32) * scale).round().max(64.0) as u32;
+
+        let mut app = App::new();
+        let gpu = bevy::render::settings::WgpuSettings::default();
+        app.insert_resource(ClearColor(Color::NONE))
+            .insert_resource(crate::app::animation::CalibrateArms)
+            .insert_resource(ManualMappingWorkPending::default())
+            .add_plugins(
+                DefaultPlugins
+                    .set(bevy::render::RenderPlugin {
+                        render_creation: gpu.into(),
+                        ..default()
+                    })
+                    .set(AssetPlugin {
+                        file_path: "/".to_owned(),
+                        meta_check: AssetMetaCheck::Never,
+                        ..default()
+                    })
+                    .set(WindowPlugin {
+                        primary_window: None,
+                        exit_condition: ExitCondition::DontExit,
+                        ..default()
+                    })
+                    .disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>()
+                    .disable::<bevy::app::TerminalCtrlCHandlerPlugin>(),
+            )
+            .add_plugins(VrmPlugin)
+            .register_type::<bevy_vrm::spring_bones::SpringBones>()
+            .register_type::<bevy_vrm::spring_bones::SpringBoneLogicState>()
+            .add_systems(
+                Update,
+                (
+                    apply_manual_mappings,
+                    animate_world_actors,
+                    prepare_skins,
+                    draw_world_debug,
+                )
+                    .chain(),
+            );
+
+        let world_w = output_size.0.max(64) as f32 / WORLD_PIXELS_PER_UNIT;
+        let world_h = output_size.1.max(64) as f32 / WORLD_PIXELS_PER_UNIT;
+        app.add_systems(
+            Startup,
+            move |mut commands: Commands, mut images: ResMut<Assets<Image>>| {
+                let layers = bevy::camera::visibility::RenderLayers::default();
+                #[cfg(target_os = "linux")]
+                let layers = layers.with(hit_mask::DEBUG_LAYER);
+                let target = images.add(Image::new_target_texture(
+                    target_w,
+                    target_h,
+                    TextureFormat::Rgba8UnormSrgb,
+                    None,
+                ));
+                commands.insert_resource(WorldRenderTarget {
+                    image: target.clone(),
+                });
+                commands.spawn((
+                    AvatarCamera,
+                    layers,
+                    Camera3d::default(),
+                    Camera {
+                        clear_color: ClearColorConfig::Custom(Color::NONE),
+                        ..default()
+                    },
+                    RenderTarget::Image(target.into()),
+                    Projection::Orthographic(bevy::camera::OrthographicProjection {
+                        near: 0.05,
+                        far: 100.0,
+                        scaling_mode: bevy::camera::ScalingMode::Fixed {
+                            width: world_w,
+                            height: world_h,
+                        },
+                        ..bevy::camera::OrthographicProjection::default_3d()
+                    }),
+                    Transform::from_translation(Vec3::new(0.0, 0.0, 40.0))
+                        .looking_at(Vec3::ZERO, Vec3::Y),
+                    Tonemapping::None,
+                    DebandDither::Disabled,
+                    Msaa::Sample4,
+                ));
+                commands.spawn((
+                    DirectionalLight {
+                        illuminance: 10_000.0,
+                        shadow_maps_enabled: false,
+                        ..default()
+                    },
+                    Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, -0.35, -0.35, 0.0)),
+                    MtoonSun,
+                ));
+            },
+        );
+        while app.plugins_state() == bevy::app::PluginsState::Adding {
+            bevy::tasks::tick_global_task_pools_on_main_thread();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        app.finish();
+        app.cleanup();
+        {
+            let mut store = app.world_mut().resource_mut::<bevy::gizmos::config::GizmoConfigStore>();
+            let (config, _) = store.config_mut::<bevy::gizmos::config::DefaultGizmoConfigGroup>();
+            config.depth_bias = -1.0;
+            config.line.width = 2.0;
+            #[cfg(target_os = "linux")]
+            { config.render_layers = bevy::camera::visibility::RenderLayers::layer(hit_mask::DEBUG_LAYER); }
+        }
+        Ok(Self {
+            app,
+        })
+    }
+
+    pub(crate) fn source_view(&self) -> Option<bevy::render::render_resource::TextureView> {
+        let handle = &self.app.world().get_resource::<WorldRenderTarget>()?.image;
+        self.app
+            .sub_app(bevy::render::RenderApp)
+            .world()
+            .resource::<bevy::render::render_asset::RenderAssets<bevy::render::texture::GpuImage>>()
+            .get(handle)
+            .map(|image| image.texture_view.clone())
+    }
+
+    pub(crate) fn spawn_actor(
+        &mut self,
+        model: Model,
+        clip: Option<crate::app::animation::Clip>,
+        foot_ik: bool,
+        lighting: crate::management::LightingTechnology,
+        mapping_overrides: &BTreeMap<String, Option<String>>,
+    ) -> Result<WorldActorHandle> {
+        let (vertical, floor_fraction) = framing_metrics(&model);
+        let native = model
+            .path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("vca") || e.eq_ignore_ascii_case("pmx"));
+        let playback = crate::app::animation::Playback::new(clip, foot_ik);
+        let mut look = crate::app::animation::look::Look::default();
+        look.rest_forward = if native { Vec3::Z } else { Vec3::NEG_Z };
+        let mappings = ManualBoneMappings::from_overrides(mapping_overrides);
+        let has_mappings = !mappings.bindings.is_empty();
+        let root = self
+            .app
+            .world_mut()
+            .spawn((
+                WorldActorRoot,
+                Transform::default(),
+                bevy::prelude::Visibility::Hidden,
+                ActorPlayback(playback),
+                ActorLook(look),
+                mappings,
+            ))
+            .id();
+        if has_mappings
+            && let Some(mut pending) = self.app.world_mut().get_resource_mut::<ManualMappingWorkPending>()
+        {
+            pending.0 = true;
+        }
+
+        if native {
+            let cached = native_model::load_prepared(&model.path)?;
+            let has_hips = cached.humanoid.iter().any(|(_, bone)| {
+                *bone == serde_vrm::vrm1::vrmc_vrm::humanoid::HumanBoneName::Hips
+            });
+            native_cache::spawn_cached_under(self.app.world_mut(), cached, lighting, Some(root))?;
+            if !has_hips {
+                self.app.world_mut().entity_mut(root).insert(StaticWorldActor);
+            }
+        } else {
+            let path_str = model
+                .path
+                .to_str()
+                .context("model path is not UTF-8")?
+                .trim_start_matches('/')
+                .to_owned();
+            let handle = self
+                .app
+                .world()
+                .resource::<AssetServer>()
+                .load_builder()
+                .with_settings(|settings: &mut bevy::gltf::GltfLoaderSettings| {
+                    settings.load_meshes = bevy::asset::RenderAssetUsages::MAIN_WORLD;
+                })
+                .load(path_str);
+            self.app.world_mut().spawn((
+                VrmInstance(handle),
+                Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
+                bevy::prelude::ChildOf(root),
+            ));
+        }
+
+        Ok(WorldActorHandle {
+            root,
+            model_center: model.center,
+            vertical,
+            floor_fraction,
+            native,
+        })
+    }
+
+    pub(crate) fn set_actor_look_at(
+        &mut self,
+        handle: &WorldActorHandle,
+        point: Option<[f32; 2]>,
+        world_center: (f32, f32),
+        world_scale: f32,
+    ) {
+        let world = self.app.world_mut();
+        let mut head = None;
+        let mut stack = vec![handle.root];
+        while let Some(e) = stack.pop() {
+            if world
+                .get::<serde_vrm::vrm1::vrmc_vrm::humanoid::HumanBoneName>(e)
+                .is_some_and(|b| *b == serde_vrm::vrm1::vrmc_vrm::humanoid::HumanBoneName::Head)
+            {
+                head = Some(e);
+                break;
+            }
+            if let Some(children) = world.get::<bevy::prelude::Children>(e) {
+                stack.extend(children.iter());
+            }
+        }
+        let depth = head.map_or(0.65 * world_scale, |e| {
+            crate::app::animation::position(world, e).z + 0.65 * world_scale
+        });
+        let target = point.map(|p| {
+            Vec3::new(
+                world_center.0
+                    + p[0] * handle.vertical * world_scale * WIDTH as f32 / HEIGHT as f32 * 0.5,
+                world_center.1 - p[1] * handle.vertical * world_scale * 0.5,
+                depth,
+            )
+        });
+        if let Some(mut look) = world.get_mut::<ActorLook>(handle.root) {
+            look.0.target = target;
+        }
+    }
+
+    pub(crate) fn despawn_actor(&mut self, handle: WorldActorHandle) {
+        self.app.world_mut().despawn(handle.root);
+    }
+
+    pub(crate) fn set_actor_lighting(
+        &mut self,
+        handle: &WorldActorHandle,
+        lighting: crate::management::LightingTechnology,
+    ) -> bool {
+        if !handle.native {
+            return false;
+        }
+        native_model::set_lighting_under(self.app.world_mut(), lighting, Some(handle.root));
+        true
+    }
+
+    pub(crate) fn set_scene_lighting(
+        &mut self,
+        settings: &crate::management::LightingSettings,
+        backdrop: Option<BackdropSample>,
+    ) {
+        let world = self.app.world_mut();
+        let mut sun_query = world.query_filtered::<(&mut DirectionalLight, &mut Transform), With<MtoonSun>>();
+        for (mut light, mut transform) in sun_query.iter_mut(world) {
+            light.illuminance = settings.sun_intensity.clamp(0.0, 100_000.0);
+            light.color = Color::srgb(
+                settings.sun_color[0].clamp(0.0, 1.0),
+                settings.sun_color[1].clamp(0.0, 1.0),
+                settings.sun_color[2].clamp(0.0, 1.0),
+            );
+            *transform = Transform::from_rotation(Quat::from_euler(
+                EulerRot::XYZ,
+                settings.sun_pitch.clamp(-1.55, 1.55),
+                settings.sun_yaw,
+                0.0,
+            ));
+        }
+
+        let backdrop_active = settings.backdrop.enabled
+            && settings.backdrop.source != crate::management::BackdropSource::Off
+            && backdrop.is_some();
+        let (amb_color, amb_brightness) = if let (true, Some(sample)) = (backdrop_active, backdrop) {
+            let s = settings.backdrop.strength.clamp(0.0, 1.0);
+            let r = 1.0 * (1.0 - s) + sample.color[0].clamp(0.0, 1.0) * s;
+            let g = 1.0 * (1.0 - s) + sample.color[1].clamp(0.0, 1.0) * s;
+            let b = 1.0 * (1.0 - s) + sample.color[2].clamp(0.0, 1.0) * s;
+            let base = settings.ambient_strength.clamp(0.0, 2.0) * 800.0;
+            let boost = sample.luminance.clamp(0.0, 1.0) * s * 600.0;
+            (Color::srgb(r, g, b), base + boost)
+        } else {
+            (
+                Color::WHITE,
+                settings.ambient_strength.clamp(0.0, 2.0) * 800.0,
+            )
+        };
+        world.insert_resource(GlobalAmbientLight {
+            color: amb_color,
+            brightness: amb_brightness,
+            ..default()
+        });
+    }
+}
+
+fn animate_world_actors(world: &mut bevy::prelude::World) {
+    let roots: Vec<Entity> = world
+        .query_filtered::<Entity, With<WorldActorRoot>>()
+        .iter(world)
+        .collect();
+    for root in roots {
+        let static_model = world.get::<StaticWorldActor>(root).is_some();
+        let Some(mut playback) = world.entity_mut(root).take::<ActorPlayback>() else {
+            continue;
+        };
+        let mut look = world
+            .entity_mut(root)
+            .take::<ActorLook>();
+        if let Some(look) = look.as_mut() {
+            crate::app::animation::animate_character(
+                world,
+                &mut playback,
+                &mut look.0,
+                Some(root),
+            );
+        } else {
+            crate::app::animation::animate_playback(world, &mut playback, Some(root));
+        }
+        crate::app::animation::collect_playback_debug(world, &mut playback);
+        if let Some(mut visibility) = world.get_mut::<bevy::prelude::Visibility>(root) {
+            *visibility = if static_model || playback.rig_ready() {
+                bevy::prelude::Visibility::Visible
+            } else {
+                bevy::prelude::Visibility::Hidden
+            };
+        }
+        if let Ok(mut entity) = world.get_entity_mut(root) {
+            entity.insert(playback);
+            if let Some(look) = look {
+                entity.insert(look);
+            }
+        }
+    }
+}
+
+fn draw_world_debug(
+    actors: Query<(&ActorPlayback, Option<&ActorLook>), With<WorldActorRoot>>,
+    mut gizmos: bevy::prelude::Gizmos,
+) {
+    for (playback, look) in &actors {
+        crate::app::animation::draw_playback_debug(playback, &mut gizmos);
+        if let Some(look) = look {
+            crate::app::animation::look::draw_look_debug(&look.0, &mut gizmos);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use bevy::prelude::{ChildOf, Visibility, World};
+    use serde_vrm::vrm1::vrmc_vrm::humanoid::HumanBoneName as Bone;
+
+    #[test]
+    fn shared_actors_keep_independent_playback_and_bind_both_rigs() {
+        let mut world = World::new();
+        let mut roots = Vec::new();
+        for x in [-2.0, 2.0] {
+            let root = world.spawn((
+                WorldActorRoot,
+                Transform::from_xyz(x, -3.0, 0.0),
+                Visibility::Hidden,
+                ActorPlayback(crate::app::animation::Playback::new(
+                    Some(crate::app::animation::Clip::bundled_idle().unwrap()),
+                    false,
+                )),
+            )).id();
+            let hips = world.spawn((Bone::Hips, Transform::from_xyz(0.0, 1.0, 0.0), ChildOf(root))).id();
+            world.spawn((Bone::LeftFoot, Transform::from_xyz(-0.1, -1.0, 0.0), ChildOf(hips)));
+            world.spawn((Bone::RightFoot, Transform::from_xyz(0.1, -1.0, 0.0), ChildOf(hips)));
+            roots.push(root);
+        }
+        world.get_mut::<ActorPlayback>(roots[0]).unwrap().seconds = 1.0;
+        world.get_mut::<ActorPlayback>(roots[1]).unwrap().seconds = 2.0;
+        animate_world_actors(&mut world);
+        for (index, root) in roots.into_iter().enumerate() {
+            let playback = world.get::<ActorPlayback>(root).unwrap();
+            assert!(playback.rig_ready());
+            assert_eq!(playback.seconds, (index + 1) as f32);
+            assert_eq!(*world.get::<Visibility>(root).unwrap(), Visibility::Visible);
+        }
+    }
+
+    #[test]
+    fn native_model_without_hips_remains_visible() {
+        let mut world = World::new();
+        let root = world.spawn((
+            WorldActorRoot,
+            StaticWorldActor,
+            Visibility::Hidden,
+            ActorPlayback(crate::app::animation::Playback::new(None, false)),
+        )).id();
+        animate_world_actors(&mut world);
+        assert_eq!(*world.get::<Visibility>(root).unwrap(), Visibility::Visible);
+    }
+
     #[derive(serde::Deserialize)]
     struct Case {
         resolved: [u8; 4],
@@ -967,4 +1785,283 @@ pub(crate) fn record_motion(
         serde_json::to_vec_pretty(&trace)?,
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod facial_render_probe {
+    use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a GPU and CODEX_VISUAL_MODEL pointing to the native Marche model"]
+    fn slow_managed_walk_plants_native_feet_at_both_renderer_scales() {
+        use crate::app::animation::{Playback, Travel, animate_playback};
+        use std::sync::Arc;
+
+        let model_path = std::env::var("CODEX_VISUAL_MODEL").unwrap();
+        let mut renderer = SharedWorldRenderer::new((960, 600), 1.0).unwrap();
+        let mut individual_period = 0.0;
+        for shared in [false, true] {
+            let model = native_model::inspect(std::path::Path::new(&model_path)).unwrap();
+            let actor = renderer.spawn_actor(
+                model, None, true, crate::management::LightingTechnology::Auto, &BTreeMap::new(),
+            ).unwrap();
+            let world = renderer.app.world_mut();
+            let root = actor.root;
+            let scope = shared.then_some(root);
+            let ppm = 560.0 * 1.5 / actor.vertical;
+            let scene_scale = if shared { ppm / WORLD_PIXELS_PER_UNIT } else { 1.0 };
+            world.get_mut::<Transform>(root).unwrap().scale = Vec3::splat(scene_scale);
+            let dt = 1.0 / 30.0;
+            let speed = 50.0 / ppm;
+            let mut playback = Playback::new(None, true);
+            playback.managed_idle = Some((Arc::new(crate::app::animation::Clip::from_sampled_tracks(
+                1.0, vec![0.0, 1.0], vec![],
+            )), 0.0));
+            playback.managed_walk = Some(Arc::new(Playback::bundled_walk()));
+            playback.plant_pixels_per_meter = ppm / scene_scale;
+            animate_playback(world, &mut playback, scope);
+            assert_eq!(playback.stance_detected(), Some(true));
+            let period = playback.walk_period(speed);
+            if !shared {
+                individual_period = period;
+                assert!(period > playback.walk_duration() * 5.0,
+                    "Marche's cadence must match the configured slow desktop travel");
+            } else {
+                assert!((period - individual_period).abs() < 0.001,
+                    "render scale must not change the calibrated walking cadence");
+            }
+            for direction in [-1.0, 1.0] {
+                playback.clear_foot_plants();
+                let before = playback.plant_report()[1].0;
+                for frame in 0..(period * 2.0 / dt).ceil() as usize {
+                    let t = frame as f32 * dt;
+                    let x = direction * t * speed;
+                    if shared {
+                        world.get_mut::<Transform>(root).unwrap().translation.x = x * scene_scale;
+                    }
+                    playback.seconds += dt;
+                    playback.travel = Some(Travel {
+                        x: if shared { 0.0 } else { x },
+                        yaw: direction * std::f32::consts::FRAC_PI_2,
+                        blend: 1.0,
+                        cycle: (t / period).fract(),
+                        direction,
+                        plant: true,
+                        ..Default::default()
+                    });
+                    animate_playback(world, &mut playback, scope);
+                }
+                let (contacts, rms) = playback.plant_report()[1];
+                assert!(contacts - before >= 30, "shared={shared} direction={direction}: too few planted samples");
+                assert!(rms < 0.5, "shared={shared} direction={direction}: {rms:.3}px foot drift");
+                eprintln!("shared={shared} direction={direction}: {period:.3}s cycle, {} planted samples, {rms:.4}px RMS", contacts - before);
+            }
+            renderer.despawn_actor(actor);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a GPU, CODEX_VISUAL_MODEL, and CODEX_REAL_DANCE"]
+    fn dance_root_matches_authored_displacement_in_rendered_pose() {
+        use crate::app::{animation::{Playback, Travel, position}, clip::PoseValue};
+        use bevy::prelude::GlobalTransform;
+        use serde_vrm::vrm1::vrmc_vrm::humanoid::HumanBoneName as Bone;
+        use std::sync::Arc;
+
+        let model_path = std::env::var("CODEX_VISUAL_MODEL").unwrap();
+        let model = native_model::inspect(std::path::Path::new(&model_path)).unwrap();
+        let dance_path = std::env::var("CODEX_REAL_DANCE").unwrap();
+        let store = crate::app::preferences::Store::user().unwrap();
+        let clip = Arc::new(crate::app::content::providers::motion_asset(
+            std::path::Path::new(&dance_path), &store,
+        ).unwrap());
+        let authored = |time| {
+            clip.tracks.iter().find_map(|track| match track.sample(time) {
+                PoseValue::Hips(value) => Some((value - clip.rest_hips) / clip.hips_height),
+                _ => None,
+            }).unwrap()
+        };
+        assert!((authored(1.0).x - authored(2.0).x).abs() > 0.001);
+        let shared = std::env::var_os("CODEX_VERIFY_SHARED_WORLD").is_some();
+        let scale = std::env::var("CODEX_AVATAR_SCALE")
+            .map_or(1.0, |value| value.parse::<f32>().unwrap());
+        let mut individual_renderer;
+        let mut shared_renderer;
+        let (app, actor) = if shared {
+            shared_renderer = SharedWorldRenderer::new((1000, 600), 1.0).unwrap();
+            let actor = shared_renderer.spawn_actor(
+                model, None, false, crate::management::LightingTechnology::Auto, &BTreeMap::new(),
+            ).unwrap();
+            let transform = Transform::from_xyz(-0.2, -0.8, 0.0).with_scale(Vec3::splat(scale));
+            shared_renderer.app.world_mut().entity_mut(actor.root).insert(transform);
+            (&mut shared_renderer.app, Some(actor.root))
+        } else {
+            individual_renderer = Renderer::with_reference(model, None, false, None).unwrap();
+            individual_renderer.resize_target((1480.0 * scale) as u32, (560.0 * scale) as u32).unwrap();
+            (&mut individual_renderer.app, None)
+        };
+        // A zero-offset sample binds the real rig without advancing locomotion.
+        let anchor = Arc::new(crate::app::animation::Clip::from_sampled_tracks(
+            1.0, vec![0.0, 1.0], vec![],
+        ));
+        let set_dance = |app: &mut App, clip, time, lock_x| {
+            let world = app.world_mut();
+            let mut scoped;
+            let mut unscoped;
+            let playback: &mut Playback = if let Some(actor) = actor {
+                scoped = world.get_mut::<ActorPlayback>(actor).unwrap();
+                &mut scoped
+            } else {
+                unscoped = world.resource_mut::<Playback>();
+                &mut unscoped
+            };
+            playback.dancing = true;
+            playback.dance_locks = [lock_x, false, false];
+            playback.travel = Some(Travel { yaw: 0.8, ..Default::default() });
+            playback.managed_idle = Some((clip, time));
+            playback.seconds += 1.0 / 30.0;
+        };
+        set_dance(app, anchor, 0.0, false);
+        let started = std::time::Instant::now();
+        let hips = loop {
+            app.update();
+            let world = app.world_mut();
+            let hips = world.query::<(Entity, &Bone)>().iter(world)
+                .find_map(|(entity, bone)| (*bone == Bone::Hips).then_some(entity));
+            let ready = if let Some(actor) = actor {
+                world.get::<ActorPlayback>(actor).unwrap().rig_ready()
+            } else {
+                world.resource::<Playback>().rig_ready()
+            };
+            if ready {
+                break hips.unwrap();
+            }
+            assert!(started.elapsed().as_secs() < 30, "Marche rig did not load");
+        };
+        let rest = position(app.world(), hips);
+        let height = (rest.y - actor.map_or(0.0, |root| position(app.world(), root).y))
+            .abs().max(0.1);
+        for (time, lock_x) in [(1.0, false), (1.6, false), (2.0, false), (2.0, false),
+            (1.0, false), (1.6, true)] {
+            set_dance(app, Arc::clone(&clip), time, lock_x);
+            app.update();
+            let actual = position(app.world(), hips);
+            let mut expected = rest + height * authored(time);
+            if lock_x {
+                expected.x = rest.x;
+            }
+            assert!(actual.distance(expected) < 0.001,
+                "shared={shared} scale={scale} time={time} lock_x={lock_x}: {actual:?} vs {expected:?}");
+            let world = app.world_mut();
+            let (camera, transform) = world.query_filtered::<(&Camera, &GlobalTransform), With<AvatarCamera>>()
+                .single(world).unwrap();
+            let actual_px = camera.world_to_viewport(transform, actual).unwrap();
+            let expected_px = camera.world_to_viewport(transform, expected).unwrap();
+            assert!(actual_px.distance(expected_px) < 0.5,
+                "projected hips at {actual_px:?}, expected {expected_px:?}");
+            eprintln!("shared={shared} scale={scale} time={time} lock_x={lock_x}: root={actual:?}, pixel={actual_px:?}");
+        }
+        // Let the render app finish compiling the real model's pipelines before
+        // tearing down the device.
+        let started = std::time::Instant::now();
+        loop {
+            app.update();
+            let render = app.sub_app(bevy::render::RenderApp).world();
+            if render.resource::<PipelineCache>().waiting_pipelines().next().is_none() {
+                render.resource::<bevy::render::renderer::RenderDevice>()
+                    .poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                break;
+            }
+            assert!(started.elapsed().as_secs() < 30, "render pipelines did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    fn mouth_clip(weight: f32) -> crate::app::animation::Clip {
+        let mut clip = crate::app::animation::Clip::from_sampled_tracks(1.0, vec![0.0, 1.0], vec![]);
+        clip.set_morph_tracks(vec![0.0, 1.0], vec![crate::app::clip::SampledMorphTrack {
+            name: "あ".into(), weights: vec![weight, weight],
+        }]).unwrap();
+        clip
+    }
+
+    fn capture(renderer: &mut Renderer, time: f32) -> image::RgbaImage {
+        renderer.request_capture();
+        let started = std::time::Instant::now();
+        loop {
+            renderer.update(time).unwrap();
+            if let Some(image) = renderer.take_capture() { return image.unwrap(); }
+            assert!(started.elapsed() < std::time::Duration::from_secs(120), "offscreen capture timed out");
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a GPU and CODEX_VISUAL_MODEL pointing to a native model with an あ morph"]
+    fn captures_a_real_model_with_a_driven_mouth_morph() {
+        let path = std::env::var("CODEX_VISUAL_MODEL").expect("set CODEX_VISUAL_MODEL");
+        let path = std::path::Path::new(&path);
+        let model = if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("vrm")) {
+            crate::app::model::inspect(path).unwrap()
+        } else {
+            native_model::inspect(path).unwrap()
+        };
+        let mut renderer = Renderer::with_reference(model, Some(mouth_clip(0.0)), false, None).unwrap();
+        let neutral = capture(&mut renderer, 0.0);
+        renderer.app.world_mut().resource_mut::<crate::app::animation::Playback>().managed_idle =
+            Some((std::sync::Arc::new(mouth_clip(1.0)), 0.0));
+        let open = capture(&mut renderer, 0.1);
+        neutral.save("/tmp/codex-marche-face-neutral.png").unwrap();
+        open.save("/tmp/codex-marche-face-open.png").unwrap();
+        let changed = neutral.pixels().zip(open.pixels()).filter(|(a, b)| a != b).count();
+        assert!(changed > 10, "expected a visible mouth change, got {changed} pixels");
+    }
+
+    #[test]
+    #[ignore = "requires a GPU, CODEX_VISUAL_MODEL, CODEX_REAL_DANCE, and CODEX_RIG_SETTINGS"]
+    fn captures_real_dance_with_existing_physics_groups() {
+        let model = native_model::inspect(std::path::Path::new(&std::env::var("CODEX_VISUAL_MODEL").unwrap())).unwrap();
+        let settings: crate::management::RigSettings = serde_json::from_slice(
+            &std::fs::read(std::env::var("CODEX_RIG_SETTINGS").unwrap()).unwrap(),
+        ).unwrap();
+        let store = crate::app::preferences::Store::user().unwrap();
+        let dance_path = std::path::PathBuf::from(std::env::var("CODEX_REAL_DANCE").unwrap());
+        let dance = std::sync::Arc::new(crate::app::content::providers::motion_asset(&dance_path, &store).unwrap());
+        let facial_path = dance_path.with_file_name(format!("FACIAL_{}", dance_path.file_name().unwrap().to_string_lossy()));
+        let facial = std::sync::Arc::new(crate::app::content::providers::motion_asset(&facial_path, &store).unwrap());
+        let mut renderer = Renderer::with_reference(model, None, false, None).unwrap();
+        let springs = settings.spring_groups.clone();
+        let grouping = settings.bone_grouping.clone();
+        {
+            let mut playback = renderer.app.world_mut().resource_mut::<crate::app::animation::Playback>();
+            playback.managed_idle = Some((dance, 44.7));
+            playback.facial_overlay = Some((facial, 44.7));
+            playback.dancing = true;
+        }
+        let baseline = capture(&mut renderer, 0.1);
+        baseline.save("/tmp/codex-marche-dance-baseline.png").unwrap();
+        {
+            let mut playback = renderer.app.world_mut().resource_mut::<crate::app::animation::Playback>();
+            playback.spring_groups = springs;
+            playback.bone_grouping = grouping.clone().map(|mut group| { group.collisions.clear(); group });
+        }
+        for frame in 0..120 {
+            renderer.update(0.1 + frame as f32 / 60.0).unwrap();
+        }
+        let no_collisions = capture(&mut renderer, 2.1);
+        no_collisions.save("/tmp/codex-marche-dance-no-collision.png").unwrap();
+        renderer.app.world_mut().resource_mut::<crate::app::animation::Playback>().bone_grouping = grouping;
+        for frame in 0..120 {
+            renderer.update(2.1 + frame as f32 / 60.0).unwrap();
+        }
+        let image = capture(&mut renderer, 4.1);
+        image.save("/tmp/codex-marche-dance-physics.png").unwrap();
+        let world = renderer.app.world_mut();
+        let mut query = world.query::<(&crate::app::animation::ModelNodeIndex, &Transform)>();
+        let transforms: Vec<_> = query.iter(world).collect();
+        assert!(transforms.len() > 100);
+        assert!(transforms.iter().all(|(_, transform)| transform.translation.is_finite() && transform.rotation.is_finite()));
+    }
 }

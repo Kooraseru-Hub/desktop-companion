@@ -15,11 +15,25 @@
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <QtMath>
+#include <QWindow>
 #include <cmath>
+#ifdef Q_OS_LINUX
+#include <unistd.h>
+#endif
+#ifdef HAVE_LAYER_SHELL_QT
+#include <LayerShellQt/Window>
+#endif
 
-RadialWidget::RadialWidget(RuntimeBridge *bridge, QWidget *parent)
+RadialWidget::RadialWidget(RuntimeBridge *bridge,
+                           const QString &targetCharacterId,
+                           bool hasAnchor,
+                           const QPoint &anchor,
+                           bool followStdin,
+                           QWidget *parent)
     : QWidget(parent)
     , m_bridge(bridge)
+    , m_targetCharacterId(targetCharacterId)
+    , m_overlayMode(!targetCharacterId.isEmpty())
 {
     setWindowTitle(QStringLiteral("Desktop Companion: Radial Menu"));
     setWindowFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
@@ -27,6 +41,10 @@ RadialWidget::RadialWidget(RuntimeBridge *bridge, QWidget *parent)
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
     resize(600, 540);
+    if (m_overlayMode)
+        configureOverlaySurface(anchor, hasAnchor);
+    else if (hasAnchor)
+        move(anchor.x() - width() / 2, anchor.y() - (height() - 48) / 2);
 
     // Q / E left & right side buttons flanking the radial ring
     m_leftSideBtn = new QPushButton(QStringLiteral("Q"), this);
@@ -110,8 +128,48 @@ RadialWidget::RadialWidget(RuntimeBridge *bridge, QWidget *parent)
             launchVrmModel();
     });
 
+    if (m_overlayMode) {
+        m_hudBar->setVisible(false);
+        m_donutMaskEnabled = true;
+    }
+
+#ifdef Q_OS_LINUX
+    if (followStdin) {
+        m_stdinNotifier = new QSocketNotifier(STDIN_FILENO, QSocketNotifier::Read, this);
+        connect(m_stdinNotifier, &QSocketNotifier::activated, this, [this] {
+            char buf[256];
+            const ssize_t n = ::read(STDIN_FILENO, buf, sizeof(buf));
+            if (n <= 0) {
+                m_stdinNotifier->setEnabled(false);
+                if (m_overlayMode)
+                    qApp->quit();
+                return;
+            }
+            m_stdinBuffer.append(buf, static_cast<int>(n));
+            int nl = -1;
+            QByteArray lastLine;
+            while ((nl = m_stdinBuffer.indexOf('\n')) >= 0) {
+                lastLine = m_stdinBuffer.left(nl).trimmed();
+                m_stdinBuffer.remove(0, nl + 1);
+            }
+            if (!lastLine.isEmpty()) {
+                const QList<QByteArray> parts = lastLine.split(' ');
+                if (parts.size() == 2) {
+                    bool okX = false, okY = false;
+                    const int cx = parts[0].toInt(&okX);
+                    const int cy = parts[1].toInt(&okY);
+                    if (okX && okY)
+                        moveOverlayTo(cx, cy);
+                }
+            }
+        });
+    }
+#else
+    Q_UNUSED(followStdin);
+#endif
+
     rebuildItems();
-    if (m_bridge->runtimeAvailable())
+    if (!m_overlayMode && m_bridge->runtimeAvailable())
         launchVrmModel();
 }
 
@@ -122,6 +180,46 @@ RadialWidget::~RadialWidget()
         if (!m_vrmProcess.waitForFinished(1500))
             m_vrmProcess.kill();
     }
+}
+
+void RadialWidget::configureOverlaySurface(const QPoint &anchor, bool hasAnchor)
+{
+#ifdef HAVE_LAYER_SHELL_QT
+    if (QGuiApplication::platformName().contains(QStringLiteral("wayland"))) {
+        winId();
+        if (QWindow *win = windowHandle()) {
+            if (auto *ls = LayerShellQt::Window::get(win)) {
+                ls->setLayer(LayerShellQt::Window::LayerOverlay);
+                ls->setAnchors(LayerShellQt::Window::Anchors(
+                    LayerShellQt::Window::AnchorTop | LayerShellQt::Window::AnchorLeft));
+                ls->setExclusiveZone(-1);
+                ls->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
+                ls->setScope(QStringLiteral("desktop-companion-radial"));
+            }
+        }
+    }
+#endif
+    if (hasAnchor)
+        moveOverlayTo(anchor.x(), anchor.y());
+}
+
+void RadialWidget::moveOverlayTo(int cx, int cy)
+{
+    const int left = cx - width() / 2;
+    const int top = cy - (height() - 48) / 2;
+
+#ifdef HAVE_LAYER_SHELL_QT
+    if (m_overlayMode && QGuiApplication::platformName().contains(QStringLiteral("wayland"))) {
+        if (QWindow *win = windowHandle()) {
+            if (auto *ls = LayerShellQt::Window::get(win)) {
+                ls->setMargins(QMargins(left, top, 0, 0));
+                win->requestUpdate();
+                return;
+            }
+        }
+    }
+#endif
+    move(left, top);
 }
 
 void RadialWidget::launchVrmModel()
@@ -255,8 +353,8 @@ void RadialWidget::rebuildItems()
             {QStringLiteral("submenu:actions"), QStringLiteral("Actions"), QStringLiteral("play")},
             {QStringLiteral("environment"), QStringLiteral("Space"), QStringLiteral("monitor")},
             {QStringLiteral("configure"), QStringLiteral("Config"), QStringLiteral("settings")},
-            {QStringLiteral("toggleEnabled"), QStringLiteral("Toggle"), QStringLiteral("users")},
             {QStringLiteral("resetPosition"), QStringLiteral("Reset"), QStringLiteral("rotate-ccw")},
+            {QStringLiteral("close"), QStringLiteral("Close"), QStringLiteral("square")},
         };
     }
 
@@ -320,22 +418,44 @@ void RadialWidget::triggerSector(int index)
     if (index < 0 || index >= static_cast<int>(items.size()))
         return;
 
+    QString charId = m_targetCharacterId;
+    if (charId.isEmpty() && !m_bridge->companions().isEmpty())
+        charId = m_bridge->companions().first().toMap().value(QStringLiteral("id")).toString();
+
     const SectorItem &item = items[static_cast<size_t>(index)];
     if (item.id == QStringLiteral("back")) {
         setSubmenu(QStringLiteral("root"));
-    } else if (item.id == QStringLiteral("submenu:emotes")) {
+        return;
+    }
+    if (item.id == QStringLiteral("submenu:emotes")) {
         setSubmenu(QStringLiteral("emotes"));
-    } else if (item.id == QStringLiteral("submenu:actions")) {
+        return;
+    }
+    if (item.id == QStringLiteral("submenu:actions")) {
         setSubmenu(QStringLiteral("actions"));
-    } else if (item.id.startsWith(QStringLiteral("emote:"))) {
+        return;
+    }
+    if (item.id == QStringLiteral("close")) {
+        if (m_overlayMode)
+            qApp->quit();
+        else
+            setRadialOpen(false);
+        return;
+    }
+    if (item.id.startsWith(QStringLiteral("emote:"))) {
         const QString clip = item.id.mid(6);
-        m_bridge->assignEmoteClip(QStringLiteral("marche-lorraine"), clip);
+        if (!charId.isEmpty())
+            m_bridge->assignEmoteClip(charId, clip);
         m_bridge->emoteControl(QStringLiteral("play"));
         m_statusLabel->setText(QStringLiteral("Emote: %1").arg(item.label));
     } else {
-        m_bridge->triggerCharacterAction(QStringLiteral("marche-lorraine"), item.id);
+        if (!charId.isEmpty())
+            m_bridge->triggerCharacterAction(charId, item.id);
         m_statusLabel->setText(QStringLiteral("Action: %1").arg(item.label));
     }
+
+    if (m_overlayMode)
+        qApp->quit();
 }
 
 void RadialWidget::paintEvent(QPaintEvent *event)
@@ -427,6 +547,8 @@ void RadialWidget::mousePressEvent(QMouseEvent *event)
     if (event->button() == Qt::RightButton) {
         if (m_submenu != QStringLiteral("root"))
             setSubmenu(QStringLiteral("root"));
+        else if (m_overlayMode)
+            qApp->quit();
         else
             setRadialOpen(!m_radialOpen);
         return;
@@ -474,6 +596,8 @@ void RadialWidget::keyPressEvent(QKeyEvent *event)
     if (event->key() == Qt::Key_Escape) {
         if (m_submenu != QStringLiteral("root"))
             setSubmenu(QStringLiteral("root"));
+        else if (m_overlayMode)
+            qApp->quit();
         else
             setRadialOpen(false);
         return;

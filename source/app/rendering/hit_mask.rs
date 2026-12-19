@@ -1,6 +1,6 @@
 //! Small, character-only alpha captures for native pointer hit testing.
 
-use super::{AvatarCamera, Renderer};
+use super::{AvatarCamera, Renderer, SharedWorldRenderer};
 use bevy::{
     camera::RenderTarget,
     prelude::{
@@ -29,15 +29,63 @@ struct HitCapture {
     result: Option<RgbaImage>,
     failed: bool,
     camera: Option<Entity>,
+    size: (u32, u32),
 }
 
 impl Renderer {
     // Activate the second camera only when scheduling a new asynchronous readback.
-    pub(crate) fn update_hit_capture(&mut self, enabled: bool, now: Instant) {
+    pub(crate) fn update_hit_capture(&mut self, enabled: bool, now: Instant, width_ratio: f32) {
         let enabled = enabled && self.ready();
-        let world = self.app.world_mut();
+        let width = WIDTH as f32 * width_ratio;
+        let scale = (1024.0 / width).min(1.0);
+        update_hit_capture_world(self.app.world_mut(), enabled, now, (
+            (width * scale).round() as u32,
+            (HEIGHT as f32 * scale).round().max(1.0) as u32,
+        ));
+    }
+
+    pub(crate) fn take_hit_capture(&mut self) -> (Option<RgbaImage>, bool) {
+        let mut capture = self.app.world_mut().resource_mut::<HitCapture>();
+        (capture.result.take(), capture.failed)
+    }
+}
+
+impl SharedWorldRenderer {
+    pub(crate) fn update_hit_capture(&mut self, enabled: bool, now: Instant) {
+        update_hit_capture_world(self.app.world_mut(), enabled, now, (320, 180));
+    }
+
+    pub(crate) fn hit_mask(&self) -> Option<&RgbaImage> {
+        self.app
+            .world()
+            .get_resource::<HitCapture>()
+            .and_then(|capture| capture.result.as_ref())
+    }
+}
+
+fn update_hit_capture_world(
+    world: &mut bevy::prelude::World,
+    enabled: bool,
+    now: Instant,
+    (mask_w, mask_h): (u32, u32),
+) {
         world.init_resource::<HitCapture>();
         world.resource_scope::<HitCapture, _>(|world, mut capture| {
+            if capture.size != (mask_w, mask_h) {
+                if let Some((request, _)) = capture.pending.take() {
+                    world.despawn(request);
+                }
+                if let Some(camera) = capture.camera.take() {
+                    if let Some(RenderTarget::Image(target)) = world.get::<RenderTarget>(camera) {
+                        let id = target.handle.id();
+                        world.resource_mut::<Assets<Image>>().remove(id);
+                    }
+                    world.despawn(camera);
+                }
+                capture.result = None;
+                capture.next = None;
+                capture.size = (mask_w, mask_h);
+            }
             if let Some(camera) = capture.camera {
                 world.get_mut::<Camera>(camera).unwrap().is_active = false;
             }
@@ -60,23 +108,26 @@ impl Renderer {
                 return;
             }
             let target = {
+                let Some((transform, projection)) = world
+                    .query_filtered::<(&Transform, &Projection), With<AvatarCamera>>()
+                    .iter(world)
+                    .next()
+                    .map(|(transform, projection)| (*transform, projection.clone()))
+                else {
+                    return;
+                };
                 let camera = match capture.camera {
-                    Some(camera) => camera,
+                    Some(camera) => {
+                        world.entity_mut(camera).insert((transform, projection));
+                        camera
+                    }
                     None => {
-                        let Some((transform, projection)) = world
-                            .query_filtered::<(&Transform, &Projection), With<AvatarCamera>>()
-                            .iter(world)
-                            .next()
-                            .map(|(transform, projection)| (*transform, projection.clone()))
-                        else {
-                            return;
-                        };
                         let target =
                             world
                                 .resource_mut::<Assets<Image>>()
                                 .add(Image::new_target_texture(
-                                    WIDTH,
-                                    HEIGHT,
+                                    mask_w,
+                                    mask_h,
                                     TextureFormat::Rgba8UnormSrgb,
                                     None,
                                 ));
@@ -109,7 +160,7 @@ impl Renderer {
             let request = world
                 .spawn(Screenshot::image(target))
                 .observe(
-                    |event: On<ScreenshotCaptured>, mut capture: ResMut<HitCapture>| {
+                    move |event: On<ScreenshotCaptured>, mut capture: ResMut<HitCapture>| {
                         if !capture
                             .pending
                             .is_some_and(|(entity, _)| entity == event.entity)
@@ -120,13 +171,13 @@ impl Renderer {
                         match event.image.clone().try_into_dynamic() {
                             Ok(image) => {
                                 let image = image.into_rgba8();
-                                capture.result = Some(if image.dimensions() == (WIDTH, HEIGHT) {
+                                capture.result = Some(if image.dimensions() == (mask_w, mask_h) {
                                     image
                                 } else {
                                     image::imageops::resize(
                                         &image,
-                                        WIDTH,
-                                        HEIGHT,
+                                        mask_w,
+                                        mask_h,
                                         image::imageops::FilterType::Triangle,
                                     )
                                 });
@@ -143,10 +194,4 @@ impl Renderer {
             capture.pending = Some((request, now));
             capture.next = Some(now + INTERVAL);
         });
-    }
-
-    pub(crate) fn take_hit_capture(&mut self) -> (Option<RgbaImage>, bool) {
-        let mut capture = self.app.world_mut().resource_mut::<HitCapture>();
-        (capture.result.take(), capture.failed)
-    }
 }

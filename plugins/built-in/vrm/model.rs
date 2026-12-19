@@ -112,7 +112,7 @@ fn canonical_vrm0_bone(name: &str) -> &str {
 /// Inspects a bounded VRM asset and computes its world-space framing bounds.
 ///
 /// # Errors
-/// Rejects unreadable or oversized files, invalid hierarchy/bounds, and unsupported rest poses.
+/// Rejects unreadable or oversized files and invalid hierarchy, metadata, or bounds.
 pub fn inspect(path: &Path) -> Result<Model> {
     let path = path
         .canonicalize()
@@ -188,30 +188,11 @@ pub fn inspect(path: &Path) -> Result<Model> {
     if let Some(extension) = document.extension_value("VRM") {
         let vrm: Vrm0 =
             serde_json::from_value(extension.clone()).context("invalid VRM 0 humanoid metadata")?;
-        for (upper, lower) in [
-            ("leftUpperArm", "leftLowerArm"),
-            ("rightUpperArm", "rightLowerArm"),
-        ] {
-            let position = |name: &str| -> Result<Vec3> {
-                let bone = vrm
-                    .humanoid
-                    .human_bones
-                    .iter()
-                    .find(|b| b.bone == name)
-                    .with_context(|| format!("missing humanoid bone {name}"))?;
-                Ok(world
-                    .get(bone.node)
-                    .context("invalid humanoid bone node index")?
-                    .transform_point3(Vec3::ZERO))
-            };
-            let direction = (position(lower)? - position(upper)?).normalize_or_zero();
-            ensure!(
-                direction.x.abs() > 0.95,
-                "rest pose is not a T-pose ({upper}); explicit pose normalization is required"
-            );
+        for bone in &vrm.humanoid.human_bones {
+            ensure!(bone.node < world.len(), "invalid humanoid bone node index for {}", bone.bone);
         }
         eprintln!(
-            "Model: VRM {}, {primitives} primitives, {} materials, bounds {min:?}..{max:?}; upper arms confirmed horizontal in rest pose",
+            "Model: VRM {}, {primitives} primitives, {} materials, bounds {min:?}..{max:?}; using authored rest pose",
             vrm.spec_version,
             document.materials().len()
         );
@@ -283,9 +264,35 @@ pub fn missing_dependencies(path: &Path) -> Result<Vec<PathBuf>> {
     Ok(missing)
 }
 
+/// Returns the bundled VRM humanoid joint mapping table.
+pub fn joint_table() -> &'static companion_joints::MappingTable {
+    static TABLE: std::sync::OnceLock<companion_joints::MappingTable> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        companion_joints::MappingTable::from_json_str(include_str!("joints.json"))
+            .expect("bundled vrm/joints.json is valid")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vrm_joint_table_loads_and_maps_canonical_names() {
+        let table = joint_table();
+        assert_eq!(
+            table.resolve_bone("hips"),
+            Some(&companion_joints::JointId::Canonical(
+                companion_joints::CanonicalJoint::Hips
+            ))
+        );
+        assert_eq!(
+            table.resolve_bone("leftUpperArm"),
+            Some(&companion_joints::JointId::Canonical(
+                companion_joints::CanonicalJoint::LeftUpperArm
+            ))
+        );
+    }
 
     #[test]
     fn vrm0_thumbs_bind_to_canonical_renderer_bones_without_collisions() -> Result<()> {

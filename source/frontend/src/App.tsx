@@ -106,7 +106,7 @@ export function App({ client }: { client: ManagementClient }) {
   const rendererStatus = snapshot?.rendererStatus;
   const showRendererStatus = screen === "home"
     ? rendererStatus?.startsWith("Could not")
-    : (screen === "animations" || screen === "defaults") && rendererStatus?.includes(" · Skipped animation");
+    : (screen === "animations" || screen === "defaults") && rendererStatus?.includes(": Skipped animation");
   useEffect(() => {
     if (pending || !rendererStatus) return;
     let active = true;
@@ -195,10 +195,8 @@ export function App({ client }: { client: ManagementClient }) {
   }
 
   function resetOverride(key: keyof SharedSettings) {
-    if (!character) return;
-    const overrides = { ...character.overrides };
-    delete overrides[key];
-    void mutate(() => client.update(character.id, { overrides }));
+    if (!character || !snapshot) return;
+    changeSettings({ [key]: snapshot.defaults[key] });
   }
 
   function changeDefaults(changes: Partial<SharedSettings>) {
@@ -316,6 +314,7 @@ export function App({ client }: { client: ManagementClient }) {
               openDance={() => setScreen("dance")}
               openBeta={() => setScreen("beta")}
               onResetPosition={() => void mutate(() => client.resetPosition(character.id))}
+              onSync={() => void mutate(() => client.syncCharacter(character.id))}
               openDebug={() => setScreen("debug")}
               openDetails={() => setScreen("details")}
             />
@@ -333,14 +332,16 @@ export function App({ client }: { client: ManagementClient }) {
               pickMotionFiles={client.pickMotionFiles}
               pickAudioFile={client.pickAudioFile}
               onAddDances={(clips) => changeSettings({ dancePlaylist: { clips, weights: clips.map(() => 1) } })}
-              onSettings={changeSettings}
+              onSettings={changeDefaults}
               onControl={(command) => void mutate(() => client.danceControl(character.id, command))}
             />
           )}
-          {screen === "beta" && character && <CharacterBeta settings={character.settings} onSettings={changeSettings} pickWanderArea={client.pickWanderArea} overrides={character.overrides} onReset={resetOverride} />}
+          {screen === "beta" && character && <CharacterBeta settings={character.settings} onSettings={changeSettings} overrides={character.overrides} onReset={resetOverride} />}
           {screen === "debug" && character && <CharacterDebug settings={character.settings} onSettings={changeSettings}
             stanceDetected={snapshot?.footPlantStatuses?.find((status) => status.characterId === character.id)?.stanceDetected} />}
-          {screen === "defaultBeta" && snapshot && <CharacterBeta settings={snapshot.defaults} onSettings={changeDefaults} />}
+          {screen === "defaultBeta" && snapshot && <CharacterBeta settings={{ ...snapshot.defaults, wanderArea: snapshot.wanderArea }}
+            onSettings={changeDefaults} pickWanderArea={client.pickWanderArea}
+            onWanderArea={(area) => void mutate(() => client.setWanderArea(area))} />}
           {screen === "defaults" && snapshot && (
             <>
               <Button type="button" variant="ghost" className="w-full justify-between rounded-none text-foreground" onClick={() => setScreen("defaultBeta")}>

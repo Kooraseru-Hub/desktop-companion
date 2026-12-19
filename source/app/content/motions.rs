@@ -52,6 +52,16 @@ pub(crate) fn duration_seconds(path: &Path) -> Option<f32> {
     manifest_for_source(path).map(|m| m.duration_seconds)
 }
 
+/// An MMD body motion may have a facial motion beside it with this exact name.
+pub(crate) fn facial_companion(path: &Path) -> Option<PathBuf> {
+    if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("vmd")) { return None; }
+    let name = path.file_name()?.to_str()?;
+    if name.to_ascii_lowercase().starts_with("facial_") { return None; }
+    let companion = path.with_file_name(format!("FACIAL_{name}"));
+    let metadata = std::fs::metadata(&companion).ok()?;
+    (metadata.is_file() && metadata.len() <= crate::app::animation::canonical::MAX_FILE).then_some(companion)
+}
+
 pub(crate) fn audio_path(path: &Path) -> Option<PathBuf> {
     if let Some(manifest) = manifest_for_source(path) {
         let audio = manifest.audio?;
@@ -353,6 +363,7 @@ pub(crate) fn import_at(root: &Path, source: &Path, id: &str) -> Result<Manifest
     let is_vmd = source
         .extension()
         .is_some_and(|value| value.eq_ignore_ascii_case("vmd"));
+    let sibling_facial = facial_companion(source);
     let sibling_audio = find_sibling_audio(source);
     let audio_filename = sibling_audio.as_ref().and_then(|audio| {
         let ext = audio.extension()?.to_str()?.to_ascii_lowercase();
@@ -399,6 +410,9 @@ pub(crate) fn import_at(root: &Path, source: &Path, id: &str) -> Result<Manifest
         }
         if let (Some(audio_src), Some(audio_dst)) = (&sibling_audio, &audio_filename) {
             std::fs::copy(audio_src, destination.join(audio_dst))?;
+        }
+        if let Some(facial) = &sibling_facial {
+            std::fs::copy(facial, destination.join("FACIAL_source.vmd"))?;
         }
         let json = serde_json::to_vec_pretty(&manifest)?;
         std::fs::write(destination.join("manifest.json.tmp"), json)?;
@@ -637,6 +651,36 @@ pub(crate) fn command() -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vmd_import_copies_its_explicitly_named_facial_companion() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("companion-facial-import-{}", std::process::id()));
+        std::fs::create_dir_all(&root)?;
+        let source = root.join("dance.vmd");
+        let facial = root.join("FACIAL_dance.vmd");
+        let mut bytes = b"Vocaloid Motion Data 0002\0\0\0\0\0".to_vec();
+        bytes.resize(50, 0);
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        let mut bone = [0u8; 111];
+        bone[..4].copy_from_slice(b"Bone");
+        bone[43..47].copy_from_slice(&1.0_f32.to_le_bytes());
+        bytes.extend_from_slice(&bone);
+        bytes.extend_from_slice(&[0u8; 16]);
+        std::fs::write(&source, &bytes)?;
+        std::fs::write(&facial, &bytes)?;
+        let outcome = (|| -> Result<()> {
+            assert_eq!(facial_companion(&source), Some(facial.clone()));
+            assert!(facial_companion(&facial).is_none());
+            let library = root.join("library");
+            import_at(&library, &source, "dance")?;
+            let imported = resolve_at(&library, Path::new("dance"))?;
+            let copied = facial_companion(&imported).context("missing imported facial companion")?;
+            assert_eq!(std::fs::read(copied)?, bytes);
+            Ok(())
+        })();
+        std::fs::remove_dir_all(root)?;
+        outcome
+    }
     #[test]
     fn library_round_trip_and_rejections() -> Result<()> {
         let fixture: serde_json::Value = serde_json::from_str(include_str!("tests/motions.json"))?;

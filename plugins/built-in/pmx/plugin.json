@@ -1,7 +1,7 @@
 {
   "id": "org.desktop-companion.pmx",
   "displayName": "MMD",
-  "provides": ["model.import.pmx", "motion.import.vmd", "lighting.pbr"],
+  "provides": ["model.import.pmx", "motion.import.vmd", "lighting.pbr", "physics.spring-presets"],
   "requires": [],
   "permissions": ["filesystem.read", "process.sandbox"],
   "entry": { "mode": "builtin", "name": "pmx" }

@@ -6,11 +6,10 @@ use crate::{
         clip::Clip,
         content::selection::Selection,
         management::{FOOT_PLANT_STATUS, RENDERER_STATUS, active_character, character_key},
-        navigation,
         preferences::{Store, root},
         rendering::Renderer,
     },
-    management::{Behavior, BehaviorProfile, Character},
+    management::Character,
 };
 use anyhow::{Context, Result, ensure};
 use nix::{
@@ -57,6 +56,52 @@ fn lifecycle_lock() -> Result<File> {
         .open(directory.join("managed-lifecycle.lock"))?;
     lock.lock()?;
     Ok(lock)
+}
+
+fn world_directory() -> Result<std::path::PathBuf> {
+    Ok(root()?.join("managed-renderers").join("world"))
+}
+
+pub(crate) fn start_shared_world() -> Result<()> {
+    let _lifecycle = lifecycle_lock()?;
+    let directory = world_directory()?;
+    let Some(lock) = renderer_lock(&directory)? else {
+        return Ok(());
+    };
+    let log = OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .open(directory.join("managed-renderer.log"))?;
+    drop(lock);
+    let mut child = Command::new(std::env::current_exe()?)
+        .arg("--shared-world")
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .spawn()
+        .context("launching shared world Wayland renderer")?;
+    let pid_file = directory.join("managed-renderer.pid");
+    let pid = child.id().to_string();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        if std::fs::read_to_string(&pid_file).is_ok_and(|owner| owner.trim() == pid) {
+            break;
+        }
+        if child.try_wait()?.is_some() && renderer_lock(&directory)?.is_none() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            if child.try_wait()?.is_none() {
+                child.kill()?;
+                child.wait()?;
+            }
+            anyhow::bail!("Shared world renderer did not register its process");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    Ok(())
 }
 
 pub(crate) fn start_managed(id: &str) -> Result<()> {
@@ -115,12 +160,13 @@ pub(crate) fn stop_managed() -> Result<()> {
     if workers.is_dir() {
         for entry in std::fs::read_dir(workers)? {
             let entry = entry?;
-            if let Some(id) = entry.file_name().to_str()
+            if let Some(name) = entry.file_name().to_str()
                 && entry.file_type()?.is_dir()
-                && !id.is_empty()
-                && id.bytes().all(|byte| byte.is_ascii_digit())
+                && !name.is_empty()
+                && (name == "world" || name.bytes().all(|byte| byte.is_ascii_digit()))
             {
-                if let Err(error) = stop_worker(&entry.path(), Some(id)) {
+                let id = (name != "world").then_some(name);
+                if let Err(error) = stop_worker(&entry.path(), id) {
                     failure.get_or_insert(error);
                 }
             }
@@ -145,11 +191,14 @@ fn stop_worker(directory: &std::path::Path, id: Option<&str>) -> Result<()> {
     let command_line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
     let executable = std::env::current_exe()?;
     let mut arguments = command_line.split(|byte| *byte == 0);
-    if arguments.next() == Some(executable.as_os_str().as_encoded_bytes())
-        && arguments.next() == Some(b"--managed-renderer")
-        && id.is_none_or(|id| arguments.next() == Some(id.as_bytes()))
-        && arguments.next() == Some(b"")
-    {
+    let exe_ok = arguments.next() == Some(executable.as_os_str().as_encoded_bytes());
+    let arg = arguments.next();
+    let matches_worker = if let Some(id) = id {
+        arg == Some(b"--managed-renderer") && arguments.next() == Some(id.as_bytes())
+    } else {
+        arg == Some(b"--shared-world") || arg == Some(b"--managed-renderer")
+    };
+    if exe_ok && matches_worker {
         match kill(Pid::from_raw(pid), Signal::SIGTERM) {
             Ok(()) | Err(nix::errno::Errno::ESRCH) => {}
             Err(error) => return Err(error).context("Stopping managed renderer"),
@@ -175,6 +224,26 @@ fn stop_worker(directory: &std::path::Path, id: Option<&str>) -> Result<()> {
         &"Renderer stopped",
     )?;
     Ok(())
+}
+
+pub(crate) fn run_shared_world() -> Result<()> {
+    let directory = world_directory()?;
+    let Some(_lock) = renderer_lock(&directory)? else {
+        return Ok(());
+    };
+    std::fs::write(
+        directory.join("managed-renderer.pid"),
+        std::process::id().to_string(),
+    )?;
+    let _pid_guard = PidFileGuard(directory.join("managed-renderer.pid"));
+    super::world::run()
+}
+
+struct PidFileGuard(std::path::PathBuf);
+impl Drop for PidFileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 pub(crate) fn run_managed(id: &str) -> Result<()> {
@@ -229,13 +298,16 @@ fn render_loop(store: &Store, id: &str) -> Result<()> {
         let host = Host::connect()?;
         let mut initial = Clip::bundled_idle()?;
         initial.demo = false;
-        let renderer = Renderer::with_lighting(
+        let mapping_overrides = character.settings.rig.mapping_overrides.clone();
+        let mut renderer = Renderer::with_lighting(
             model,
             Some(initial),
             character.settings.shared.foot_ik,
             None,
             character.settings.shared.lighting_technology,
         )?;
+        renderer.set_manual_mapping_overrides(&mapping_overrides);
+        renderer.set_lighting_settings(&character.settings.shared.lighting_settings, None);
         if !host.show(renderer, None, None, selection, Some(character))? {
             return Ok(());
         }
@@ -274,21 +346,8 @@ pub(super) fn frame(
         debug_ik: settings.debug_ik,
         debug_skeleton: settings.debug_skeleton,
         debug_gaze: settings.debug_gaze,
-        avatar_scale: Some(settings.size as f32 / 100.0),
-        locomotion: (settings.shared.behavior == Behavior::Roam).then(|| navigation::Behavior {
-            speed: settings.shared.roaming_speed as f32,
-            idle_min: if settings.shared.behavior_profile == BehaviorProfile::Ambient {
-                25.0
-            } else {
-                10.0
-            },
-            idle_max: if settings.shared.behavior_profile == BehaviorProfile::Ambient {
-                45.0
-            } else {
-                20.0
-            },
-            ..Default::default()
-        }),
+        avatar_scale: Some(settings.shared.size as f32 / 100.0),
+        locomotion: super::behavior::locomotion_from_settings(settings),
         mouse_tracking: Some(settings.shared.follow_cursor),
         look_transition: Some(settings.shared.look_transition as f32),
     }

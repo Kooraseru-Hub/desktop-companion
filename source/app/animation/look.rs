@@ -76,124 +76,142 @@ fn add(
                 .normalize();
     }
 }
-/// Removes the previous gaze offsets before sampling the next base pose, including static poses.
-pub(crate) fn restore(world: &mut World) {
-    world.resource_scope(|world, mut look: bevy::prelude::Mut<Look>| {
-        for (entity, rotation) in look.base_rotations.drain(..) {
-            if let Some(mut local) = world.get_mut::<Transform>(entity) {
-                local.rotation = rotation;
-            }
+/// Removes previous gaze offsets for a specific `Look` instance.
+pub(crate) fn restore_scoped(world: &mut World, look: &mut Look) {
+    for (entity, rotation) in look.base_rotations.drain(..) {
+        if let Some(mut local) = world.get_mut::<Transform>(entity) {
+            local.rotation = rotation;
         }
-    });
+    }
 }
 
-/// Applies idle gaze after pose evaluation while respecting locomotion and tracking state.
-pub(crate) fn update(world: &mut World) {
-    let playback = world.resource::<crate::app::animation::Playback>();
+/// Applies idle gaze to a single character rig (optionally scoped under `scope_root`).
+pub(crate) fn update_scoped(
+    world: &mut World,
+    playback: &crate::app::animation::Playback,
+    look: &mut Look,
+    scope_root: Option<Entity>,
+) {
     let seconds = playback.seconds;
     let idle = playback.travel.is_none_or(|travel| travel.idle);
-    world.resource_scope(|world, mut look: bevy::prelude::Mut<Look>| {
-        let idle = idle || look.track_while_moving;
-        look.ray = None;
-        let dt = (seconds - look.last).clamp(0.0, 0.1);
-        look.last = seconds;
-        look.idle_elapsed = if idle { look.idle_elapsed + dt } else { 0.0 };
-        let target_weight =
-            if idle && look.idle_elapsed >= 0.15 && look.target.is_some() && look.enabled {
-                1.0
-            } else {
-                0.0
-            };
-        // Exact critically damped step: continuous angular influence and velocity
-        // when acquiring/releasing the cursor, including rapid state changes.
-        let omega = 2.0 / look.transition_seconds.clamp(0.2, 3.0);
-        let offset = look.weight - target_weight;
-        let change = (look.velocity + omega * offset) * dt;
-        let decay = (-omega * dt).exp();
-        look.weight = (target_weight + (offset + change) * decay).clamp(0.0, 1.0);
-        look.velocity = (look.velocity - omega * change) * decay;
-        if target_weight == 0.0 && look.weight < 0.001 {
-            look.weight = 0.0;
-            look.velocity = 0.0;
-            look.head = Quat::IDENTITY;
-            look.eyes = Quat::IDENTITY;
-            look.spine = Quat::IDENTITY;
-            return;
+    let idle = idle || look.track_while_moving;
+    look.ray = None;
+    let dt = (seconds - look.last).clamp(0.0, 0.1);
+    look.last = seconds;
+    look.idle_elapsed = if idle { look.idle_elapsed + dt } else { 0.0 };
+    let target_weight =
+        if idle && !playback.dancing && look.idle_elapsed >= 0.15 && look.target.is_some() && look.enabled {
+            1.0
+        } else {
+            0.0
+        };
+    // Exact critically damped step: continuous angular influence and velocity
+    // when acquiring/releasing the cursor, including rapid state changes.
+    let omega = 2.0 / look.transition_seconds.clamp(0.2, 3.0);
+    let offset = look.weight - target_weight;
+    let change = (look.velocity + omega * offset) * dt;
+    let decay = (-omega * dt).exp();
+    look.weight = (target_weight + (offset + change) * decay).clamp(0.0, 1.0);
+    look.velocity = (look.velocity - omega * change) * decay;
+    if target_weight == 0.0 && look.weight < 0.001 {
+        look.weight = 0.0;
+        look.velocity = 0.0;
+        look.head = Quat::IDENTITY;
+        look.eyes = Quat::IDENTITY;
+        look.spine = Quat::IDENTITY;
+        return;
+    }
+    let bones: HashMap<Bone, Entity> = if let Some(root) = scope_root {
+        let mut found = HashMap::new();
+        let mut stack = vec![root];
+        while let Some(e) = stack.pop() {
+            if let Some(&bone) = world.get::<Bone>(e) {
+                found.insert(bone, e);
+            }
+            if let Some(children) = world.get::<bevy::prelude::Children>(e) {
+                stack.extend(children.iter());
+            }
         }
-        let bones: HashMap<Bone, Entity> = world
+        found
+    } else {
+        world
             .query::<(Entity, &Bone)>()
             .iter(world)
             .map(|(e, b)| (*b, e))
-            .collect();
-        let Some(&head) = bones.get(&Bone::Head) else {
-            return;
-        };
-        let target = look
-            .target
-            .unwrap_or(crate::app::animation::position(world, head) + Vec3::Z);
-        // Aim from the character, not from the screen/frame midpoint. A cursor
-        // beyond either frame edge remains a valid avatar-relative target.
-        let direction = target - crate::app::animation::position(world, head);
-        let target_spine = Quat::from_rotation_y(
-            direction
-                .x
-                .atan2(direction.z)
-                .clamp(-15.0_f32.to_radians(), 15.0_f32.to_radians()),
-        );
-        look.spine = follow(
-            look.spine,
-            if idle { target_spine } else { Quat::IDENTITY },
-            25.0,
-            dt,
-        );
-        for (bone, weight) in [
-            (Bone::Spine, 1.0),
-            (Bone::Chest, 0.8),
-            (Bone::UpperChest, 0.6),
-        ] {
-            if let Some(&entity) = bones.get(&bone) {
-                let (rotation, weight) = (look.spine, weight * look.weight);
-                add(world, &mut look.base_rotations, entity, rotation, weight);
-            }
+            .collect()
+    };
+    let Some(&head) = bones.get(&Bone::Head) else {
+        return;
+    };
+    let target = look
+        .target
+        .unwrap_or(crate::app::animation::position(world, head) + Vec3::Z);
+    // Aim from the character, not from the screen/frame midpoint. A cursor
+    // beyond either frame edge remains a valid avatar-relative target.
+    let direction = target - crate::app::animation::position(world, head);
+    let target_spine = Quat::from_rotation_y(
+        direction
+            .x
+            .atan2(direction.z)
+            .clamp(-15.0_f32.to_radians(), 15.0_f32.to_radians()),
+    );
+    look.spine = follow(
+        look.spine,
+        if idle { target_spine } else { Quat::IDENTITY },
+        25.0,
+        dt,
+    );
+    for (bone, weight) in [
+        (Bone::Spine, 1.0),
+        (Bone::Chest, 0.8),
+        (Bone::UpperChest, 0.6),
+    ] {
+        if let Some(&entity) = bones.get(&bone) {
+            let (rotation, weight) = (look.spine, weight * look.weight);
+            add(world, &mut look.base_rotations, entity, rotation, weight);
         }
-        let direction = target - crate::app::animation::position(world, head);
-        // Aim relative to the animated parent's orientation; torso motion is not added twice.
-        let (_, authored, _) =
-            crate::app::animation::matrix(world, head).to_scale_rotation_translation();
-        let forward = authored * look.rest_forward;
-        let torso_yaw = forward.x.atan2(forward.z);
-        let local_direction = Quat::from_rotation_y(-torso_yaw) * direction;
-        let aim = angles(local_direction, 45.0, 30.0);
-        look.head = follow(look.head, if idle { aim } else { Quat::IDENTITY }, 10.0, dt);
-        let world_aim =
-            Quat::from_rotation_y(torso_yaw) * look.head * Quat::from_rotation_y(-torso_yaw);
-        let weight = look.weight;
-        add(world, &mut look.base_rotations, head, world_aim, weight);
-        let (_, head_world, _) =
-            crate::app::animation::matrix(world, head).to_scale_rotation_translation();
-        let forward = head_world * look.rest_forward;
-        let yaw = forward.x.atan2(forward.z);
-        let eye_direction = Quat::from_rotation_y(-yaw) * direction;
-        let eye_aim = angles(eye_direction, 12.0, 12.0);
-        look.eyes = follow(
-            look.eyes,
-            if idle { eye_aim } else { Quat::IDENTITY },
-            10.0,
-            dt,
-        );
-        let eye_world = Quat::from_rotation_y(yaw) * look.eyes * Quat::from_rotation_y(-yaw);
-        let origin = crate::app::animation::position(world, head);
-        look.ray = Some((origin, target, head_world * look.rest_forward));
-        for bone in [Bone::LeftEye, Bone::RightEye] {
-            if let Some(&entity) = bones.get(&bone) {
-                add(world, &mut look.base_rotations, entity, eye_world, weight);
-            }
+    }
+    let direction = target - crate::app::animation::position(world, head);
+    // Aim relative to the animated parent's orientation; torso motion is not added twice.
+    let (_, authored, _) =
+        crate::app::animation::matrix(world, head).to_scale_rotation_translation();
+    let forward = authored * look.rest_forward;
+    let torso_yaw = forward.x.atan2(forward.z);
+    let local_direction = Quat::from_rotation_y(-torso_yaw) * direction;
+    let aim = angles(local_direction, 45.0, 30.0);
+    look.head = follow(look.head, if idle { aim } else { Quat::IDENTITY }, 10.0, dt);
+    let world_aim =
+        Quat::from_rotation_y(torso_yaw) * look.head * Quat::from_rotation_y(-torso_yaw);
+    let weight = look.weight;
+    add(world, &mut look.base_rotations, head, world_aim, weight);
+    let (_, head_world, _) =
+        crate::app::animation::matrix(world, head).to_scale_rotation_translation();
+    let forward = head_world * look.rest_forward;
+    let yaw = forward.x.atan2(forward.z);
+    let eye_direction = Quat::from_rotation_y(-yaw) * direction;
+    let eye_aim = angles(eye_direction, 12.0, 12.0);
+    look.eyes = follow(
+        look.eyes,
+        if idle { eye_aim } else { Quat::IDENTITY },
+        10.0,
+        dt,
+    );
+    let eye_world = Quat::from_rotation_y(yaw) * look.eyes * Quat::from_rotation_y(-yaw);
+    let origin = crate::app::animation::position(world, head);
+    look.ray = Some((origin, target, head_world * look.rest_forward));
+    for bone in [Bone::LeftEye, Bone::RightEye] {
+        if let Some(&entity) = bones.get(&bone) {
+            add(world, &mut look.base_rotations, entity, eye_world, weight);
         }
-    });
+    }
 }
 
 /// Shows the avatar-relative cursor target (amber) and resulting head forward (cyan).
 pub(crate) fn draw_debug(look: bevy::prelude::Res<Look>, mut gizmos: bevy::prelude::Gizmos) {
+    draw_look_debug(&look, &mut gizmos);
+}
+
+pub(crate) fn draw_look_debug(look: &Look, gizmos: &mut bevy::prelude::Gizmos) {
     if !look.debug {
         return;
     }
@@ -275,11 +293,10 @@ mod tests {
                     ..Default::default()
                 });
                 for frame in 1..=fixture.steps {
-                    restore(&mut world);
                     world
                         .resource_mut::<crate::app::animation::Playback>()
                         .seconds = frame as f32 * fixture.dt;
-                    update(&mut world);
+                    crate::app::animation::animate_character_resources(&mut world);
                 }
                 assert!(
                     world
@@ -309,11 +326,10 @@ mod tests {
                     ..Default::default()
                 });
                 for frame in 1..=fixture.steps {
-                    restore(&mut world);
                     world
                         .resource_mut::<crate::app::animation::Playback>()
                         .seconds = (fixture.steps + frame) as f32 * fixture.dt;
-                    update(&mut world);
+                    crate::app::animation::animate_character_resources(&mut world);
                 }
                 assert_eq!(
                     world.get::<Transform>(head).unwrap().rotation,

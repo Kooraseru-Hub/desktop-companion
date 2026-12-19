@@ -2,22 +2,66 @@
 
 #include <QApplication>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLinearGradient>
 #include <QLocale>
 #include <QPainter>
 #include <QPixmap>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QPushButton>
 #include <QStandardPaths>
 #include <QVBoxLayout>
 
 namespace {
+
+bool copyDirectoryRecursively(const QString &srcPath, const QString &dstPath, QString &errorOut)
+{
+    QDir srcDir(srcPath);
+    if (!srcDir.exists()) {
+        errorOut = QStringLiteral("Missing source directory: %1").arg(srcPath);
+        return false;
+    }
+    if (!QDir().mkpath(dstPath)) {
+        errorOut = QStringLiteral("Could not create directory: %1").arg(dstPath);
+        return false;
+    }
+
+    const QFileInfoList entries = srcDir.entryInfoList(
+        QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
+    for (const QFileInfo &entry : entries) {
+        const QString target = dstPath + QLatin1Char('/') + entry.fileName();
+        if (entry.isDir()) {
+            if (!copyDirectoryRecursively(entry.absoluteFilePath(), target, errorOut))
+                return false;
+        } else {
+            QFile::remove(target);
+            if (!QFile::copy(entry.absoluteFilePath(), target)) {
+                errorOut = QStringLiteral("Failed to copy %1").arg(entry.fileName());
+                return false;
+            }
+            QFile::setPermissions(target, QFile::permissions(entry.absoluteFilePath()));
+        }
+    }
+    return true;
+}
+
+QString defaultUserInstallDir()
+{
+    return QDir::cleanPath(
+        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+        + QStringLiteral("/desktop-companion/installation"));
+}
 
 QPixmap makeWatermarkPixmap(const QPalette &pal, const QPixmap &icon)
 {
@@ -79,10 +123,14 @@ QPixmap makeBannerPixmap(const QPalette &pal)
 
 } // namespace
 
-InstallerWizard::InstallerWizard(QWidget *parent)
+InstallerWizard::InstallerWizard(bool previewMode, const QString &payloadDir, QWidget *parent)
     : QWizard(parent)
+    , m_previewMode(previewMode)
+    , m_payloadDir(payloadDir)
 {
-    setWindowTitle(QStringLiteral("Desktop Companion Setup (Preview)"));
+    setWindowTitle(m_previewMode
+                       ? QStringLiteral("Desktop Companion Setup (Preview)")
+                       : QStringLiteral("Desktop Companion Setup"));
     setWizardStyle(QWizard::ModernStyle);
     setOption(QWizard::NoBackButtonOnStartPage, true);
     setOption(QWizard::NoBackButtonOnLastPage, true);
@@ -115,11 +163,26 @@ InstallerWizard::InstallerWizard(QWidget *parent)
 void InstallerWizard::accept()
 {
     if (field(QStringLiteral("launchApp")).toBool()) {
-        const QString siblingApp = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("dc-app-preview"));
-        const QString buildApp = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("../app/dc-app-preview"));
-        const QString target = QFileInfo::exists(siblingApp) ? siblingApp : buildApp;
-        if (QFileInfo::exists(target))
-            QProcess::startDetached(target, {});
+        if (!m_previewMode) {
+            const QString installPath = field(QStringLiteral("installPath")).toString();
+            const QString storagePath = field(QStringLiteral("storagePath")).toString();
+            const QString installedBin = QDir(installPath).filePath(QStringLiteral("bin/desktop-companion-management"));
+            if (QFileInfo::exists(installedBin)) {
+                QProcess proc;
+                QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+                if (!storagePath.isEmpty())
+                    env.insert(QStringLiteral("DESKTOP_COMPANION_DATA"), storagePath);
+                proc.setProcessEnvironment(env);
+                proc.setProgram(installedBin);
+                proc.startDetached();
+            }
+        } else {
+            const QString siblingApp = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("dc-app-preview"));
+            const QString buildApp = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("../app/dc-app-preview"));
+            const QString target = QFileInfo::exists(siblingApp) ? siblingApp : buildApp;
+            if (QFileInfo::exists(target))
+                QProcess::startDetached(target, {});
+        }
     }
     QWizard::accept();
 }
@@ -136,25 +199,35 @@ HomePage::HomePage(QWidget *parent)
     auto *layout = new QVBoxLayout(this);
     layout->setSpacing(12);
 
+    const bool existingInstall = QFileInfo::exists(defaultUserInstallDir() + QStringLiteral("/bin/desktop-companion"))
+        || QFileInfo::exists(QStringLiteral("/opt/desktop-companion/bin/desktop-companion"));
+
     auto *introLabel = new QLabel(
-        QStringLiteral("Select your language and setup mode. This preview is sandboxed and will not modify any files."),
+        existingInstall
+            ? QStringLiteral("An existing Desktop Companion installation was detected. Choose Update to upgrade binaries while preserving your data, or Custom Install to reconfigure.")
+            : QStringLiteral("Select your language and setup mode to install Desktop Companion on your system."),
         this);
     introLabel->setWordWrap(true);
     layout->addWidget(introLabel);
 
     const QLocale sysLocale = QLocale::system();
+    const bool fallbackLocale = sysLocale.language() == QLocale::C;
     const QString langName = QLocale::languageToString(sysLocale.language());
-    const QString detectedLabel = QStringLiteral("System default (%1, %2)").arg(langName, sysLocale.name());
+    const QString detectedLabel = fallbackLocale
+        ? QStringLiteral("System default (English fallback)")
+        : QStringLiteral("System default (%1, %2)").arg(langName, sysLocale.name());
 
     auto *langGroup = new QGroupBox(QStringLiteral("Interface Language"), this);
     auto *langLayout = new QFormLayout(langGroup);
     m_languageCombo = new QComboBox(langGroup);
     m_languageCombo->addItem(detectedLabel);
-    if (sysLocale.language() != QLocale::English)
+    if (!fallbackLocale && sysLocale.language() != QLocale::English)
         m_languageCombo->addItem(QStringLiteral("English"));
 
     auto *detectedNote = new QLabel(
-        QStringLiteral("Detected OS locale: %1 (%2)").arg(sysLocale.nativeLanguageName(), sysLocale.name()),
+        fallbackLocale
+            ? QStringLiteral("System locale is C; setup uses English.")
+            : QStringLiteral("Detected OS locale: %1 (%2)").arg(sysLocale.nativeLanguageName(), sysLocale.name()),
         langGroup);
 
     langLayout->addRow(QStringLiteral("Language:"), m_languageCombo);
@@ -166,8 +239,11 @@ HomePage::HomePage(QWidget *parent)
     auto *modeLayout = new QVBoxLayout(modeGroup);
     m_customRadio = new QRadioButton(QStringLiteral("Custom Install: configure scope, paths, GPU, and integration"), modeGroup);
     m_expressRadio = new QRadioButton(QStringLiteral("Express Install: use recommended defaults"), modeGroup);
-    m_repairRadio = new QRadioButton(QStringLiteral("Update or Repair: keep paths and update desktop integration"), modeGroup);
-    m_customRadio->setChecked(true);
+    m_repairRadio = new QRadioButton(QStringLiteral("Update / Repair: keep paths and update installed files"), modeGroup);
+    if (existingInstall)
+        m_repairRadio->setChecked(true);
+    else
+        m_customRadio->setChecked(true);
 
     modeLayout->addWidget(m_customRadio);
     modeLayout->addWidget(m_expressRadio);
@@ -511,8 +587,11 @@ void SummaryPage::initializePage()
 
     const bool systemScope = field(QStringLiteral("scopeSystem")).toBool();
 
+    const auto *wiz = qobject_cast<const InstallerWizard *>(wizard());
+    const bool preview = wiz ? wiz->isPreviewMode() : true;
+
     QStringList lines;
-    lines << QStringLiteral("Mode: %1 (Sandboxed Preview)").arg(modeText);
+    lines << QStringLiteral("Mode: %1%2").arg(modeText, preview ? QStringLiteral(" (Preview)") : QString());
     lines << QStringLiteral("Language: %1").arg(field(QStringLiteral("language")).toString());
     lines << QStringLiteral("Scope: %1").arg(systemScope ? QStringLiteral("System-wide (requires sudo)") : QStringLiteral("Current user"));
     lines << QString();
@@ -601,7 +680,7 @@ ProgressPage::ProgressPage(QWidget *parent)
     : QWizardPage(parent)
 {
     setTitle(QStringLiteral("Installing Desktop Companion"));
-    setSubTitle(QStringLiteral("Running simulated installation steps…"));
+    setSubTitle(QStringLiteral("Applying installation steps…"));
 
     auto *layout = new QVBoxLayout(this);
     layout->setSpacing(10);
@@ -625,14 +704,19 @@ void ProgressPage::initializePage()
     m_finished = false;
     m_progressBar->setValue(0);
     m_logView->clear();
-    m_logView->appendPlainText(QStringLiteral("[preview] Install path: %1").arg(field(QStringLiteral("installPath")).toString()));
-    m_logView->appendPlainText(QStringLiteral("[preview] Storage path: %1").arg(field(QStringLiteral("storagePath")).toString()));
-    m_logView->appendPlainText(QStringLiteral("[preview] Cache path:   %1").arg(field(QStringLiteral("cachePath")).toString()));
-    if (field(QStringLiteral("scopeSystem")).toBool())
-        m_logView->appendPlainText(QStringLiteral("[preview] Scope: System-wide (would request sudo elevation)"));
+
+    const auto *wiz = qobject_cast<const InstallerWizard *>(wizard());
+    const bool preview = wiz ? wiz->isPreviewMode() : true;
+    const QString tag = preview ? QStringLiteral("[preview]") : QStringLiteral("[install]");
+
+    m_logView->appendPlainText(QStringLiteral("%1 Install path: %2").arg(tag, field(QStringLiteral("installPath")).toString()));
+    m_logView->appendPlainText(QStringLiteral("%1 Storage path: %2").arg(tag, field(QStringLiteral("storagePath")).toString()));
+    m_logView->appendPlainText(QStringLiteral("%1 Cache path:   %2").arg(tag, field(QStringLiteral("cachePath")).toString()));
+    if (!preview && wiz)
+        m_logView->appendPlainText(QStringLiteral("[install] Payload:      %1").arg(wiz->payloadDir()));
 
     emit completeChanged();
-    m_timer.start(300);
+    m_timer.start(preview ? 260 : 80);
 }
 
 bool ProgressPage::isComplete() const
@@ -647,30 +731,184 @@ int ProgressPage::nextId() const
 
 void ProgressPage::advanceStep()
 {
-    static const char *steps[] = {
-        "Validating target directories (sandboxed)…",
-        "Staging desktop-companion runtime binary…",
-        "Staging management interface & resources…",
-        "Applying graphics & Vulkan configuration…",
-        "Configuring desktop integration & tray entry…",
-        "Finalizing simulated installation…",
-    };
-    constexpr int total = sizeof(steps) / sizeof(steps[0]);
+    const auto *wiz = qobject_cast<const InstallerWizard *>(wizard());
+    const bool preview = wiz ? wiz->isPreviewMode() : true;
 
-    if (m_step < total) {
-        const QString msg = QString::fromUtf8(steps[m_step]);
-        m_statusLabel->setText(msg);
-        m_logView->appendPlainText(QStringLiteral("[preview] %1").arg(msg));
-        ++m_step;
-        m_progressBar->setValue((m_step * 100) / total);
+    if (preview) {
+        static const char *steps[] = {
+            "Validating target directories (sandboxed)…",
+            "Staging desktop-companion runtime binary…",
+            "Staging management interface and resources…",
+            "Applying graphics and Vulkan configuration…",
+            "Configuring desktop integration and tray entry…",
+            "Finalizing simulated installation…",
+        };
+        constexpr int total = sizeof(steps) / sizeof(steps[0]);
+
+        if (m_step < total) {
+            const QString msg = QString::fromUtf8(steps[m_step]);
+            m_statusLabel->setText(msg);
+            m_logView->appendPlainText(QStringLiteral("[preview] %1").arg(msg));
+            ++m_step;
+            m_progressBar->setValue((m_step * 100) / total);
+            return;
+        }
+
+        m_timer.stop();
+        m_finished = true;
+        m_statusLabel->setText(QStringLiteral("Simulated installation complete."));
+        m_logView->appendPlainText(QStringLiteral("[preview] Done."));
+        emit completeChanged();
         return;
     }
 
-    m_timer.stop();
-    m_finished = true;
-    m_statusLabel->setText(QStringLiteral("Simulated installation complete."));
-    m_logView->appendPlainText(QStringLiteral("[preview] Done."));
-    emit completeChanged();
+    const QString installPath = QDir::cleanPath(field(QStringLiteral("installPath")).toString());
+    const QString storagePath = QDir::cleanPath(field(QStringLiteral("storagePath")).toString());
+    const QString cachePath = QDir::cleanPath(field(QStringLiteral("cachePath")).toString());
+    const QString payloadDir = wiz->payloadDir();
+    constexpr int totalSteps = 6;
+
+    auto failInstall = [this](const QString &reason) {
+        m_timer.stop();
+        m_statusLabel->setText(QStringLiteral("Installation failed."));
+        m_logView->appendPlainText(QStringLiteral("[error] %1").arg(reason));
+    };
+
+    switch (m_step) {
+    case 0: {
+        m_statusLabel->setText(QStringLiteral("Stopping any running Desktop Companion instances…"));
+        m_logView->appendPlainText(QStringLiteral("[install] Stopping running processes…"));
+        QProcess::execute(QStringLiteral("pkill"), {QStringLiteral("-f"), QStringLiteral("(^|/)desktop-companion( |$)")});
+        QProcess::execute(QStringLiteral("pkill"), {QStringLiteral("-f"), QStringLiteral("(^|/)desktop-companion-management( |$)")});
+        break;
+    }
+    case 1: {
+        m_statusLabel->setText(QStringLiteral("Preparing installation and storage directories…"));
+        if (!QDir().mkpath(storagePath) || !QDir().mkpath(cachePath)) {
+            failInstall(QStringLiteral("Could not create storage/cache directories."));
+            return;
+        }
+        if (field(QStringLiteral("scopeSystem")).toBool()) {
+            const QString script = QStringLiteral("mkdir -p '%1' && chown %2:%3 '%1'")
+                .arg(installPath)
+                .arg(QProcessEnvironment::systemEnvironment().value(QStringLiteral("USER"), QStringLiteral("root")),
+                     QProcessEnvironment::systemEnvironment().value(QStringLiteral("USER"), QStringLiteral("root")));
+            if (QProcess::execute(QStringLiteral("pkexec"), {QStringLiteral("sh"), QStringLiteral("-c"), script}) != 0) {
+                failInstall(QStringLiteral("Elevated permissions required for system-wide install path."));
+                return;
+            }
+        } else if (!QDir().mkpath(installPath)) {
+            failInstall(QStringLiteral("Could not create install directory: %1").arg(installPath));
+            return;
+        }
+        m_logView->appendPlainText(QStringLiteral("[install] Directories ready."));
+        break;
+    }
+    case 2: {
+        m_statusLabel->setText(QStringLiteral("Installing binaries and factory resources…"));
+        QString err;
+        const QString pendingDir = installPath + QStringLiteral(".pending");
+        QDir(pendingDir).removeRecursively();
+        if (!copyDirectoryRecursively(payloadDir + QStringLiteral("/bin"), pendingDir + QStringLiteral("/bin"), err)
+            || (QDir(payloadDir + QStringLiteral("/share")).exists()
+                && !copyDirectoryRecursively(payloadDir + QStringLiteral("/share"), pendingDir + QStringLiteral("/share"), err))) {
+            QDir(pendingDir).removeRecursively();
+            failInstall(err);
+            return;
+        }
+        QFile::copy(QStringLiteral(":/icons/icon.png"), pendingDir + QStringLiteral("/icon.png"));
+
+        const QString previousDir = installPath + QStringLiteral(".previous");
+        QDir(previousDir).removeRecursively();
+        if (QDir(installPath).exists() && !QDir().rename(installPath, previousDir)) {
+            QDir(pendingDir).removeRecursively();
+            failInstall(QStringLiteral("Could not stage existing installation backup."));
+            return;
+        }
+        if (!QDir().rename(pendingDir, installPath)) {
+            QDir().rename(previousDir, installPath);
+            failInstall(QStringLiteral("Could not finalize installation directory."));
+            return;
+        }
+        QDir(previousDir).removeRecursively();
+        m_logView->appendPlainText(QStringLiteral("[install] Binaries and resources installed."));
+        break;
+    }
+    case 3: {
+        m_statusLabel->setText(QStringLiteral("Writing installation configuration…"));
+        QJsonObject manifest;
+        manifest.insert(QStringLiteral("installedAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+        manifest.insert(QStringLiteral("installPath"), installPath);
+        manifest.insert(QStringLiteral("storagePath"), storagePath);
+        manifest.insert(QStringLiteral("cachePath"), cachePath);
+        manifest.insert(QStringLiteral("hwAccel"), field(QStringLiteral("hwAccel")).toBool());
+        manifest.insert(QStringLiteral("preferVulkan"), field(QStringLiteral("preferVulkan")).toBool());
+        manifest.insert(QStringLiteral("precompileCache"), field(QStringLiteral("precompileCache")).toBool());
+
+        QFile mf(installPath + QStringLiteral("/install-manifest.json"));
+        if (mf.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            mf.write(QJsonDocument(manifest).toJson(QJsonDocument::Indented));
+        m_logView->appendPlainText(QStringLiteral("[install] Wrote install-manifest.json."));
+        break;
+    }
+    case 4: {
+        m_statusLabel->setText(QStringLiteral("Configuring desktop integration…"));
+        const QString desktopEntry = QStringLiteral(
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=Desktop Companion\n"
+            "Comment=Animated desktop companion\n"
+            "Exec=env DESKTOP_COMPANION_DATA=\"%1\" \"%2/bin/desktop-companion-management\"\n"
+            "Icon=%2/icon.png\n"
+            "Terminal=false\n"
+            "Categories=Utility;\n")
+            .arg(storagePath, installPath);
+
+        if (field(QStringLiteral("optDesktopEntry")).toBool()) {
+            const QString appsDir = QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation);
+            QDir().mkpath(appsDir);
+            QFile f(appsDir + QStringLiteral("/io.kooraseru.desktop-companion.desktop"));
+            if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                f.write(desktopEntry.toUtf8());
+            m_logView->appendPlainText(QStringLiteral("[install] Created application launcher entry."));
+        }
+
+        if (field(QStringLiteral("optAutostart")).toBool()) {
+            const QString autostartDir = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation)
+                + QStringLiteral("/autostart");
+            QDir().mkpath(autostartDir);
+            QFile f(autostartDir + QStringLiteral("/io.kooraseru.desktop-companion.desktop"));
+            if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                f.write(desktopEntry.toUtf8());
+            m_logView->appendPlainText(QStringLiteral("[install] Enabled login autostart."));
+        }
+
+        // Remove legacy Plasma applet entry if previously installed
+        QProcess legacyProbe;
+        legacyProbe.setStandardOutputFile(QProcess::nullDevice());
+        legacyProbe.setStandardErrorFile(QProcess::nullDevice());
+        legacyProbe.start(QStringLiteral("kpackagetool6"),
+            {QStringLiteral("--type"), QStringLiteral("Plasma/Applet"), QStringLiteral("--show"), QStringLiteral("org.kooraseru.desktopcompanion")});
+        const bool hasLegacyApplet = legacyProbe.waitForFinished() && legacyProbe.exitStatus() == QProcess::NormalExit && legacyProbe.exitCode() == 0;
+        if (hasLegacyApplet) {
+            QProcess::execute(QStringLiteral("kpackagetool6"),
+                {QStringLiteral("--type"), QStringLiteral("Plasma/Applet"), QStringLiteral("--remove"), QStringLiteral("org.kooraseru.desktopcompanion")});
+            m_logView->appendPlainText(QStringLiteral("[install] Removed legacy Plasma system tray applet."));
+        }
+        break;
+    }
+    case 5:
+        m_timer.stop();
+        m_finished = true;
+        m_progressBar->setValue(100);
+        m_statusLabel->setText(QStringLiteral("Installation complete."));
+        m_logView->appendPlainText(QStringLiteral("[install] Done."));
+        emit completeChanged();
+        return;
+    }
+
+    ++m_step;
+    m_progressBar->setValue((m_step * 100) / totalSteps);
 }
 
 // ---------------------------------------------------------------------------
@@ -688,7 +926,7 @@ CompletePage::CompletePage(QWidget *parent)
     m_summaryLabel = new QLabel(this);
     m_summaryLabel->setWordWrap(true);
 
-    m_launchCheck = new QCheckBox(QStringLiteral("Launch Desktop Companion (app-preview) on Finish"), this);
+    m_launchCheck = new QCheckBox(QStringLiteral("Launch Desktop Companion on Finish"), this);
     m_launchCheck->setChecked(true);
     registerField(QStringLiteral("launchApp"), m_launchCheck);
 
@@ -699,10 +937,15 @@ CompletePage::CompletePage(QWidget *parent)
 
 void CompletePage::initializePage()
 {
+    const auto *wiz = qobject_cast<const InstallerWizard *>(wizard());
+    const bool preview = wiz ? wiz->isPreviewMode() : true;
     m_summaryLabel->setText(
-        QStringLiteral("Simulated setup finished without modifying any files.\n\n"
-                       "Configured Install Path: %1\n"
-                       "Configured Storage Path: %2")
-            .arg(field(QStringLiteral("installPath")).toString(),
+        QStringLiteral("%1\n\n"
+                       "Install Path: %2\n"
+                       "Storage Path: %3")
+            .arg(preview
+                     ? QStringLiteral("Simulated setup finished without modifying any files.")
+                     : QStringLiteral("Desktop Companion has been installed."),
+                 field(QStringLiteral("installPath")).toString(),
                  field(QStringLiteral("storagePath")).toString()));
 }

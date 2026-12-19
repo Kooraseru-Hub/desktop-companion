@@ -28,8 +28,14 @@ public:
         Page_Complete
     };
 
-    explicit InstallerWizard(QWidget *parent = nullptr);
+    explicit InstallerWizard(bool previewMode, const QString &payloadDir, QWidget *parent = nullptr);
+    bool isPreviewMode() const { return m_previewMode; }
+    QString payloadDir() const { return m_payloadDir; }
     void accept() override;
+
+private:
+    bool m_previewMode = false;
+    QString m_payloadDir;
 };
 
 class HomePage : public QWizardPage {

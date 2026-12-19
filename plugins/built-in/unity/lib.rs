@@ -12,6 +12,15 @@ use yaml_rust2::{
 
 pub mod worker;
 
+/// Returns the bundled Unity Humanoid joint mapping table.
+pub fn joint_table() -> &'static companion_joints::MappingTable {
+    static TABLE: std::sync::OnceLock<companion_joints::MappingTable> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        companion_joints::MappingTable::from_json_str(include_str!("joints.json"))
+            .expect("bundled unity/joints.json is valid")
+    })
+}
+
 /// Decodes bounded Unity text AnimationClip assets without executing imported code.
 pub struct Unity;
 

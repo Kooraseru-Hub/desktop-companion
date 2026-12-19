@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Desktop Companion Format Joint Mapping Table",
+  "description": "Format-agnostic data table mapping source-format bone and control names to Desktop Companion canonical, chain, or custom joint identifiers.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "version",
+    "mappings"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "format": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Source format identifier (e.g., pmx, vmd, vrm0, vrm1, unity, unreal, rigify, mixamo, godot, humanik, bvh, fbx, roblox)."
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string"
+    },
+    "normalization": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Preprocessing rules applied to source bone/control names before lookup.",
+      "properties": {
+        "foldFullWidthDigits": {
+          "type": "boolean",
+          "default": false
+        },
+        "trimWhitespace": {
+          "type": "boolean",
+          "default": true
+        },
+        "caseInsensitive": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "mappings": {
+      "type": "object",
+      "description": "Format-specific source bone name -> resolved canonical, chain, or custom joint identifier.",
+      "additionalProperties": { "$ref": "#/$defs/targetIdentifier" }
+    },
+    "controls": {
+      "type": "object",
+      "description": "Format-specific animation control name -> resolved canonical control or custom control identifier.",
+      "additionalProperties": { "$ref": "#/$defs/targetIdentifier" }
+    },
+    "aliases": {
+      "type": "object",
+      "description": "Optional format-level aliases (kept distinct from format mappings and standardized aliases). Must not be cyclic, ambiguous, or collide with reserved canonical identifiers.",
+      "additionalProperties": { "$ref": "#/$defs/targetIdentifier" }
+    }
+  },
+  "$defs": {
+    "targetIdentifier": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Canonical PascalCase identifier, variable-length chain ({Chain}[.{Instance}].{Index}), or custom identifier."
+    }
+  }
+}

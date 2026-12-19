@@ -75,6 +75,17 @@ impl Silhouette {
         }
     }
 
+    pub(super) fn contains_normalized(&self, nx: f32, ny: f32) -> bool {
+        if self.size.0 == 0 || self.size.1 == 0 {
+            return false;
+        }
+        let px = nx.clamp(0.0, 1.0) * self.size.0 as f32;
+        let py = ny.clamp(0.0, 1.0) * self.size.1 as f32;
+        self.runs
+            .iter()
+            .any(|rect| rect.contains((f64::from(px), f64::from(py))))
+    }
+
     pub(super) fn project(
         &self,
         (x, y): (f32, f32),

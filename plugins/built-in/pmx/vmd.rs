@@ -44,10 +44,46 @@ pub enum SampledHumanBone {
     RightUpperLeg,
     RightLowerLeg,
     RightFoot,
+    LeftToes,
+    RightToes,
+    LeftThumbMetacarpal,
+    LeftThumbProximal,
+    LeftThumbDistal,
+    LeftIndexProximal,
+    LeftIndexIntermediate,
+    LeftIndexDistal,
+    LeftMiddleProximal,
+    LeftMiddleIntermediate,
+    LeftMiddleDistal,
+    LeftRingProximal,
+    LeftRingIntermediate,
+    LeftRingDistal,
+    LeftLittleProximal,
+    LeftLittleIntermediate,
+    LeftLittleDistal,
+    RightThumbMetacarpal,
+    RightThumbProximal,
+    RightThumbDistal,
+    RightIndexProximal,
+    RightIndexIntermediate,
+    RightIndexDistal,
+    RightMiddleProximal,
+    RightMiddleIntermediate,
+    RightMiddleDistal,
+    RightRingProximal,
+    RightRingIntermediate,
+    RightRingDistal,
+    RightLittleProximal,
+    RightLittleIntermediate,
+    RightLittleDistal,
+    UpperChest,
+    LeftEye,
+    RightEye,
+    Jaw,
 }
 
 impl SampledHumanBone {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 55] = [
         Self::Hips,
         Self::Spine,
         Self::Chest,
@@ -67,6 +103,42 @@ impl SampledHumanBone {
         Self::RightUpperLeg,
         Self::RightLowerLeg,
         Self::RightFoot,
+        Self::LeftToes,
+        Self::RightToes,
+        Self::LeftThumbMetacarpal,
+        Self::LeftThumbProximal,
+        Self::LeftThumbDistal,
+        Self::LeftIndexProximal,
+        Self::LeftIndexIntermediate,
+        Self::LeftIndexDistal,
+        Self::LeftMiddleProximal,
+        Self::LeftMiddleIntermediate,
+        Self::LeftMiddleDistal,
+        Self::LeftRingProximal,
+        Self::LeftRingIntermediate,
+        Self::LeftRingDistal,
+        Self::LeftLittleProximal,
+        Self::LeftLittleIntermediate,
+        Self::LeftLittleDistal,
+        Self::RightThumbMetacarpal,
+        Self::RightThumbProximal,
+        Self::RightThumbDistal,
+        Self::RightIndexProximal,
+        Self::RightIndexIntermediate,
+        Self::RightIndexDistal,
+        Self::RightMiddleProximal,
+        Self::RightMiddleIntermediate,
+        Self::RightMiddleDistal,
+        Self::RightRingProximal,
+        Self::RightRingIntermediate,
+        Self::RightRingDistal,
+        Self::RightLittleProximal,
+        Self::RightLittleIntermediate,
+        Self::RightLittleDistal,
+        Self::UpperChest,
+        Self::LeftEye,
+        Self::RightEye,
+        Self::Jaw,
     ];
 
     fn parent_slot(self) -> Option<usize> {
@@ -74,13 +146,13 @@ impl SampledHumanBone {
             Self::Hips => None,
             Self::Spine => Some(0),
             Self::Chest => Some(1),
-            Self::Neck => Some(2),
+            Self::Neck => Some(51),
             Self::Head => Some(3),
-            Self::LeftShoulder => Some(2),
+            Self::LeftShoulder => Some(51),
             Self::LeftUpperArm => Some(5),
             Self::LeftLowerArm => Some(6),
             Self::LeftHand => Some(7),
-            Self::RightShoulder => Some(2),
+            Self::RightShoulder => Some(51),
             Self::RightUpperArm => Some(9),
             Self::RightLowerArm => Some(10),
             Self::RightHand => Some(11),
@@ -90,6 +162,40 @@ impl SampledHumanBone {
             Self::RightUpperLeg => Some(0),
             Self::RightLowerLeg => Some(16),
             Self::RightFoot => Some(17),
+            Self::LeftToes => Some(15),
+            Self::RightToes => Some(18),
+            Self::LeftThumbMetacarpal => Some(8),
+            Self::LeftThumbProximal => Some(21),
+            Self::LeftThumbDistal => Some(22),
+            Self::LeftIndexProximal => Some(8),
+            Self::LeftIndexIntermediate => Some(24),
+            Self::LeftIndexDistal => Some(25),
+            Self::LeftMiddleProximal => Some(8),
+            Self::LeftMiddleIntermediate => Some(27),
+            Self::LeftMiddleDistal => Some(28),
+            Self::LeftRingProximal => Some(8),
+            Self::LeftRingIntermediate => Some(30),
+            Self::LeftRingDistal => Some(31),
+            Self::LeftLittleProximal => Some(8),
+            Self::LeftLittleIntermediate => Some(33),
+            Self::LeftLittleDistal => Some(34),
+            Self::RightThumbMetacarpal => Some(12),
+            Self::RightThumbProximal => Some(36),
+            Self::RightThumbDistal => Some(37),
+            Self::RightIndexProximal => Some(12),
+            Self::RightIndexIntermediate => Some(39),
+            Self::RightIndexDistal => Some(40),
+            Self::RightMiddleProximal => Some(12),
+            Self::RightMiddleIntermediate => Some(42),
+            Self::RightMiddleDistal => Some(43),
+            Self::RightRingProximal => Some(12),
+            Self::RightRingIntermediate => Some(45),
+            Self::RightRingDistal => Some(46),
+            Self::RightLittleProximal => Some(12),
+            Self::RightLittleIntermediate => Some(48),
+            Self::RightLittleDistal => Some(49),
+            Self::UpperChest => Some(2),
+            Self::LeftEye | Self::RightEye | Self::Jaw => Some(4),
         }
     }
 }
@@ -100,6 +206,22 @@ pub struct VmdSampledMotion {
     pub times: Vec<f32>,
     pub hips_offsets: Vec<[f32; 3]>,
     pub rotations: Vec<(SampledHumanBone, Vec<[f32; 4]>)>,
+    pub named_tracks: Vec<VmdNamedTrack>,
+    pub morph_tracks: Vec<VmdMorphTrack>,
+    pub authored_face_bones: Vec<SampledHumanBone>,
+}
+
+#[derive(Clone, Debug)]
+pub struct VmdMorphTrack {
+    pub name: String,
+    pub weights: Vec<f32>,
+}
+
+#[derive(Clone, Debug)]
+pub struct VmdNamedTrack {
+    pub name: String,
+    pub translations: Vec<[f32; 3]>,
+    pub rotations: Vec<[f32; 4]>,
 }
 
 struct CanonicalMmdRig {
@@ -110,7 +232,8 @@ struct CanonicalMmdRig {
     hips_idx: usize,
     left_foot_idx: usize,
     right_foot_idx: usize,
-    tracked_bones: [(SampledHumanBone, usize); 19],
+    tracked_bones: Vec<(SampledHumanBone, usize)>,
+    extra_bones: Vec<(String, BoneIndex)>,
 }
 
 fn push_bone(
@@ -131,7 +254,7 @@ fn push_bone(
     idx
 }
 
-fn build_canonical_mmd_rig() -> Result<CanonicalMmdRig> {
+fn build_canonical_mmd_rig(extra_names: &[String]) -> Result<CanonicalMmdRig> {
     let mut bones = Vec::with_capacity(36);
     let mut world_pos = Vec::with_capacity(36);
     let mut names = HashMap::new();
@@ -194,16 +317,20 @@ fn build_canonical_mmd_rig() -> Result<CanonicalMmdRig> {
         &mut bones,
         &mut world_pos,
         &mut names,
-        &["上半身2", "UpperBody2"],
+        &["上半身2", "上半身２", "UpperBody2"],
         Some(spine),
         Vec3A::new(0.0, 12.8, 0.0),
+    );
+    let upper_chest = push_bone(
+        &mut bones, &mut world_pos, &mut names,
+        &["上半身3", "上半身３", "UpperBody3"], Some(chest), Vec3A::new(0.0, 13.5, 0.0),
     );
     let neck = push_bone(
         &mut bones,
         &mut world_pos,
         &mut names,
         &["首", "Neck"],
-        Some(chest),
+        Some(upper_chest),
         Vec3A::new(0.0, 15.2, 0.0),
     );
     let head = push_bone(
@@ -214,6 +341,9 @@ fn build_canonical_mmd_rig() -> Result<CanonicalMmdRig> {
         Some(neck),
         Vec3A::new(0.0, 16.4, 0.0),
     );
+    let left_eye = push_bone(&mut bones, &mut world_pos, &mut names, &["左目", "LeftEye"], Some(head), Vec3A::new(0.3, 16.7, -0.3));
+    let right_eye = push_bone(&mut bones, &mut world_pos, &mut names, &["右目", "RightEye"], Some(head), Vec3A::new(-0.3, 16.7, -0.3));
+    let jaw = push_bone(&mut bones, &mut world_pos, &mut names, &["あご", "Jaw"], Some(head), Vec3A::new(0.0, 16.1, -0.2));
 
     let (sin_a, cos_a) = A_POSE_ARM_RADIANS.sin_cos();
     let upper_arm_len = 3.0;
@@ -224,7 +354,7 @@ fn build_canonical_mmd_rig() -> Result<CanonicalMmdRig> {
         &mut world_pos,
         &mut names,
         &["左肩", "LeftShoulder"],
-        Some(chest),
+        Some(upper_chest),
         Vec3A::new(0.4, 14.8, 0.0),
     );
     let l_up_pos = Vec3A::new(1.5, 14.8, 0.0);
@@ -276,7 +406,7 @@ fn build_canonical_mmd_rig() -> Result<CanonicalMmdRig> {
         &mut world_pos,
         &mut names,
         &["右肩", "RightShoulder"],
-        Some(chest),
+        Some(upper_chest),
         Vec3A::new(-0.4, 14.8, 0.0),
     );
     let r_up_pos = Vec3A::new(-1.5, 14.8, 0.0);
@@ -479,10 +609,47 @@ fn build_canonical_mmd_rig() -> Result<CanonicalMmdRig> {
         }
     }
 
+    use SampledHumanBone as Human;
+    let mut fingers = Vec::new();
+    let groups = [
+        ("左", l_hand, l_hand_pos, 1.0, [
+            [Human::LeftThumbMetacarpal, Human::LeftThumbProximal, Human::LeftThumbDistal],
+            [Human::LeftIndexProximal, Human::LeftIndexIntermediate, Human::LeftIndexDistal],
+            [Human::LeftMiddleProximal, Human::LeftMiddleIntermediate, Human::LeftMiddleDistal],
+            [Human::LeftRingProximal, Human::LeftRingIntermediate, Human::LeftRingDistal],
+            [Human::LeftLittleProximal, Human::LeftLittleIntermediate, Human::LeftLittleDistal],
+        ]),
+        ("右", r_hand, r_hand_pos, -1.0, [
+            [Human::RightThumbMetacarpal, Human::RightThumbProximal, Human::RightThumbDistal],
+            [Human::RightIndexProximal, Human::RightIndexIntermediate, Human::RightIndexDistal],
+            [Human::RightMiddleProximal, Human::RightMiddleIntermediate, Human::RightMiddleDistal],
+            [Human::RightRingProximal, Human::RightRingIntermediate, Human::RightRingDistal],
+            [Human::RightLittleProximal, Human::RightLittleIntermediate, Human::RightLittleDistal],
+        ]),
+    ];
+    for (side, hand, start, direction, groups) in groups {
+        for (finger, (name, joints)) in ["親指", "人指", "中指", "薬指", "小指"].into_iter().zip(groups).enumerate() {
+            let mut parent = hand;
+            for (segment, joint) in joints.into_iter().enumerate() {
+                let number = segment + usize::from(finger != 0);
+                let ascii = format!("{side}{name}{number}");
+                let wide = format!("{side}{name}{}", ['０', '１', '２', '３'][number]);
+                let position = start + Vec3A::new(direction * (segment + 1) as f32 * 0.3, -((finger + 1) as f32) * 0.08, 0.0);
+                let node = push_bone(&mut bones, &mut world_pos, &mut names, &[&ascii, &wide], Some(parent), position);
+                fingers.push((joint, node.as_usize()));
+                parent = node;
+            }
+        }
+    }
+
+    let extra_bones = extra_names.iter().map(|name| {
+        let node = push_bone(&mut bones, &mut world_pos, &mut names, &[name], None, Vec3A::ZERO);
+        (name.clone(), node)
+    }).collect();
     let solver_count = ik_solvers.len();
     let model = Arc::new(ModelArena::new_with_ik(bones, ik_solvers)?);
 
-    let tracked_bones = [
+    let mut tracked_bones = vec![
         (SampledHumanBone::Hips, hips.as_usize()),
         (SampledHumanBone::Spine, spine.as_usize()),
         (SampledHumanBone::Chest, chest.as_usize()),
@@ -502,7 +669,16 @@ fn build_canonical_mmd_rig() -> Result<CanonicalMmdRig> {
         (SampledHumanBone::RightUpperLeg, r_up_leg.as_usize()),
         (SampledHumanBone::RightLowerLeg, r_lo_leg.as_usize()),
         (SampledHumanBone::RightFoot, r_foot.as_usize()),
+        (SampledHumanBone::LeftToes, l_toes.as_usize()),
+        (SampledHumanBone::RightToes, r_toes.as_usize()),
     ];
+    tracked_bones.extend(fingers);
+    tracked_bones.extend([
+        (SampledHumanBone::UpperChest, upper_chest.as_usize()),
+        (SampledHumanBone::LeftEye, left_eye.as_usize()),
+        (SampledHumanBone::RightEye, right_eye.as_usize()),
+        (SampledHumanBone::Jaw, jaw.as_usize()),
+    ]);
 
     Ok(CanonicalMmdRig {
         model,
@@ -513,6 +689,7 @@ fn build_canonical_mmd_rig() -> Result<CanonicalMmdRig> {
         left_foot_idx: l_foot.as_usize(),
         right_foot_idx: r_foot.as_usize(),
         tracked_bones,
+        extra_bones,
     })
 }
 
@@ -531,10 +708,42 @@ fn bone_world_rotation_vca(
     let adjusted = match bone {
         SampledHumanBone::LeftUpperArm
         | SampledHumanBone::LeftLowerArm
-        | SampledHumanBone::LeftHand => eval_world * a_pose_left,
+        | SampledHumanBone::LeftHand
+        | SampledHumanBone::LeftThumbMetacarpal
+        | SampledHumanBone::LeftThumbProximal
+        | SampledHumanBone::LeftThumbDistal
+        | SampledHumanBone::LeftIndexProximal
+        | SampledHumanBone::LeftIndexIntermediate
+        | SampledHumanBone::LeftIndexDistal
+        | SampledHumanBone::LeftMiddleProximal
+        | SampledHumanBone::LeftMiddleIntermediate
+        | SampledHumanBone::LeftMiddleDistal
+        | SampledHumanBone::LeftRingProximal
+        | SampledHumanBone::LeftRingIntermediate
+        | SampledHumanBone::LeftRingDistal
+        | SampledHumanBone::LeftLittleProximal
+        | SampledHumanBone::LeftLittleIntermediate
+        | SampledHumanBone::LeftLittleDistal
+        => eval_world * a_pose_left,
         SampledHumanBone::RightUpperArm
         | SampledHumanBone::RightLowerArm
-        | SampledHumanBone::RightHand => eval_world * a_pose_right,
+        | SampledHumanBone::RightHand
+        | SampledHumanBone::RightThumbMetacarpal
+        | SampledHumanBone::RightThumbProximal
+        | SampledHumanBone::RightThumbDistal
+        | SampledHumanBone::RightIndexProximal
+        | SampledHumanBone::RightIndexIntermediate
+        | SampledHumanBone::RightIndexDistal
+        | SampledHumanBone::RightMiddleProximal
+        | SampledHumanBone::RightMiddleIntermediate
+        | SampledHumanBone::RightMiddleDistal
+        | SampledHumanBone::RightRingProximal
+        | SampledHumanBone::RightRingIntermediate
+        | SampledHumanBone::RightRingDistal
+        | SampledHumanBone::RightLittleProximal
+        | SampledHumanBone::RightLittleIntermediate
+        | SampledHumanBone::RightLittleDistal
+        => eval_world * a_pose_right,
         _ => eval_world,
     };
     mmd_quat_to_vca(adjusted)
@@ -543,14 +752,50 @@ fn bone_world_rotation_vca(
 pub fn sample_vmd_motion(bytes: &[u8]) -> Result<VmdSampledMotion> {
     let import = import_vmd_motion(bytes)?;
     ensure!(
-        !import.bone_keyframes.is_empty(),
-        "VMD has no bone keyframes (camera-only VMD is unsupported)"
+        !import.bone_keyframes.is_empty() || !import.morph_keyframes.is_empty(),
+        "VMD has no bone or facial keyframes (camera-only VMD is unsupported)"
     );
 
-    let max_frame = import.bone_keyframes.iter().map(|k| k.frame).max().unwrap_or(0);
+    let max_frame = import.bone_keyframes.iter().map(|k| k.frame)
+        .chain(import.morph_keyframes.iter().map(|(_, frame, _)| *frame))
+        .max().unwrap_or(0);
     let duration = (max_frame as f32 / FPS).max(1.0 / FPS);
 
-    let rig = build_canonical_mmd_rig()?;
+    let baseline = build_canonical_mmd_rig(&[])?;
+    let extra_names: Vec<String> = import.bone_keyframes.iter()
+        .filter(|frame| !baseline.bone_name_to_index.contains_key(&frame.bone_name_normalized))
+        .map(|frame| String::from_utf8(frame.bone_name_normalized.clone()))
+        .collect::<std::result::Result<std::collections::BTreeSet<_>, _>>()?
+        .into_iter().filter(|name| !name.trim().is_empty()).collect();
+    ensure!(extra_names.len() <= 4096, "VMD exceeds named bone limit");
+    let rig = if extra_names.is_empty() { baseline } else { build_canonical_mmd_rig(&extra_names)? };
+    let authored_indices: std::collections::HashSet<_> = import.bone_keyframes.iter()
+        .filter_map(|key| rig.bone_name_to_index.get(&key.bone_name_normalized).map(|index| index.as_usize()))
+        .collect();
+    let authored_face_bones = rig.tracked_bones.iter().filter_map(|(bone, index)| {
+        (matches!(bone, SampledHumanBone::LeftEye | SampledHumanBone::RightEye | SampledHumanBone::Jaw)
+            && authored_indices.contains(index)).then_some(*bone)
+    }).collect();
+    let mut morph_keys = std::collections::BTreeMap::<String, Vec<(u32, f32)>>::new();
+    for (name, frame, value) in &import.morph_keyframes {
+        let name = String::from_utf8(mmd_anim_format::normalize_vmd_name(name))?;
+        ensure!(!name.trim().is_empty() && name.len() <= 1024 && value.is_finite(), "VMD has an invalid morph keyframe");
+        morph_keys.entry(name).or_default().push((*frame, value.clamp(0.0, 1.0)));
+    }
+    ensure!(morph_keys.len() <= 4096, "VMD exceeds named morph limit");
+    for keys in morph_keys.values_mut() {
+        keys.sort_by_key(|(frame, _)| *frame);
+        // The last authored key at a duplicate frame wins.
+        let mut unique: Vec<(u32, f32)> = Vec::with_capacity(keys.len());
+        for &(frame, value) in keys.iter() {
+            if let Some(last) = unique.last_mut().filter(|last| last.0 == frame) {
+                last.1 = value;
+            } else {
+                unique.push((frame, value));
+            }
+        }
+        *keys = unique;
+    }
     let morph_map: HashMap<Vec<u8>, MorphIndex> = HashMap::new();
     let clip = build_pair_clip(
         &import,
@@ -572,11 +817,26 @@ pub fn sample_vmd_motion(bytes: &[u8]) -> Result<VmdSampledMotion> {
         .min(rest_matrices[rig.right_foot_idx].w_axis.y);
 
     let steps = (duration * FPS).ceil().max(1.0) as usize;
+    ensure!((steps + 1).saturating_mul(rig.tracked_bones.len() + rig.extra_bones.len() + morph_keys.len()) <= 4_000_000, "VMD exceeds sampled motion limit");
     let mut times = Vec::with_capacity(steps + 1);
     for i in 0..steps {
         times.push(i as f32 / FPS);
     }
     times.push(duration);
+    let morph_tracks = morph_keys.into_iter().map(|(name, keys)| {
+        let weights = times.iter().map(|time| {
+            let frame = *time * FPS;
+            let before = keys.partition_point(|(key, _)| (*key as f32) <= frame).saturating_sub(1);
+            let after = (before + 1).min(keys.len() - 1);
+            let (left_frame, left) = keys[before];
+            let (right_frame, right) = keys[after];
+            let blend = if right_frame > left_frame {
+                ((frame - left_frame as f32) / (right_frame - left_frame) as f32).clamp(0.0, 1.0)
+            } else { 0.0 };
+            left + (right - left) * blend
+        }).collect();
+        VmdMorphTrack { name, weights }
+    }).collect();
 
     let mut raw_hips_x = Vec::with_capacity(times.len());
     let mut raw_hips_y = Vec::with_capacity(times.len());
@@ -584,6 +844,9 @@ pub fn sample_vmd_motion(bytes: &[u8]) -> Result<VmdSampledMotion> {
     let mut raw_ankle_y = Vec::with_capacity(times.len());
     let mut tracks: Vec<Vec<[f32; 4]>> =
         vec![Vec::with_capacity(times.len()); rig.tracked_bones.len()];
+    let mut named_tracks: Vec<_> = rig.extra_bones.iter().map(|(name, _)| VmdNamedTrack {
+        name: name.clone(), translations: Vec::with_capacity(times.len()), rotations: Vec::with_capacity(times.len()),
+    }).collect();
 
     let a_pose_left = Quat::from_rotation_z(-A_POSE_ARM_RADIANS);
     let a_pose_right = Quat::from_rotation_z(A_POSE_ARM_RADIANS);
@@ -603,15 +866,23 @@ pub fn sample_vmd_motion(bytes: &[u8]) -> Result<VmdSampledMotion> {
             .min(world_matrices[rig.right_foot_idx].w_axis.y);
         raw_ankle_y.push(lowest_ankle_y - rest_ankle_y);
 
-        let mut world_rots = [Quat::IDENTITY; 19];
+        let mut world_rots = vec![Quat::IDENTITY; rig.tracked_bones.len()];
         for (slot, &(human_bone, bone_idx)) in rig.tracked_bones.iter().enumerate() {
             let rot = Quat::from_mat3(&Mat3::from_mat4(world_matrices[bone_idx])).normalize();
             let world_vca = bone_world_rotation_vca(human_bone, rot, a_pose_left, a_pose_right);
             world_rots[slot] = world_vca;
+        }
+        for (slot, &(human_bone, _)) in rig.tracked_bones.iter().enumerate() {
+            let world_vca = world_rots[slot];
             let local_vca = human_bone
                 .parent_slot()
                 .map_or(world_vca, |p| (world_rots[p].inverse() * world_vca).normalize());
             tracks[slot].push(local_vca.to_array());
+        }
+        for (track, (_, bone)) in named_tracks.iter_mut().zip(&rig.extra_bones) {
+            let position = runtime.pose().local_position_offset(*bone);
+            track.translations.push([position.x * METERS_PER_UNIT, position.y * METERS_PER_UNIT, -position.z * METERS_PER_UNIT]);
+            track.rotations.push(mmd_quat_to_vca(runtime.pose().local_rotation(*bone)).to_array());
         }
     }
 
@@ -648,12 +919,101 @@ pub fn sample_vmd_motion(bytes: &[u8]) -> Result<VmdSampledMotion> {
         times,
         hips_offsets,
         rotations,
+        named_tracks,
+        morph_tracks,
+        authored_face_bones,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn facial_only_vmd_preserves_names_interpolation_and_morph_duration() {
+        let mut bytes = b"Vocaloid Motion Data 0002\0\0\0\0\0".to_vec();
+        bytes.resize(50, 0);
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        for (frame, weight) in [(0u32, 0.0_f32), (30, 1.0)] {
+            let mut record = [0u8; 23];
+            // Shift-JIS for あ.
+            record[0..2].copy_from_slice(&[0x82, 0xa0]);
+            record[15..19].copy_from_slice(&frame.to_le_bytes());
+            record[19..23].copy_from_slice(&weight.to_le_bytes());
+            bytes.extend_from_slice(&record);
+        }
+        bytes.extend_from_slice(&[0u8; 16]);
+        let sampled = sample_vmd_motion(&bytes).unwrap();
+        assert_eq!(sampled.duration, 1.0);
+        let track = sampled.morph_tracks.iter().find(|track| track.name == "あ").unwrap();
+        assert!((track.weights[15] - 0.5).abs() < 0.0001);
+        assert_eq!(*track.weights.last().unwrap(), 1.0);
+    }
+
+    #[test]
+    fn canonical_rig_tracks_all_humanoid_slots_in_parent_slot_order() {
+        let rig = build_canonical_mmd_rig(&[]).unwrap();
+        let actual: Vec<_> = rig.tracked_bones.iter().map(|(bone, _)| *bone).collect();
+        assert_eq!(actual, SampledHumanBone::ALL);
+        for bone in SampledHumanBone::ALL {
+            if let Some(parent) = bone.parent_slot() {
+                assert!(parent < actual.len());
+            }
+        }
+    }
+
+    #[test]
+    fn samples_finger_and_toe_keyframes() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"Vocaloid Motion Data 0002\0\0\0\0\0");
+        bytes.resize(50, 0);
+        let names: [&[u8]; 2] = [b"\x8d\xb6\x90l\x8ew\x82P", b"\x8d\xb6\x82\xc2\x82\xdc\x90\xe6"];
+        bytes.extend_from_slice(&4u32.to_le_bytes());
+        for name in names {
+            for frame in [0u32, 30] {
+                let mut rec = [0u8; 111];
+                rec[..name.len()].copy_from_slice(name);
+                rec[15..19].copy_from_slice(&frame.to_le_bytes());
+                let angle = if frame == 0 { 0.0_f32 } else { 0.8_f32 };
+                rec[31..35].copy_from_slice(&(angle * 0.5).sin().to_le_bytes());
+                rec[43..47].copy_from_slice(&(angle * 0.5).cos().to_le_bytes());
+                bytes.extend_from_slice(&rec);
+            }
+        }
+        bytes.extend_from_slice(&[0u8; 16]);
+        let sampled = sample_vmd_motion(&bytes).unwrap();
+        for bone in [SampledHumanBone::LeftIndexProximal, SampledHumanBone::LeftToes] {
+            let (_, track) = sampled.rotations.iter().find(|(candidate, _)| *candidate == bone).unwrap();
+            let first = Quat::from_array(track[0]);
+            let last = Quat::from_array(*track.last().unwrap());
+            assert!(first.angle_between(last) > 0.5, "missing motion for {bone:?}");
+        }
+    }
+
+    #[test]
+    fn samples_unknown_named_bone_without_requiring_model_bindings() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"Vocaloid Motion Data 0002\0\0\0\0\0");
+        bytes.resize(50, 0);
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        for frame in [0u32, 30] {
+            let mut rec = [0u8; 111];
+            rec[..4].copy_from_slice(b"Tail");
+            rec[15..19].copy_from_slice(&frame.to_le_bytes());
+            let offset = if frame == 0 { 0.0_f32 } else { 2.0_f32 };
+            rec[19..23].copy_from_slice(&offset.to_le_bytes());
+            let angle = if frame == 0 { 0.0_f32 } else { 0.8_f32 };
+            rec[31..35].copy_from_slice(&(angle * 0.5).sin().to_le_bytes());
+            rec[43..47].copy_from_slice(&(angle * 0.5).cos().to_le_bytes());
+            bytes.extend_from_slice(&rec);
+        }
+        bytes.extend_from_slice(&[0u8; 16]);
+        let sampled = sample_vmd_motion(&bytes).unwrap();
+        let track = sampled.named_tracks.iter().find(|track| track.name == "Tail").unwrap();
+        assert!((track.translations.last().unwrap()[0] - 0.16).abs() < 1e-5);
+        assert!(Quat::from_array(track.rotations[0]).angle_between(Quat::from_array(*track.rotations.last().unwrap())) > 0.5);
+    }
 
     #[test]
     fn jump_preserves_positive_hips_offset() {

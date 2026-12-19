@@ -26,6 +26,42 @@ fn to_human_bone(bone: SampledHumanBone) -> Bone {
         SampledHumanBone::RightUpperLeg => Bone::RightUpperLeg,
         SampledHumanBone::RightLowerLeg => Bone::RightLowerLeg,
         SampledHumanBone::RightFoot => Bone::RightFoot,
+        SampledHumanBone::LeftToes => Bone::LeftToes,
+        SampledHumanBone::RightToes => Bone::RightToes,
+        SampledHumanBone::LeftThumbMetacarpal => Bone::LeftThumbMetacarpal,
+        SampledHumanBone::LeftThumbProximal => Bone::LeftThumbProximal,
+        SampledHumanBone::LeftThumbDistal => Bone::LeftThumbDistal,
+        SampledHumanBone::LeftIndexProximal => Bone::LeftIndexProximal,
+        SampledHumanBone::LeftIndexIntermediate => Bone::LeftIndexIntermediate,
+        SampledHumanBone::LeftIndexDistal => Bone::LeftIndexDistal,
+        SampledHumanBone::LeftMiddleProximal => Bone::LeftMiddleProximal,
+        SampledHumanBone::LeftMiddleIntermediate => Bone::LeftMiddleIntermediate,
+        SampledHumanBone::LeftMiddleDistal => Bone::LeftMiddleDistal,
+        SampledHumanBone::LeftRingProximal => Bone::LeftRingProximal,
+        SampledHumanBone::LeftRingIntermediate => Bone::LeftRingIntermediate,
+        SampledHumanBone::LeftRingDistal => Bone::LeftRingDistal,
+        SampledHumanBone::LeftLittleProximal => Bone::LeftLittleProximal,
+        SampledHumanBone::LeftLittleIntermediate => Bone::LeftLittleIntermediate,
+        SampledHumanBone::LeftLittleDistal => Bone::LeftLittleDistal,
+        SampledHumanBone::RightThumbMetacarpal => Bone::RightThumbMetacarpal,
+        SampledHumanBone::RightThumbProximal => Bone::RightThumbProximal,
+        SampledHumanBone::RightThumbDistal => Bone::RightThumbDistal,
+        SampledHumanBone::RightIndexProximal => Bone::RightIndexProximal,
+        SampledHumanBone::RightIndexIntermediate => Bone::RightIndexIntermediate,
+        SampledHumanBone::RightIndexDistal => Bone::RightIndexDistal,
+        SampledHumanBone::RightMiddleProximal => Bone::RightMiddleProximal,
+        SampledHumanBone::RightMiddleIntermediate => Bone::RightMiddleIntermediate,
+        SampledHumanBone::RightMiddleDistal => Bone::RightMiddleDistal,
+        SampledHumanBone::RightRingProximal => Bone::RightRingProximal,
+        SampledHumanBone::RightRingIntermediate => Bone::RightRingIntermediate,
+        SampledHumanBone::RightRingDistal => Bone::RightRingDistal,
+        SampledHumanBone::RightLittleProximal => Bone::RightLittleProximal,
+        SampledHumanBone::RightLittleIntermediate => Bone::RightLittleIntermediate,
+        SampledHumanBone::RightLittleDistal => Bone::RightLittleDistal,
+        SampledHumanBone::UpperChest => Bone::UpperChest,
+        SampledHumanBone::LeftEye => Bone::LeftEye,
+        SampledHumanBone::RightEye => Bone::RightEye,
+        SampledHumanBone::Jaw => Bone::Jaw,
     }
 }
 
@@ -41,11 +77,19 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Clip> {
             rotations,
         });
     }
-    Ok(Clip::from_sampled_tracks(
-        sampled.duration,
-        sampled.times,
-        tracks,
-    ))
+    let mut clip = Clip::from_sampled_tracks(sampled.duration, sampled.times.clone(), tracks);
+    clip.authored_face_bones = sampled.authored_face_bones.into_iter().map(to_human_bone).collect();
+    clip.set_named_tracks(sampled.times.clone(), sampled.named_tracks.into_iter().map(|track| {
+        crate::app::clip::NamedSampledTrack {
+            name: track.name,
+            translations: track.translations,
+            rotations: track.rotations,
+        }
+    }).collect())?;
+    clip.set_morph_tracks(sampled.times, sampled.morph_tracks.into_iter().map(|track| {
+        crate::app::clip::SampledMorphTrack { name: track.name, weights: track.weights }
+    }).collect())?;
+    Ok(clip)
 }
 
 pub(crate) fn diagnose_file(path: &std::path::Path, seconds: f32) -> Result<String> {
@@ -93,6 +137,40 @@ mod tests {
     use super::*;
     use crate::app::clip::PoseValue;
     use bevy::math::Vec3;
+
+    #[test]
+    fn model_specific_motion_survives_canonical_cache_round_trip() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"Vocaloid Motion Data 0002\0\0\0\0\0");
+        bytes.resize(50, 0);
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        for frame in [0u32, 30] {
+            let mut rec = [0u8; 111];
+            rec[..4].copy_from_slice(b"Tail");
+            rec[15..19].copy_from_slice(&frame.to_le_bytes());
+            let offset = if frame == 0 { 0.0_f32 } else { 2.0_f32 };
+            rec[19..23].copy_from_slice(&offset.to_le_bytes());
+            rec[43..47].copy_from_slice(&1.0_f32.to_le_bytes());
+            bytes.extend_from_slice(&rec);
+        }
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        for (frame, weight) in [(0u32, 0.0_f32), (30u32, 1.0_f32)] {
+            let mut rec = [0u8; 23];
+            rec[..2].copy_from_slice(&[0x82, 0xa0]); // Shift-JIS あ
+            rec[15..19].copy_from_slice(&frame.to_le_bytes());
+            rec[19..23].copy_from_slice(&weight.to_le_bytes());
+            bytes.extend_from_slice(&rec);
+        }
+        bytes.extend_from_slice(&[0u8; 12]);
+        let clip = decode(&bytes).unwrap();
+        let motion = crate::app::animation::canonical::Motion::compile("test".into(), &clip, None).unwrap();
+        let restored = crate::app::animation::canonical::Motion::decode(&motion.encode().unwrap()).unwrap().into_clip();
+        let tail = restored.named_tracks.iter().find(|track| track.name == "Tail").unwrap();
+        assert!((tail.sample(restored.duration).0.x - 0.16).abs() < 1e-5);
+        let mouth = restored.morph_tracks.iter().find(|track| track.name == "あ").unwrap();
+        assert!((mouth.sample(0.5) - 0.5).abs() < 1e-5);
+        assert!((mouth.sample(1.0) - 1.0).abs() < 1e-5);
+    }
 
     #[test]
     fn rejects_invalid_vmd_bytes() {

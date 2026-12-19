@@ -1,4 +1,4 @@
-# Stable Rust compatibility patch
+# Local VRM integration patches
 
 Source: crates.io `bevy_vrm` 0.5.0, https://github.com/unavi-xyz/bevy_vrm.
 
@@ -11,6 +11,11 @@ Only the library source is vendored. Published example/test targets and developm
 dependencies are omitted from its local manifest. The upstream license expression
 is MIT OR Apache-2.0; license texts are retained here.
 
-Remove this patch when an upstream release supports the stable toolchain and passes
-our actual-model/rendering checks. This is a dependency compatibility patch, not an
-application-owned VRM engine.
+The local loader also retains source node indices and VRM 0/1 expression morph
+bindings as registered scene components. The host uses these to inspect the
+original rig and play named facial animation tracks. Material and texture
+expression bindings and spring colliders remain unsupported in this loader.
+
+Reassess these changes when upgrading upstream: the host still needs source
+node indices and expression bindings even after the toolchain workaround is
+no longer needed.

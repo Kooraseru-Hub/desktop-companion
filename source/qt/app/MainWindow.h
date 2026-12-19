@@ -5,6 +5,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QGroupBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -13,8 +14,11 @@
 #include <QSlider>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QSystemTrayIcon>
 #include <QTabWidget>
+#include <QTableWidget>
 #include <QToolButton>
+#include <QTreeWidget>
 #include <QVBoxLayout>
 
 class MainWindow : public QMainWindow {
@@ -22,6 +26,9 @@ class MainWindow : public QMainWindow {
 
 public:
     explicit MainWindow(RuntimeBridge *bridge, QWidget *parent = nullptr);
+
+protected:
+    void closeEvent(QCloseEvent *event) override;
 
 private slots:
     void navigateTo(int pageIndex);
@@ -31,6 +38,7 @@ private slots:
     void syncEmotesFromBridge();
     void syncEnvironmentFromBridge();
     void syncCharacterDetailFromBridge();
+    void syncLightingSettingsFromBridge();
 
 private:
     enum Page {
@@ -39,21 +47,34 @@ private:
         Page_Environment,
         Page_Characters,
         Page_CharacterDetail,
+        Page_LightingSettings,
         Page_Settings
     };
 
     void setupUi();
+    void setupTray();
     QWidget *buildHomePage();
     QWidget *buildEmotesPage();
     QWidget *buildEnvironmentPage();
     QWidget *buildCharactersPage();
     QWidget *buildCharacterDetailPage();
+    QWidget *buildLightingSettingsPage();
     QWidget *buildSettingsPage();
     QString formatTime(double seconds) const;
     QVariantMap currentCharacter() const;
+    QVariantMap currentLightingSettings() const;
     void applyCharacterOrDefaultPatch(const QVariantMap &patch);
+    void applyLightingSettings(const QVariantMap &lightingSettings);
+    void rebuildPointLightsUi(const QVariantList &lights);
+    void syncRigUi(const QVariantMap &character, const QVariantMap &settings);
+    void rebuildRigTree(const QVariantMap &tree, const QString &selectedNode);
+    void saveRigSettings(const QVariantMap &rigSettings);
+    void clearRigSelection();
+    void updateDependentControlStates();
 
     RuntimeBridge *m_bridge = nullptr;
+    QSystemTrayIcon *m_trayIcon = nullptr;
+    bool m_quitting = false;
 
     QPushButton *m_backButton = nullptr;
     QLabel *m_pageTitle = nullptr;
@@ -66,6 +87,7 @@ private:
     QPushButton *m_settingsButton = nullptr;
 
     // Emotes
+    QWidget *m_playbackGroup = nullptr;
     QSlider *m_timelineSlider = nullptr;
     QLabel *m_timeDisplayLabel = nullptr;
     QPushButton *m_playButton = nullptr;
@@ -74,9 +96,12 @@ private:
     QSlider *m_volumeSlider = nullptr;
     double m_unmutedVolume = 0.8;
     QComboBox *m_danceCombo = nullptr;
-    QComboBox *m_emoteFormatCombo = nullptr;
     QLabel *m_danceAudioLabel = nullptr;
+    QCheckBox *m_emoteLockXCheck = nullptr;
+    QCheckBox *m_emoteLockYCheck = nullptr;
+    QCheckBox *m_emoteLockZCheck = nullptr;
     QVBoxLayout *m_assignmentsLayout = nullptr;
+    QString m_lastAssignmentsKey;
     bool m_updatingUi = false;
 
     // Environment
@@ -85,13 +110,11 @@ private:
     QCheckBox *m_collisionCheck = nullptr;
     QCheckBox *m_collideWindowsCheck = nullptr;
     QCheckBox *m_collidePanelsCheck = nullptr;
-    QCheckBox *m_sharedBoundsCheck = nullptr;
-    QCheckBox *m_perCharOverrideCheck = nullptr;
+    bool m_pickingWanderArea = false;
 
     // Characters
     QWidget *m_addCharacterBox = nullptr;
     QLineEdit *m_newCharNameEdit = nullptr;
-    QComboBox *m_newCharProviderCombo = nullptr;
     QLabel *m_newCharModelLabel = nullptr;
     QString m_newCharModelPath;
     QVBoxLayout *m_rosterLayout = nullptr;
@@ -100,31 +123,71 @@ private:
     bool m_editingDefaults = false;
     QString m_selectedCharacterId;
     QTabWidget *m_charTabs = nullptr;
+    QWidget *m_debugTab = nullptr;
+    QWidget *m_rigPage = nullptr;
+    QWidget *m_modelPhysicsControls = nullptr;
+    QPushButton *m_characterSyncButton = nullptr;
     QWidget *m_detailsTab = nullptr;
+    QPushButton *m_resetDefaultsFactoryBtn = nullptr;
     QSpinBox *m_charSizeSpin = nullptr;
     QComboBox *m_charPresetCombo = nullptr;
     QComboBox *m_charHoverCombo = nullptr;
     QCheckBox *m_charFollowCursorCheck = nullptr;
     QDoubleSpinBox *m_charLookTransitionSpin = nullptr;
     QComboBox *m_charLightingCombo = nullptr;
+    QPushButton *m_lightingSettingsBtn = nullptr;
+    QSpinBox *m_sunIntensitySpin = nullptr;
+    QPushButton *m_sunColorBtn = nullptr;
+    QDoubleSpinBox *m_sunYawSpin = nullptr;
+    QDoubleSpinBox *m_sunPitchSpin = nullptr;
+    QDoubleSpinBox *m_ambientStrengthSpin = nullptr;
+    QCheckBox *m_backdropEnabledCheck = nullptr;
+    QComboBox *m_backdropSourceCombo = nullptr;
+    QSlider *m_backdropStrengthSlider = nullptr;
+    QLabel *m_backdropStrengthLabel = nullptr;
+    QVBoxLayout *m_pointLightsLayout = nullptr;
+    QString m_lastPointLightsKey;
     QComboBox *m_charAnimCategoryCombo = nullptr;
-    QComboBox *m_charAnimFormatCombo = nullptr;
     QListWidget *m_charAnimList = nullptr;
+    QSpinBox *m_charAnimWeightSpin = nullptr;
+    QPushButton *m_removeAnimBtn = nullptr;
     QDoubleSpinBox *m_charGravitySpin = nullptr;
     QCheckBox *m_charFootIkCheck = nullptr;
     QCheckBox *m_charWalkAroundCheck = nullptr;
     QSpinBox *m_charTravelSpeedSpin = nullptr;
-    QComboBox *m_charWanderModeCombo = nullptr;
     QCheckBox *m_charDebugIkCheck = nullptr;
-    QCheckBox *m_charDebugSkeletonCheck = nullptr;
     QCheckBox *m_charDebugGazeCheck = nullptr;
+    QLineEdit *m_rigSearchEdit = nullptr;
+    QComboBox *m_rigViewCombo = nullptr;
+    QTreeWidget *m_rigTree = nullptr;
+    QCheckBox *m_rigSkeletonCheck = nullptr;
+    QCheckBox *m_rigNamesCheck = nullptr;
+    QLabel *m_rigStatusLabel = nullptr;
+    QComboBox *m_boneGroupCombo = nullptr;
+    QLabel *m_boneGroupInfo = nullptr;
+    QTableWidget *m_collisionMatrix = nullptr;
+    QListWidget *m_springGroupsList = nullptr;
+    QComboBox *m_springPresetCombo = nullptr;
+    QCheckBox *m_springEnabledCheck = nullptr;
+    QDoubleSpinBox *m_springCollisionScale = nullptr;
+    QDoubleSpinBox *m_springInfluenceSpin = nullptr;
+    QDoubleSpinBox *m_springDampingSpin = nullptr;
+    QDoubleSpinBox *m_springGravitySpin = nullptr;
+    QVariantMap m_renderedRigTree;
+    QVariantMap m_renderedCollisionGrouping;
+    QString m_renderedRigView;
+    QStringList m_rigSelectionIds;
+    QString m_selectedSpringGroupId;
     QLineEdit *m_charRenameEdit = nullptr;
     QLabel *m_charModelPathLabel = nullptr;
+    QLabel *m_characterSyncStatus = nullptr;
 
     // Settings
     void refreshActiveApps();
     QComboBox *m_languageCombo = nullptr;
     QComboBox *m_dragHitCombo = nullptr;
+    QComboBox *m_renderModeCombo = nullptr;
+    QComboBox *m_renderScaleCombo = nullptr;
     QComboBox *m_activeAppsCombo = nullptr;
     QLineEdit *m_pauseProcEdit = nullptr;
     QVBoxLayout *m_pauseListLayout = nullptr;

@@ -7,10 +7,12 @@ use crate::app::{
 };
 use anyhow::{Context, Result, ensure};
 use companion_plugin_api::motion::{MotionEvaluator, MotionRig};
-use companion_plugin_api::{AnimationDecoder, DecodeLimits, MotionBuffer};
+use companion_plugin_api::{AnimationDecoder, DecodeLimits, MotionBuffer, SecondaryMotionPreset};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, path::Path};
+use crate::management::{RigNodeSnapshot, RigSnapshot, SpringParameters};
+use virtual_character_asset as vca;
 
 /// Content capability category used when resolving a registered importer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +48,7 @@ type MotionImporter = fn(&[u8]) -> Result<Clip>;
 type LiveMotionFactory = fn(&Path, MotionRig) -> Result<Box<dyn MotionEvaluator>>;
 
 type AnimationSourceDecoder = fn(&[u8], DecodeLimits) -> Result<MotionBuffer>;
+type SpringPresetProvider = fn() -> &'static [SecondaryMotionPreset];
 
 struct Registration {
     descriptor: Descriptor,
@@ -59,6 +62,7 @@ struct Registration {
     model: Option<ModelImporter>,
     motion: Option<MotionImporter>,
     decoder: Option<AnimationSourceDecoder>,
+    spring_presets: Option<SpringPresetProvider>,
 }
 
 impl Registration {
@@ -115,7 +119,9 @@ impl Registration {
                         .capabilities
                         .iter()
                         .any(|capability| capability.starts_with("motion.import."))
-                && self.decoder.is_some() == self.capabilities.contains(&"animation.decode.unity"),
+                && self.decoder.is_some() == self.capabilities.contains(&"animation.decode.unity")
+                && self.spring_presets.is_some()
+                    == self.capabilities.contains(&"physics.spring-presets"),
             "registration does not implement its declared API"
         );
         Ok(())
@@ -131,7 +137,7 @@ fn registrations() -> Result<Vec<Registration>> {
                 "../../../plugins/built-in/vrm/plugin.json"
             ))?,
             name: "vrm",
-            capabilities: &["model.import.vrm", "motion.import.vrma"],
+            capabilities: &["model.import.vrm", "motion.import.vrma", "physics.spring-presets"],
             authorized_permissions: &["filesystem.read"],
             live: None,
             model_extensions: &["vrm"],
@@ -140,6 +146,7 @@ fn registrations() -> Result<Vec<Registration>> {
             model: Some(companion_vrm::model::inspect),
             motion: Some(Clip::from_bytes),
             decoder: None,
+            spring_presets: Some(companion_vrm::secondary_motion_presets),
         },
         Registration {
             descriptor: serde_json::from_str(include_str!(
@@ -155,6 +162,7 @@ fn registrations() -> Result<Vec<Registration>> {
             model: None,
             motion: None,
             decoder: Some(|bytes, limits| companion_unity::Unity.decode(bytes, limits)),
+            spring_presets: None,
         },
         #[cfg(target_os = "linux")]
         Registration {
@@ -162,7 +170,7 @@ fn registrations() -> Result<Vec<Registration>> {
                 "../../../plugins/built-in/pmx/plugin.json"
             ))?,
             name: "pmx",
-            capabilities: &["model.import.pmx", "motion.import.vmd", "lighting.pbr"],
+            capabilities: &["model.import.pmx", "motion.import.vmd", "lighting.pbr", "physics.spring-presets"],
             authorized_permissions: &["filesystem.read", "process.sandbox"],
             live: None,
             model_extensions: &["pmx"],
@@ -171,6 +179,7 @@ fn registrations() -> Result<Vec<Registration>> {
             model: Some(crate::app::rendering::native_model::inspect),
             motion: Some(crate::app::animation::vmd::decode),
             decoder: None,
+            spring_presets: Some(companion_pmx::secondary_motion_presets),
         },
     ];
     let mut identifiers = HashSet::new();
@@ -182,6 +191,281 @@ fn registrations() -> Result<Vec<Registration>> {
         );
     }
     Ok(registrations)
+}
+
+/// Returns validated, uniquely identified spring presets from compiled-in plugins.
+pub(crate) fn secondary_motion_presets() -> Result<Vec<crate::management::SpringPreset>> {
+    let mut presets = vec![
+        crate::management::SpringPreset {
+            id: "standard.hair".into(),
+            name: "Hair".into(),
+            stiffness: 0.22,
+            damping: 0.42,
+            gravity_power: 0.3,
+            gravity_direction: [0.0, -1.0, 0.0],
+        },
+        crate::management::SpringPreset {
+            id: "standard.ears".into(),
+            name: "Ears".into(),
+            stiffness: 0.3,
+            damping: 0.55,
+            gravity_power: 0.18,
+            gravity_direction: [0.0, -1.0, 0.0],
+        },
+        crate::management::SpringPreset {
+            id: "standard.cape".into(),
+            name: "Cape".into(),
+            stiffness: 0.14,
+            damping: 0.32,
+            gravity_power: 0.72,
+            gravity_direction: [0.0, -1.0, 0.0],
+        },
+        crate::management::SpringPreset {
+            id: "standard.skirt".into(),
+            name: "Skirt".into(),
+            stiffness: 0.2,
+            damping: 0.58,
+            gravity_power: 0.52,
+            gravity_direction: [0.0, -1.0, 0.0],
+        },
+        crate::management::SpringPreset {
+            id: "standard.tail".into(),
+            name: "Tail".into(),
+            stiffness: 0.2,
+            damping: 0.4,
+            gravity_power: 0.48,
+            gravity_direction: [0.0, -1.0, 0.0],
+        },
+    ];
+    for registration in registrations()? {
+        if let Some(provider) = registration.spring_presets {
+            for preset in provider() {
+                presets.push(crate::management::SpringPreset {
+                    id: preset.id.into(),
+                    name: preset.name.into(),
+                    stiffness: preset.stiffness,
+                    damping: preset.damping,
+                    gravity_power: preset.gravity_power,
+                    gravity_direction: preset.gravity_direction,
+                });
+            }
+        }
+    }
+    let mut identifiers = HashSet::new();
+    for preset in &presets {
+        ensure!(
+            !preset.id.trim().is_empty()
+                && !preset.name.trim().is_empty()
+                && preset.stiffness.is_finite()
+                && preset.stiffness >= 0.0
+                && preset.damping.is_finite()
+                && (0.0..=1.0).contains(&preset.damping)
+                && preset.gravity_power.is_finite()
+                && preset.gravity_power >= 0.0
+                && preset.gravity_direction.iter().all(|value| value.is_finite()),
+            "invalid spring preset '{}'",
+            preset.id
+        );
+        ensure!(identifiers.insert(preset.id.as_str()), "duplicate spring preset ID");
+    }
+    Ok(presets)
+}
+
+pub(crate) fn secondary_motion_preset(id: &str) -> Option<crate::management::SpringPreset> {
+    static PRESETS: std::sync::OnceLock<Vec<crate::management::SpringPreset>> = std::sync::OnceLock::new();
+    PRESETS
+        .get_or_init(|| secondary_motion_presets().unwrap_or_default())
+        .iter()
+        .find(|preset| preset.id == id)
+        .cloned()
+}
+
+/// Reads a model's source hierarchy for the character rig inspector.
+pub(crate) fn rig_tree(
+    provider_id: &str,
+    path: &Path,
+    store: &crate::app::preferences::Store,
+) -> Result<RigSnapshot> {
+    ensure!(path.is_absolute() && path.is_file(), "Character model is unavailable");
+    if vca::Encoding::from_path(path).is_ok()
+        || path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pmx"))
+    {
+        let model = crate::app::rendering::native_model::load(path)?;
+        return Ok(vca_rig_snapshot(&model));
+    }
+    let registration = registrations()?
+        .into_iter()
+        .find(|entry| entry.descriptor.id == provider_id)
+        .context("The selected model provider is unavailable")?;
+    ensure!(
+        store
+            .get::<bool>(&format!("plugin.{}.enabled", registration.descriptor.id))?
+            .unwrap_or(true),
+        "The selected model provider is disabled"
+    );
+    ensure!(
+        registration.descriptor.id == "org.desktop-companion.vrm",
+        "This provider does not expose a rig hierarchy"
+    );
+    gltf_rig_snapshot(path)
+}
+
+fn vca_rig_snapshot(model: &vca::Model) -> RigSnapshot {
+    let mut canonical = std::collections::HashMap::new();
+    for binding in &model.humanoid {
+        canonical.insert(binding.node as usize, camel_to_pascal(&serde_json::to_string(&binding.bone).unwrap_or_default()));
+    }
+    let mut spring_default = std::collections::HashMap::new();
+    for chain in &model.spring_chains {
+        for joint in &chain.joints {
+            spring_default.entry(joint.node as usize).or_insert_with(|| SpringParameters {
+                stiffness: joint.stiffness,
+                damping: joint.drag,
+                gravity_power: joint.gravity_power,
+                gravity_direction: joint.gravity_direction,
+            });
+        }
+    }
+    let nodes = model.nodes.iter().enumerate().map(|(index, node)| {
+        let mut depth = 0_u32;
+        let mut parent = node.parent;
+        while let Some(parent_index) = parent {
+            depth = depth.saturating_add(1);
+            parent = model.nodes.get(parent_index as usize).and_then(|entry| entry.parent);
+            if depth as usize > model.nodes.len() {
+                break;
+            }
+        }
+        RigNodeSnapshot {
+            id: format!("n:{index}"),
+            name: node.name.clone().unwrap_or_else(|| format!("Node {index}")),
+            parent_id: node.parent.map(|value| format!("n:{value}")),
+            canonical_id: canonical.get(&index).cloned(),
+            depth,
+            spring_default: spring_default.remove(&index),
+        }
+    }).collect();
+    RigSnapshot { nodes, mapping_targets: Vec::new() }
+}
+
+fn gltf_rig_snapshot(path: &Path) -> Result<RigSnapshot> {
+    let file = gltf::Gltf::open(path)?;
+    let source_nodes: Vec<_> = file.nodes().collect();
+    let mut parents = vec![None; source_nodes.len()];
+    for node in &source_nodes {
+        for child in node.children() {
+            parents[child.index()] = Some(node.index());
+        }
+    }
+    let mut canonical = std::collections::HashMap::new();
+    if let Some(bones) = file
+        .extension_value("VRM")
+        .and_then(|vrm| vrm.get("humanoid"))
+        .and_then(|humanoid| humanoid.get("humanBones"))
+        .and_then(serde_json::Value::as_array)
+    {
+        for entry in bones {
+            let (Some(name), Some(index)) = (
+                entry.get("bone").and_then(serde_json::Value::as_str),
+                entry.get("node").and_then(serde_json::Value::as_u64),
+            ) else { continue };
+            if let Some(joint) = companion_vrm::model::joint_table().resolve_bone(name) {
+                canonical.insert(index as usize, joint.to_string());
+            }
+        }
+    }
+    if let Some(bones) = file
+        .extension_value("VRMC_vrm")
+        .and_then(|vrm| vrm.get("humanoid"))
+        .and_then(|humanoid| humanoid.get("humanBones"))
+        .and_then(serde_json::Value::as_object)
+    {
+        for (name, entry) in bones {
+            let Some(index) = entry.get("node").and_then(serde_json::Value::as_u64) else { continue };
+            if let Some(joint) = companion_vrm::model::joint_table().resolve_bone(name) {
+                canonical.insert(index as usize, joint.to_string());
+            }
+        }
+    }
+
+    let mut spring_default = std::collections::HashMap::new();
+    if let Some(springs) = file
+        .extension_value("VRMC_springBone")
+        .and_then(|extension| extension.get("springs"))
+        .and_then(serde_json::Value::as_array)
+    {
+        for spring in springs {
+            let Some(joints) = spring.get("joints").and_then(serde_json::Value::as_array) else { continue };
+            for joint in joints {
+                let Some(index) = joint.get("node").and_then(serde_json::Value::as_u64) else { continue };
+                spring_default.entry(index as usize).or_insert_with(|| SpringParameters {
+                    stiffness: json_number(joint.get("stiffness"), 0.2),
+                    damping: json_number(joint.get("dragForce"), 0.5).clamp(0.0, 1.0),
+                    gravity_power: json_number(joint.get("gravityPower"), 0.0),
+                    gravity_direction: json_vec3(joint.get("gravityDir"), [0.0, -1.0, 0.0]),
+                });
+            }
+        }
+    }
+    if let Some(groups) = file
+        .extension_value("VRM")
+        .and_then(|vrm| vrm.get("secondaryAnimation"))
+        .and_then(|secondary| secondary.get("boneGroups"))
+        .and_then(serde_json::Value::as_array)
+    {
+        for group in groups {
+            let Some(indices) = group.get("bones").and_then(serde_json::Value::as_array) else { continue };
+            for index in indices.iter().filter_map(serde_json::Value::as_u64) {
+                spring_default.entry(index as usize).or_insert_with(|| SpringParameters {
+                    stiffness: json_number(group.get("stiffiness"), 0.2),
+                    damping: json_number(group.get("dragForce"), 0.5).clamp(0.0, 1.0),
+                    gravity_power: json_number(group.get("gravityPower"), 0.0),
+                    gravity_direction: json_vec3(group.get("gravityDir"), [0.0, -1.0, 0.0]),
+                });
+            }
+        }
+    }
+
+    let nodes = source_nodes.into_iter().enumerate().map(|(index, node)| {
+        let mut depth = 0_u32;
+        let mut parent = parents[index];
+        while let Some(parent_index) = parent {
+            depth = depth.saturating_add(1);
+            parent = parents[parent_index];
+            if depth as usize > parents.len() {
+                break;
+            }
+        }
+        let name = node.name().map_or_else(|| format!("Node {index}"), ToOwned::to_owned);
+        let resolved = canonical.get(&index).cloned().or_else(|| {
+            companion_vrm::model::joint_table().resolve_bone(&name).map(ToString::to_string)
+        });
+        RigNodeSnapshot {
+            id: format!("n:{index}"),
+            name,
+            parent_id: parents[index].map(|value| format!("n:{value}")),
+            canonical_id: resolved,
+            depth,
+            spring_default: spring_default.remove(&index),
+        }
+    }).collect();
+    Ok(RigSnapshot { nodes, mapping_targets: Vec::new() })
+}
+
+fn camel_to_pascal(serialized: &str) -> String {
+    let trimmed = serialized.trim_matches('"');
+    let mut chars = trimmed.chars();
+    chars.next().map_or_else(String::new, |first| first.to_uppercase().collect::<String>() + chars.as_str())
+}
+
+fn json_number(value: Option<&serde_json::Value>, default: f32) -> f32 {
+    value.and_then(serde_json::Value::as_f64).map_or(default, |number| number as f32)
+}
+
+fn json_vec3(value: Option<&serde_json::Value>, default: [f32; 3]) -> [f32; 3] {
+    value.and_then(serde_json::Value::as_array).filter(|values| values.len() == 3).map_or(default, |values| {
+        std::array::from_fn(|index| values[index].as_f64().map_or(default[index], |number| number as f32))
+    })
 }
 
 /// Returns declarations after validating them against compiled registrations.
@@ -370,7 +654,19 @@ pub(crate) fn motion_asset(path: &Path, store: &crate::app::preferences::Store) 
     );
     let key = format!("{:x}", Sha256::digest(&bytes));
     if let Some(motion) = super::motions::linked_canonical(path, &key)? {
-        return Ok(motion.into_clip());
+        let mut clip = motion.into_clip();
+        // Library links compiled before facial tracks existed still carry useful
+        // authored heading and bone data. Recover the facial channels from the
+        // verified original without replacing that user-owned compiled file.
+        if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("vmd"))
+            && clip.morph_tracks.is_empty()
+        {
+            let import = entry.motion.context("motion API is not registered")?;
+            let original = import(&bytes)?;
+            clip.morph_tracks = original.morph_tracks;
+            clip.authored_face_bones = original.authored_face_bones;
+        }
+        return Ok(clip);
     }
     let dir = preferences::root()?.join("motion-cache").join(format!(
         "{}-{}",
@@ -555,11 +851,29 @@ mod tests {
         );
         assert_eq!(
             descriptors[0].provides,
-            ["model.import.vrm", "motion.import.vrma"]
+            [
+                "model.import.vrm",
+                "motion.import.vrma",
+                "physics.spring-presets"
+            ]
         );
         assert_eq!(
             descriptors[1].provides,
             ["animation.decode.unity", "motion.evaluate.humanoid"]
+        );
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            descriptors[2].provides,
+            [
+                "model.import.pmx",
+                "motion.import.vmd",
+                "lighting.pbr",
+                "physics.spring-presets"
+            ]
+        );
+        assert_eq!(
+            secondary_motion_presets()?.len(),
+            if cfg!(target_os = "linux") { 9 } else { 7 }
         );
         Ok(())
     }

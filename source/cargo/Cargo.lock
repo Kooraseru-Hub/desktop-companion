@@ -1671,6 +1671,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "companion-joints"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "companion-plugin-api"
 version = "0.1.0"
 dependencies = [
@@ -1683,6 +1692,8 @@ name = "companion-pmx"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "companion-joints",
+ "companion-plugin-api",
  "glam 0.32.1",
  "mmd-anim-format",
  "mmd-anim-runtime",
@@ -1695,6 +1706,7 @@ name = "companion-unity"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "companion-joints",
  "companion-plugin-api",
  "getrandom",
  "serde",
@@ -1708,6 +1720,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bevy",
+ "companion-joints",
  "companion-plugin-api",
  "gltf",
  "serde",
@@ -1994,6 +2007,7 @@ dependencies = [
  "bevy_vrm",
  "calloop",
  "calloop-wayland-source",
+ "companion-joints",
  "companion-plugin-api",
  "companion-pmx",
  "companion-unity",
@@ -2009,6 +2023,7 @@ dependencies = [
  "serde_vrm",
  "sha2",
  "smithay-client-toolkit",
+ "tempfile",
  "virtual-character-asset",
  "wayland-client",
  "wgpu",
@@ -3369,8 +3384,6 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 [[package]]
 name = "pmx_parser"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e67f99af78b1aa78dd4b6c29749810607c31c0705e378507eb2a601757d1ff28"
 dependencies = [
  "bitflags 2.13.2",
  "byteorder",
@@ -3995,6 +4008,19 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "tempfile"
+version = "3.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
+dependencies = [
+ "fastrand",
+ "getrandom",
+ "once_cell",
+ "rustix",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

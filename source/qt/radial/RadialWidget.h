@@ -6,6 +6,7 @@
 #include <QLabel>
 #include <QProcess>
 #include <QPushButton>
+#include <QSocketNotifier>
 #include <QVariantAnimation>
 #include <QWidget>
 #include <vector>
@@ -14,7 +15,12 @@ class RadialWidget : public QWidget {
     Q_OBJECT
 
 public:
-    explicit RadialWidget(RuntimeBridge *bridge, QWidget *parent = nullptr);
+    explicit RadialWidget(RuntimeBridge *bridge,
+                          const QString &targetCharacterId = QString(),
+                          bool hasAnchor = false,
+                          const QPoint &anchor = QPoint(),
+                          bool followStdin = false,
+                          QWidget *parent = nullptr);
     ~RadialWidget() override;
 
 protected:
@@ -35,6 +41,8 @@ private:
     };
 
     void launchVrmModel();
+    void configureOverlaySurface(const QPoint &anchor, bool hasAnchor);
+    void moveOverlayTo(int cx, int cy);
     void pageLeft();
     void pageRight();
     void setRadialOpen(bool open);
@@ -47,6 +55,8 @@ private:
     void updateInputMask();
 
     RuntimeBridge *m_bridge = nullptr;
+    QString m_targetCharacterId;
+    bool m_overlayMode = false;
     QProcess m_vrmProcess;
 
     bool m_radialOpen = true;
@@ -66,6 +76,8 @@ private:
 
     std::vector<SectorItem> m_allItems;
 
+    QSocketNotifier *m_stdinNotifier = nullptr;
+    QByteArray m_stdinBuffer;
     bool m_vrmLaunchAttempted = false;
 
     // Q / E side buttons + compact native control bar
