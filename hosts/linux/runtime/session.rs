@@ -122,6 +122,7 @@ impl Host {
             silhouette: Silhouette::default(),
             input: Vec::new(),
             hovered: false,
+            window_hidden: false,
             drag: None,
             panels: super::panels::PanelSnapshot::default(),
             position: (0.0, 0.0),
@@ -298,7 +299,6 @@ use super::behavior::{
     MotionInput, Placement, normalized_look_point, step_motion, sync_managed_playback,
 };
 const PRIMARY_BUTTON: u32 = 0x110;
-const MIDDLE_BUTTON: u32 = 0x112;
 
 struct Drag {
     grab_offset: (f64, f64),
@@ -368,6 +368,7 @@ struct State {
     silhouette: Silhouette,
     input: Vec<Rect>,
     hovered: bool,
+    window_hidden: bool,
     drag: Option<Drag>,
     panels: super::panels::PanelSnapshot,
     position: (f32, f32),
@@ -408,6 +409,9 @@ fn input_region_needs_refresh(previous: &[Rect], next: &[Rect], dance_changed: b
 
 impl State {
     fn managed_frame(&self, character: &Character) -> Result<Frame> {
+        let always_on_top = self.managed.as_ref()
+            .and_then(|session| crate::app::management::environment(&session.store).ok())
+            .is_some_and(|environment| environment.always_on_top);
         let outputs = self
             .outputs
             .outputs()
@@ -417,8 +421,7 @@ impl State {
             if let Some(area) = character.settings.wander_area
                 && area_origin(area, &output).is_some()
             {
-                let frame =
-                    super::managed::frame(character, output.name.unwrap(), output.logical_size);
+                let frame = super::managed::frame(character, output.name.unwrap(), output.logical_size, always_on_top);
                 frame.validate()?;
                 return Ok(frame);
             }
@@ -432,7 +435,7 @@ impl State {
             }
         }
         let output = fallback.context("No named Wayland output is connected")?;
-        let frame = super::managed::frame(character, output.name.unwrap(), output.logical_size);
+        let frame = super::managed::frame(character, output.name.unwrap(), output.logical_size, always_on_top);
         frame.validate()?;
         Ok(frame)
     }
@@ -644,7 +647,7 @@ impl State {
         Ok(())
     }
     fn accepts_pointer(&self) -> bool {
-        self.managed.is_some()
+        self.managed.is_some() && !self.window_hidden
     }
 
     fn clear_pointer(&mut self) {
@@ -757,6 +760,7 @@ impl State {
                 &self.renderer,
                 [0.0, 0.0, 1.0, 1.0],
                 false,
+                &[],
                 || {
                     if let Some(region) = region.as_ref() {
                         layer
@@ -862,15 +866,20 @@ impl State {
         self.last_dancing = dancing;
         let window_snapshot = self.cursor.as_ref().and_then(|cursor| cursor.windows());
         let windows = window_snapshot.as_deref().unwrap_or_default();
-        let hover_snap = self.drag.as_ref().filter(|drag| drag.button == MIDDLE_BUTTON)
+        let always_on_top = self.frame.as_ref().is_some_and(|frame| frame.always_on_top);
+        let hover_snap = self.drag.as_ref().filter(|drag| drag.button == PRIMARY_BUTTON)
             .zip(self.pointer_position)
             .and_then(|(_, (x, y))| super::panels::snap_target(
                 (x as f32 + self.output_origin.0 as f32, y as f32 + self.output_origin.1 as f32),
                 self.output_origin, &placement, windows, &mut self.panels,
             ));
-        let saved_snap = self.managed.as_ref().and_then(|session| session.character.taskbar_placement.as_ref());
-        let snap = hover_snap.as_ref().or(saved_snap);
+        let saved_snap = self.managed.as_ref().and_then(|session| session.character.taskbar_placement.clone());
+        let snap = hover_snap.as_ref().or(saved_snap.as_ref());
         let support = snap.and_then(|snap| super::panels::resolve(snap, windows, self.output_origin, width));
+        self.window_hidden = snap
+            .and_then(|snap| snap.window.as_ref())
+            .and_then(|id| windows.iter().find(|window| &window.id == id))
+            .is_some_and(|window| !window.visible);
         let support_edge = snap.is_some_and(|snap| snap.support_edge);
         let snap_kind = support.and(snap).map(|snap| snap.window.clone());
         if saved_snap.is_some() && support.is_none()
@@ -925,6 +934,13 @@ impl State {
             self.drop_offset = y - inset - floor;
         }
         self.position = (self.walk.x * pixels_per_meter, floor + self.drop_offset);
+        let window_offset = self.managed.as_ref()
+            .map(|session| &session.character.settings.shared)
+            .filter(|settings| settings.window_offset_enabled && snap.is_some_and(|snap| snap.window.is_some()))
+            .map_or((0.0, 0.0), |settings| {
+                (settings.window_offset_y as f32, settings.window_offset_z as f32)
+            });
+        self.renderer.set_camera_window_offset(window_offset.0, window_offset.1);
         let scale = self.scale as f32;
         if let Some(enabled) = self.frame.as_ref().and_then(|frame| frame.foot_ik) {
             self.renderer
@@ -963,7 +979,7 @@ impl State {
                 .resource_mut::<crate::app::animation::look::Look>();
             look.debug = frame.debug_gaze;
             look.track_while_moving = self.managed.is_some();
-            look.enabled = frame.mouse_tracking.unwrap_or(true) && self.drag.is_none() && !dancing && !snapped;
+            look.enabled = frame.mouse_tracking.unwrap_or(true);
             look.transition_seconds = frame.look_transition.unwrap_or(0.65);
         }
         if let Some(session) = &mut self.managed {
@@ -1100,10 +1116,16 @@ impl State {
             None
         };
         let presenter = self.presenter.as_mut().context("missing GPU presenter")?;
+        let occlusion = if always_on_top {
+            Vec::new()
+        } else {
+            super::panels::occlusion_rects(windows, self.output_origin, (self.size.0 as f32, self.size.1 as f32))
+        };
         if presenter.draw(
             &self.renderer,
             viewport,
-            self.frame.as_ref().is_none_or(|f| f.enabled),
+            self.frame.as_ref().is_none_or(|f| f.enabled) && !self.window_hidden,
+            &occlusion,
             || {
                 if let Some(region) = region.as_ref() {
                     layer
@@ -1222,11 +1244,8 @@ impl PointerHandler for State {
                 }
                 PointerEventKind::Leave { .. } => self.clear_pointer(),
                 PointerEventKind::Press { button, .. }
-                    if self.hovered && (button == PRIMARY_BUTTON || button == MIDDLE_BUTTON) =>
+                    if self.hovered && button == PRIMARY_BUTTON =>
                 {
-                    if self.drag.is_some() && button != PRIMARY_BUTTON {
-                        continue;
-                    }
                     if let Some(session) = &mut self.managed
                         && session.character.taskbar_placement.take().is_some()
                     {
@@ -1257,7 +1276,7 @@ impl PointerHandler for State {
                     let drag = self.drag.take().expect("matching drag");
                     let placement = self.placement();
                     self.drop_offset = placement.put(&mut self.walk, drag.target);
-                    if button == MIDDLE_BUTTON {
+                    if button == PRIMARY_BUTTON {
                         let pointer = (x as f32 + self.output_origin.0 as f32, y as f32 + self.output_origin.1 as f32);
                         let windows = self.cursor.as_ref().and_then(|cursor| cursor.windows()).unwrap_or_default();
                         if let Some(snap) = super::panels::snap_target(pointer, self.output_origin, &placement, &windows, &mut self.panels)

@@ -868,6 +868,17 @@ QWidget *MainWindow::buildEnvironmentPage()
     collisionLayout->addWidget(m_collidePanelsCheck);
     layout->addWidget(collisionGroup);
 
+    auto *windowRenderingGroup = new QGroupBox(QStringLiteral("Window Rendering"), content);
+    auto *windowRenderingLayout = new QVBoxLayout(windowRenderingGroup);
+    m_alwaysOnTopCheck = new QCheckBox(QStringLiteral("Always on top of windows"), windowRenderingGroup);
+    m_alwaysOnTopCheck->setToolTip(QStringLiteral("Render the full character over application windows instead of clipping the parts behind them."));
+    connect(m_alwaysOnTopCheck, &QCheckBox::toggled, this, [this](bool enabled) {
+        if (!m_updatingUi)
+            m_bridge->updateEnvironment({{QStringLiteral("alwaysOnTop"), enabled}});
+    });
+    windowRenderingLayout->addWidget(m_alwaysOnTopCheck);
+    layout->addWidget(windowRenderingGroup);
+
     layout->addStretch(1);
 
     scroll->setWidget(content);
@@ -1086,6 +1097,53 @@ QWidget *MainWindow::buildCharacterDetailPage()
         form->addRow(QString(), m_charWalkAroundCheck);
         form->addRow(QStringLiteral("Travel speed:"), m_charTravelSpeedSpin);
         behaviorLayout->addLayout(form);
+
+        auto *windowGroup = new QGroupBox(QStringLiteral("Window"), w);
+        auto *windowForm = new QFormLayout(windowGroup);
+        auto *followRow = new QWidget(windowGroup);
+        auto *followLayout = new QHBoxLayout(followRow);
+        followLayout->setContentsMargins(0, 0, 0, 0);
+        m_charWindowFollowStatus = new QLabel(QStringLiteral("Drag onto a window to follow it"), followRow);
+        m_charWindowReleaseBtn = new QPushButton(QStringLiteral("Release"), followRow);
+        connect(m_charWindowReleaseBtn, &QPushButton::clicked, this, [this] {
+            if (!m_selectedCharacterId.isEmpty())
+                m_bridge->releaseCharacterWindow(m_selectedCharacterId);
+        });
+        followLayout->addWidget(m_charWindowFollowStatus, 1);
+        followLayout->addWidget(m_charWindowReleaseBtn);
+        windowForm->addRow(QStringLiteral("Window attachment:"), followRow);
+
+        m_charWindowOffsetCheck = new QCheckBox(QStringLiteral("Apply window offsets"), windowGroup);
+        connect(m_charWindowOffsetCheck, &QCheckBox::toggled, this, [this](bool enabled) {
+            m_charWindowOffsetYSpin->setEnabled(enabled);
+            m_charWindowOffsetZSpin->setEnabled(enabled);
+            if (!m_updatingUi)
+                applyCharacterOrDefaultPatch({{QStringLiteral("windowOffsetEnabled"), enabled}});
+        });
+        windowForm->addRow(QString(), m_charWindowOffsetCheck);
+        m_charWindowOffsetYSpin = new QDoubleSpinBox(windowGroup);
+        m_charWindowOffsetYSpin->setRange(-10.0, 10.0);
+        m_charWindowOffsetYSpin->setSingleStep(0.1);
+        m_charWindowOffsetYSpin->setDecimals(2);
+        m_charWindowOffsetYSpin->setPrefix(QStringLiteral("Y "));
+        m_charWindowOffsetZSpin = new QDoubleSpinBox(windowGroup);
+        m_charWindowOffsetZSpin->setRange(-10.0, 10.0);
+        m_charWindowOffsetZSpin->setSingleStep(0.1);
+        m_charWindowOffsetZSpin->setDecimals(2);
+        m_charWindowOffsetZSpin->setPrefix(QStringLiteral("Z "));
+        auto *offsetRow = new QWidget(windowGroup);
+        auto *offsetLayout = new QHBoxLayout(offsetRow);
+        offsetLayout->setContentsMargins(0, 0, 0, 0);
+        offsetLayout->addWidget(m_charWindowOffsetYSpin);
+        offsetLayout->addWidget(m_charWindowOffsetZSpin);
+        connect(m_charWindowOffsetYSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double value) {
+            if (!m_updatingUi) applyCharacterOrDefaultPatch({{QStringLiteral("windowOffsetY"), value}});
+        });
+        connect(m_charWindowOffsetZSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double value) {
+            if (!m_updatingUi) applyCharacterOrDefaultPatch({{QStringLiteral("windowOffsetZ"), value}});
+        });
+        windowForm->addRow(QStringLiteral("Window offset (world axes):"), offsetRow);
+        behaviorLayout->addWidget(windowGroup);
         behaviorLayout->addStretch(1);
 
         scroll->setWidget(w);
@@ -2808,6 +2866,17 @@ void MainWindow::syncCharacterDetailFromBridge()
     m_charLookTransitionSpin->setEnabled(follow);
     m_charLookTransitionSpin->setValue(s.value(QStringLiteral("lookTransition"), 0.2).toDouble());
 
+    const QVariantMap taskbarPlacement = c.value(QStringLiteral("taskbarPlacement")).toMap();
+    const bool followsWindow = !taskbarPlacement.value(QStringLiteral("window")).toString().isEmpty();
+    m_charWindowFollowStatus->setText(followsWindow
+        ? QStringLiteral("Following a window")
+        : (taskbarPlacement.isEmpty() ? QStringLiteral("Drag onto a window to follow it")
+                                      : QStringLiteral("Attached to the screen bottom")));
+    m_charWindowReleaseBtn->setVisible(!m_editingDefaults && !taskbarPlacement.isEmpty());
+    m_charWindowOffsetCheck->setChecked(s.value(QStringLiteral("windowOffsetEnabled"), false).toBool());
+    m_charWindowOffsetYSpin->setValue(s.value(QStringLiteral("windowOffsetY"), 0.0).toDouble());
+    m_charWindowOffsetZSpin->setValue(s.value(QStringLiteral("windowOffsetZ"), 0.0).toDouble());
+
     const QString lightingTech = s.value(QStringLiteral("lightingTechnology"), QStringLiteral("auto")).toString();
     const int lightIdx = m_charLightingCombo->findData(lightingTech);
     if (lightIdx >= 0) m_charLightingCombo->setCurrentIndex(lightIdx);
@@ -3249,6 +3318,11 @@ void MainWindow::updateDependentControlStates()
 
     if (m_charLookTransitionSpin && m_charFollowCursorCheck)
         m_charLookTransitionSpin->setEnabled(m_charFollowCursorCheck->isChecked());
+    if (m_charWindowOffsetCheck) {
+        const bool enabled = m_charWindowOffsetCheck->isChecked();
+        if (m_charWindowOffsetYSpin) m_charWindowOffsetYSpin->setEnabled(enabled);
+        if (m_charWindowOffsetZSpin) m_charWindowOffsetZSpin->setEnabled(enabled);
+    }
 
     if (m_backdropEnabledCheck) {
         const bool bdOn = m_backdropEnabledCheck->isChecked();
@@ -3435,6 +3509,8 @@ void MainWindow::syncEnvironmentFromBridge()
     m_collidePanelsCheck->setChecked(env.value(QStringLiteral("collidePanels")).toBool());
     m_collideWindowsCheck->setEnabled(collisions);
     m_collidePanelsCheck->setEnabled(collisions);
+    if (m_alwaysOnTopCheck)
+        m_alwaysOnTopCheck->setChecked(env.value(QStringLiteral("alwaysOnTop"), false).toBool());
 
     const bool lockX = env.value(QStringLiteral("danceLockX")).toBool();
     const bool lockY = env.value(QStringLiteral("danceLockY")).toBool();

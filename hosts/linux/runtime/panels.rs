@@ -25,12 +25,52 @@ pub(super) enum PanelEdge {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub(super) struct WindowRect {
     pub id: String,
     pub x: f32,
     pub y: f32,
     pub width: f32,
     pub height: f32,
+    pub visible: bool,
+    pub snap_eligible: bool,
+}
+
+impl Default for WindowRect {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+            visible: true,
+            snap_eligible: true,
+        }
+    }
+}
+
+pub(super) fn occlusion_rects(
+    windows: &[WindowRect],
+    origin: (i32, i32),
+    size: (f32, f32),
+) -> Vec<[f32; 4]> {
+    let (width, height) = size;
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return Vec::new();
+    }
+    windows.iter().filter(|window| window.visible).take(64).filter_map(|window| {
+        let x0 = (window.x - origin.0 as f32).max(0.0);
+        let y0 = (window.y - origin.1 as f32).max(0.0);
+        let x1 = (window.x + window.width - origin.0 as f32).min(width);
+        let y1 = (window.y + window.height - origin.1 as f32).min(height);
+        (x1 > x0 && y1 > y0).then_some([
+            x0 / width,
+            y0 / height,
+            (x1 - x0) / width,
+            (y1 - y0) / height,
+        ])
+    }).collect()
 }
 
 use super::behavior::Placement;
@@ -58,7 +98,9 @@ pub(super) fn snap_target(
         .enumerate()
         .rev()
         .filter(|(_, w)| {
-            w.y >= origin.1
+            w.visible
+                && w.snap_eligible
+                && w.y >= origin.1
                 && w.y < bottom
                 && w.width.is_finite()
                 && w.height > 0.0
@@ -217,6 +259,7 @@ mod tests {
                 y: 400.0,
                 width: 500.0,
                 height: 300.0,
+                ..WindowRect::default()
             },
             WindowRect {
                 id: "above".into(),
@@ -224,6 +267,7 @@ mod tests {
                 y: 395.0,
                 width: 500.0,
                 height: 300.0,
+                ..WindowRect::default()
             },
         ];
         let snap = snap_target((250.0, 400.0), (0, 0), &placement, &windows, &mut panels).unwrap();
@@ -240,5 +284,27 @@ mod tests {
             snap_target((250.0, 1070.0), (0, 0), &placement, &windows, &mut panels).unwrap();
         assert_eq!((floor.window, floor.y), (None, 1080));
         assert!(snap_target((250.0, 800.0), (0, 0), &placement, &windows, &mut panels).is_none());
+    }
+
+    #[test]
+    fn minimized_windows_keep_follow_geometry_but_do_not_occlude() {
+        let window = WindowRect {
+            id: "minimized".into(),
+            x: 120.0,
+            y: 200.0,
+            width: 600.0,
+            height: 400.0,
+            visible: false,
+            snap_eligible: false,
+        };
+        let saved = TaskbarPlacement {
+            x: 200,
+            y: 200,
+            window: Some(window.id.clone()),
+            window_offset: Some(200),
+            support_edge: true,
+        };
+        assert_eq!(resolve(&saved, std::slice::from_ref(&window), (0, 0), 200.0), Some((220.0, 200.0)));
+        assert!(occlusion_rects(std::slice::from_ref(&window), (0, 0), (1920.0, 1080.0)).is_empty());
     }
 }

@@ -2,6 +2,8 @@
 @group(0) @binding(1) var avatar_sampler: sampler;
 @group(0) @binding(2) var<uniform> rectangle: vec4<f32>;
 struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> }
+struct WindowPanes { count: u32, _pad: u32, surface_size: vec2<f32>, rects: array<vec4<f32>, 64> }
+@group(0) @binding(3) var<uniform> panes: WindowPanes;
 @vertex fn vertex(@builtin(vertex_index) index: u32) -> VertexOutput {
     let uv = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
     var out: VertexOutput;
@@ -12,6 +14,11 @@ struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) uv: v
 }
 @fragment fn fragment(input: VertexOutput) -> @location(0) vec4<f32> {
     if any(input.uv > vec2<f32>(1.0)) { discard; }
+    let point = input.position.xy / panes.surface_size;
+    for (var index = 0u; index < panes.count; index += 1u) {
+        let rect = panes.rects[index];
+        if all(point >= rect.xy) && all(point <= rect.xy + rect.zw) { discard; }
+    }
     // Texture sampling decodes sRGB before undoing MSAA's linear premultiplication.
     // Wayland then needs premultiplied ENCODED channels in the non-sRGB swapchain.
     let pixel = textureSample(avatar, avatar_sampler, input.uv);

@@ -111,6 +111,7 @@ private:
     QCheckBox *m_collisionCheck = nullptr;
     QCheckBox *m_collideWindowsCheck = nullptr;
     QCheckBox *m_collidePanelsCheck = nullptr;
+    QCheckBox *m_alwaysOnTopCheck = nullptr;
     bool m_pickingWanderArea = false;
 
     // Characters
@@ -135,6 +136,11 @@ private:
     QComboBox *m_charHoverCombo = nullptr;
     QCheckBox *m_charFollowCursorCheck = nullptr;
     QDoubleSpinBox *m_charLookTransitionSpin = nullptr;
+    QLabel *m_charWindowFollowStatus = nullptr;
+    QPushButton *m_charWindowReleaseBtn = nullptr;
+    QCheckBox *m_charWindowOffsetCheck = nullptr;
+    QDoubleSpinBox *m_charWindowOffsetYSpin = nullptr;
+    QDoubleSpinBox *m_charWindowOffsetZSpin = nullptr;
     QComboBox *m_charLightingCombo = nullptr;
     QPushButton *m_lightingSettingsBtn = nullptr;
     QSpinBox *m_sunIntensitySpin = nullptr;

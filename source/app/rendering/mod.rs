@@ -297,6 +297,8 @@ pub(crate) struct Renderer {
     pub(crate) animated: bool,
     pub(crate) vertical: f32,
     camera_x: f32,
+    #[cfg(target_os = "linux")]
+    camera_window_offset: (f32, f32),
     /// Image-space rest floor, used to anchor scaling at the soles rather than texture padding.
     #[cfg(target_os = "linux")]
     pub(crate) floor_fraction: f32,
@@ -601,6 +603,8 @@ impl Renderer {
             vertical,
             camera_x: 0.0,
             #[cfg(target_os = "linux")]
+            camera_window_offset: (0.0, 0.0),
+            #[cfg(target_os = "linux")]
             floor_fraction,
             #[cfg(target_os = "linux")]
             body_width_fraction: model.extent.x / (vertical * WIDTH as f32 / HEIGHT as f32),
@@ -779,6 +783,24 @@ impl Renderer {
         if applied {
             self.camera_x = x;
         }
+    }
+
+    /// Applies a model-space Y/Z displacement by moving the view in the opposite direction.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn set_camera_window_offset(&mut self, y: f32, z: f32) {
+        let dy = y - self.camera_window_offset.0;
+        let dz = z - self.camera_window_offset.1;
+        if dy == 0.0 && dz == 0.0 {
+            return;
+        }
+        let world = self.app.world_mut();
+        for mut transform in world
+            .query_filtered::<&mut Transform, bevy::prelude::With<Camera3d>>()
+            .iter_mut(world)
+        {
+            transform.translation -= Vec3::new(0.0, dy, dz);
+        }
+        self.camera_window_offset = (y, z);
     }
 
     /// Advances the scene to the requested animation time and observes loading/capture errors.

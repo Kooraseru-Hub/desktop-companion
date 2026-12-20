@@ -49,7 +49,7 @@ use smithay_client_toolkit::{
     registry_handlers,
     seat::{
         Capability, SeatHandler, SeatState,
-        pointer::{BTN_LEFT, BTN_MIDDLE, PointerEvent, PointerEventKind, PointerHandler},
+        pointer::{BTN_LEFT, PointerEvent, PointerEventKind, PointerHandler},
     },
     shell::{
         WaylandSurface,
@@ -74,6 +74,7 @@ struct WorldActor {
     avatar_scale: f32,
     placed: bool,
     hovered: bool,
+    window_hidden: bool,
     last_behavior: &'static str,
     backdrop: BackdropSampler,
     last_lighting_settings: Option<LightingSettings>,
@@ -109,6 +110,9 @@ impl WorldActor {
     }
 
     fn contains(&self, px: f32, py: f32) -> bool {
+        if self.window_hidden {
+            return false;
+        }
         let (x, y, w, h) = self.visual_rect();
         px >= x && px <= x + w && py >= y && py <= y + h
     }
@@ -203,6 +207,7 @@ impl WorldState {
             avatar_scale,
             placed: false,
             hovered: false,
+            window_hidden: false,
             last_behavior: "",
             backdrop: BackdropSampler::default(),
             last_lighting_settings: None,
@@ -330,7 +335,7 @@ impl WorldState {
             if self.drag.is_some() {
                 region.add(0, 0, self.output_size.0 as i32, self.output_size.1 as i32);
             } else if self.drag_hit_area == DragHitArea::Bounds || self.silhouette.is_none() {
-                for actor in &self.actors {
+                for actor in self.actors.iter().filter(|actor| !actor.window_hidden) {
                     let (x, y, w, h) = actor.visual_rect();
                     region.add(
                         x.floor() as i32,
@@ -367,7 +372,7 @@ impl WorldState {
         if self.paused {
             return false;
         }
-        if self.drag_hit_area == DragHitArea::Bounds {
+        if self.drag_hit_area == DragHitArea::Bounds || self.actors.iter().any(|actor| actor.window_hidden) {
             return self.actors.iter().any(|a| a.contains(px, py));
         }
         if let Some(sil) = &self.silhouette {
@@ -402,7 +407,7 @@ impl WorldState {
         if self.paused {
             if let Some(presenter) = &mut self.presenter {
                 let view = self.world_renderer.source_view();
-                let _ = presenter.draw_view(view, [0.0, 0.0, out_w, out_h], false, || {
+                let _ = presenter.draw_view(view, [0.0, 0.0, out_w, out_h], false, &[], || {
                     if let (Some(layer), Some(reg)) = (&self.surface, &region) {
                         layer.wl_surface().set_input_region(Some(reg.wl_region()));
                     }
@@ -419,6 +424,9 @@ impl WorldState {
 
         let window_snapshot = self.cursor.as_ref().and_then(|cursor| cursor.windows());
         let windows = window_snapshot.as_deref().unwrap_or_default();
+        let always_on_top = crate::app::management::environment(&self.store)
+            .map(|environment| environment.always_on_top)
+            .unwrap_or(false);
         let cursor_point = self.cursor.as_ref().and_then(|c| c.point());
         let mut scene_lighting: Option<(LightingSettings, Option<BackdropSample>)> = None;
         let mut pending_looks: Vec<(usize, Option<[f32; 2]>, (f32, f32), f32)> = Vec::new();
@@ -437,15 +445,19 @@ impl WorldState {
             let needs_placement = !actor.placed;
 
             let hover_snap = self.drag.as_ref()
-                .filter(|drag| drag.actor_id == actor.character.id && drag.button == BTN_MIDDLE)
+                .filter(|drag| drag.actor_id == actor.character.id && drag.button == BTN_LEFT)
                 .zip(self.pointer_pos)
                 .and_then(|(_, (x, y))| super::panels::snap_target(
                     (x as f32 + self.output_origin.0 as f32, y as f32 + self.output_origin.1 as f32),
                     self.output_origin, &placement, windows, &mut self.panels,
                 ));
-            let saved_snap = actor.character.taskbar_placement.as_ref();
-            let snap = hover_snap.as_ref().or(saved_snap);
+            let saved_snap = actor.character.taskbar_placement.clone();
+            let snap = hover_snap.as_ref().or(saved_snap.as_ref());
             let support = snap.and_then(|snap| super::panels::resolve(snap, windows, self.output_origin, width));
+            actor.window_hidden = snap
+                .and_then(|snap| snap.window.as_ref())
+                .and_then(|id| windows.iter().find(|window| &window.id == id))
+                .is_some_and(|window| !window.visible);
             let support_edge = snap.is_some_and(|snap| snap.support_edge);
             let snap_kind = support.and(snap).map(|snap| snap.window.clone());
             if saved_snap.is_some() && support.is_none() && window_snapshot.is_some() {
@@ -498,6 +510,13 @@ impl WorldState {
             let world_scale = actor.world_scale(self.output_size);
 
             {
+                self.world_renderer.app.world_mut().entity_mut(root).insert(
+                    if actor.window_hidden {
+                        bevy::prelude::Visibility::Hidden
+                    } else {
+                        bevy::prelude::Visibility::Inherited
+                    },
+                );
                 let mut playback = self
                     .world_renderer
                     .app
@@ -598,6 +617,17 @@ impl WorldState {
             let world_x = (center_px_x - out_w * 0.5) / WORLD_PIXELS_PER_UNIT;
             let world_y = (out_h * 0.5 - center_px_y) / WORLD_PIXELS_PER_UNIT;
             let model_y_offset = actor.handle.model_center.y * world_scale;
+            let attached_window = snap.is_some_and(|snap| snap.window.is_some());
+            let offset_y = if attached_window && shared.window_offset_enabled {
+                shared.window_offset_y as f32
+            } else {
+                0.0
+            };
+            let offset_z = if attached_window && shared.window_offset_enabled {
+                shared.window_offset_z as f32
+            } else {
+                0.0
+            };
 
             let settings = &actor.character.settings;
             let shared = &settings.shared;
@@ -609,7 +639,7 @@ impl WorldState {
             {
                 look.0.debug = settings.debug_gaze;
                 look.0.track_while_moving = true;
-                look.0.enabled = shared.follow_cursor && !is_dragging && !dancing && !snapped;
+                look.0.enabled = shared.follow_cursor;
                 look.0.transition_seconds = shared.look_transition as f32;
             }
             let look_point = normalized_look_point(
@@ -628,8 +658,11 @@ impl WorldState {
                 .world_mut()
                 .get_mut::<Transform>(root)
             {
-                tf.translation =
-                    bevy::prelude::Vec3::new(world_x, world_y - model_y_offset, idx as f32 * 2.0);
+                tf.translation = bevy::prelude::Vec3::new(
+                    world_x,
+                    world_y + offset_y - model_y_offset,
+                    idx as f32 * 2.0 + offset_z,
+                );
                 tf.scale = bevy::prelude::Vec3::splat(world_scale);
             }
         }
@@ -703,7 +736,12 @@ impl WorldState {
         let region = self.build_input_region();
         let view = self.world_renderer.source_view();
         if let Some(presenter) = &mut self.presenter {
-            let _ = presenter.draw_view(view, [0.0, 0.0, out_w, out_h], !self.actors.is_empty(), || {
+            let occlusion = if always_on_top {
+                Vec::new()
+            } else {
+                super::panels::occlusion_rects(windows, self.output_origin, (out_w, out_h))
+            };
+            let _ = presenter.draw_view(view, [0.0, 0.0, out_w, out_h], !self.actors.is_empty(), &occlusion, || {
                 if let (Some(layer), Some(reg)) = (&self.surface, &region) {
                     layer.wl_surface().set_input_region(Some(reg.wl_region()));
                 }
@@ -809,10 +847,7 @@ impl PointerHandler for WorldState {
                     {
                         let id = hit.character.id.clone();
                         let pos = hit.position;
-                        if button == BTN_LEFT || button == BTN_MIDDLE {
-                            if self.drag.is_some() && button != BTN_LEFT {
-                                continue;
-                            }
+                        if button == BTN_LEFT {
                             if let Some(actor) = self.actors.iter_mut().find(|a| a.character.id == id)
                                 && actor.character.taskbar_placement.take().is_some()
                             {
@@ -841,7 +876,7 @@ impl PointerHandler for WorldState {
                     if let Some(actor) = self.actors.iter_mut().find(|a| a.character.id == drag.actor_id) {
                         let placement = actor.placement(self.output_size);
                         actor.drop_offset = placement.put(&mut actor.walk, drag.target);
-                        if button == BTN_MIDDLE {
+                        if button == BTN_LEFT {
                             let pointer = (px + self.output_origin.0 as f32, py + self.output_origin.1 as f32);
                             let windows = self.cursor.as_ref().and_then(|cursor| cursor.windows()).unwrap_or_default();
                             if let Some(snap) = super::panels::snap_target(pointer, self.output_origin, &placement, &windows, &mut self.panels)

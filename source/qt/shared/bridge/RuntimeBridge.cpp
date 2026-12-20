@@ -150,6 +150,9 @@ QVariantMap RuntimeBridge::defaultSettingsMap() const
         {QStringLiteral("danceLockX"), false},
         {QStringLiteral("danceLockY"), false},
         {QStringLiteral("danceLockZ"), false},
+        {QStringLiteral("windowOffsetEnabled"), false},
+        {QStringLiteral("windowOffsetY"), 0.0},
+        {QStringLiteral("windowOffsetZ"), 0.0},
         {QStringLiteral("debugIk"), false},
         {QStringLiteral("debugSkeleton"), false},
         {QStringLiteral("debugGaze"), false},
@@ -196,6 +199,7 @@ void RuntimeBridge::seedPreviewData()
         {QStringLiteral("collisionSurfaces"), false},
         {QStringLiteral("collideWindows"), false},
         {QStringLiteral("collidePanels"), false},
+        {QStringLiteral("alwaysOnTop"), false},
         {QStringLiteral("danceLockX"), m_defaults.value(QStringLiteral("danceLockX"), false)},
         {QStringLiteral("danceLockY"), m_defaults.value(QStringLiteral("danceLockY"), false)},
         {QStringLiteral("danceLockZ"), m_defaults.value(QStringLiteral("danceLockZ"), false)},
@@ -325,6 +329,7 @@ void RuntimeBridge::applySnapshot(const QVariantMap &snapshot)
         m_environment[QStringLiteral("danceLockX")] = m_defaults.value(QStringLiteral("danceLockX"), false);
         m_environment[QStringLiteral("danceLockY")] = m_defaults.value(QStringLiteral("danceLockY"), false);
         m_environment[QStringLiteral("danceLockZ")] = m_defaults.value(QStringLiteral("danceLockZ"), false);
+        m_environment[QStringLiteral("alwaysOnTop")] = snapshot.value(QStringLiteral("environment")).toMap().value(QStringLiteral("alwaysOnTop"), false);
         emit environmentChanged();
     }
     if (snapshot.contains(QStringLiteral("providers"))) {
@@ -360,6 +365,7 @@ void RuntimeBridge::applySnapshot(const QVariantMap &snapshot)
             {QStringLiteral("provider"), c.value(QStringLiteral("provider"))},
             {QStringLiteral("settings"), c.value(QStringLiteral("settings")).toMap()},
             {QStringLiteral("overrides"), c.value(QStringLiteral("overrides")).toMap()},
+            {QStringLiteral("taskbarPlacement"), c.value(QStringLiteral("taskbarPlacement"))},
         });
     }
     // Keep later optimistic edits visible while earlier requests finish. Requests
@@ -695,6 +701,7 @@ void RuntimeBridge::updateCharacterSettings(const QString &id, const QVariantMap
         QStringLiteral("size"), QStringLiteral("behaviorProfile"), QStringLiteral("behavior"),
         QStringLiteral("roamingSpeed"), QStringLiteral("footIk"), QStringLiteral("dragGravity"),
         QStringLiteral("hoverBehavior"), QStringLiteral("followCursor"), QStringLiteral("lookTransition"),
+        QStringLiteral("windowOffsetEnabled"), QStringLiteral("windowOffsetY"), QStringLiteral("windowOffsetZ"),
         QStringLiteral("lightingTechnology"), QStringLiteral("lightingSettings"),
         QStringLiteral("idlePlaylist"), QStringLiteral("walkPlaylist"), QStringLiteral("taskbarPlaylist"), QStringLiteral("reactionPlaylist"),
         QStringLiteral("gesturePlaylist"), QStringLiteral("dancePlaylist"),
@@ -877,7 +884,7 @@ void RuntimeBridge::loadUiState()
 
     const QVariantMap envSaved = root.value(QStringLiteral("environment")).toMap();
     for (const QString &key : {QStringLiteral("collisionSurfaces"), QStringLiteral("collideWindows"),
-                              QStringLiteral("collidePanels")}) {
+                              QStringLiteral("collidePanels"), QStringLiteral("alwaysOnTop")}) {
         if (envSaved.contains(key))
             m_environment[key] = envSaved.value(key);
     }
@@ -910,6 +917,7 @@ void RuntimeBridge::saveUiState() const
         {QStringLiteral("collisionSurfaces"), m_environment.value(QStringLiteral("collisionSurfaces"))},
         {QStringLiteral("collideWindows"), m_environment.value(QStringLiteral("collideWindows"))},
         {QStringLiteral("collidePanels"), m_environment.value(QStringLiteral("collidePanels"))},
+        {QStringLiteral("alwaysOnTop"), m_environment.value(QStringLiteral("alwaysOnTop"), false)},
     };
 
     QFile f(path);
@@ -948,6 +956,16 @@ void RuntimeBridge::resetCharacterPosition(const QString &id)
         }, [this](const QVariantMap &snap) { applySnapshot(snap); });
     }
     emit actionTriggered(id, QStringLiteral("resetPosition"));
+}
+
+void RuntimeBridge::releaseCharacterWindow(const QString &id)
+{
+    if (!m_runtimeAvailable || id.isEmpty())
+        return;
+    sendRuntimeRequest(QVariantMap{
+        {QStringLiteral("action"), QStringLiteral("releaseWindow")},
+        {QStringLiteral("id"), id},
+    }, [this](const QVariantMap &snap) { applySnapshot(snap); });
 }
 
 void RuntimeBridge::resetCharacterToDefaults(const QString &id)
@@ -1286,6 +1304,15 @@ void RuntimeBridge::updateEnvironment(const QVariantMap &patch)
     }
     saveUiState();
     emit environmentChanged();
+
+    if (patch.contains(QStringLiteral("alwaysOnTop")) && m_runtimeAvailable) {
+        sendRuntimeRequest(QVariantMap{
+            {QStringLiteral("action"), QStringLiteral("setEnvironment")},
+            {QStringLiteral("environment"), QVariantMap{
+                {QStringLiteral("alwaysOnTop"), m_environment.value(QStringLiteral("alwaysOnTop"), false)},
+            }},
+        }, [this](const QVariantMap &snap) { applySnapshot(snap); });
+    }
 
     if (!defaultsPatch.isEmpty())
         updateDefaults(defaultsPatch);

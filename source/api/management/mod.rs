@@ -246,6 +246,9 @@ shared_settings! {
     hover_behavior: HoverBehavior = HoverBehavior::Stop,
     follow_cursor: bool = false,
     look_transition: f64 = 0.2,
+    window_offset_enabled: bool = false,
+    window_offset_y: f64 = 0.0,
+    window_offset_z: f64 = 0.0,
     lighting_technology: LightingTechnology = LightingTechnology::Auto,
     lighting_settings: LightingSettings = LightingSettings::default(),
     wander_mode: WanderMode = WanderMode::FullScreen,
@@ -255,6 +258,12 @@ shared_settings! {
     reaction_playlist: Playlist = Playlist::default(),
     gesture_playlist: Playlist = Playlist::default(),
     dance_playlist: Playlist = Playlist::default(),
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct EnvironmentSettings {
+    pub always_on_top: bool,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -628,6 +637,8 @@ pub struct Snapshot {
     pub companions: Vec<Character>,
     pub defaults: SharedSettings,
     #[serde(default)]
+    pub environment: EnvironmentSettings,
+    #[serde(default)]
     pub wander_area: Option<WanderArea>,
     #[serde(default)]
     pub pause_processes: Vec<String>,
@@ -672,6 +683,12 @@ pub enum Request {
     },
     SetDefaults {
         defaults: SharedSettings,
+    },
+    SetEnvironment {
+        environment: EnvironmentSettings,
+    },
+    ReleaseWindow {
+        id: String,
     },
     ResetDefaults,
     SyncCharacter {

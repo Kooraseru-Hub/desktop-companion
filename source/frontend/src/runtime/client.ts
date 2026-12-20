@@ -44,6 +44,9 @@ export interface SharedSettings {
   hoverBehavior: "stop" | "ignore";
   followCursor: boolean;
   lookTransition: number;
+  windowOffsetEnabled: boolean;
+  windowOffsetY: number;
+  windowOffsetZ: number;
   lightingTechnology: LightingTechnology;
   wanderMode: WanderMode;
   idlePlaylist: Playlist;
@@ -57,7 +60,7 @@ export interface SharedSettings {
 export type Overrides = Partial<SharedSettings>;
 
 export const sharedKeys = [
-  "size", "behaviorProfile", "behavior", "roamingSpeed", "followCursor", "lookTransition", "lightingTechnology", "footIk", "dragGravity", "hoverBehavior",
+  "size", "behaviorProfile", "behavior", "roamingSpeed", "followCursor", "lookTransition", "windowOffsetEnabled", "windowOffsetY", "windowOffsetZ", "lightingTechnology", "footIk", "dragGravity", "hoverBehavior",
   "idlePlaylist", "walkPlaylist", "taskbarPlaylist", "reactionPlaylist", "gesturePlaylist", "dancePlaylist",
 ] as const satisfies readonly (keyof SharedSettings)[];
 

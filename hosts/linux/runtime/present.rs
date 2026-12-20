@@ -17,6 +17,7 @@ pub struct Presenter {
     sampler: wgpu::Sampler,
     binding: Option<(TextureViewId, wgpu::BindGroup)>,
     rectangle: wgpu::Buffer,
+    occlusion: wgpu::Buffer,
 }
 
 impl Presenter {
@@ -89,6 +90,16 @@ impl Presenter {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let pipeline_layout = gpu.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -136,6 +147,12 @@ impl Presenter {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let occlusion = gpu.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("window pane occlusion"),
+            size: 16 + 64 * 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         Ok(Self {
             native,
             config,
@@ -146,6 +163,7 @@ impl Presenter {
             sampler,
             binding: None,
             rectangle,
+            occlusion,
         })
     }
 
@@ -175,9 +193,10 @@ impl Presenter {
         renderer: &Renderer,
         viewport: [f32; 4],
         visible: bool,
+        occlusion_rects: &[[f32; 4]],
         before_present: impl FnOnce(),
     ) -> Result<bool> {
-        self.draw_view(renderer.source_view(), viewport, visible, before_present)
+        self.draw_view(renderer.source_view(), viewport, visible, occlusion_rects, before_present)
     }
 
     pub fn draw_view(
@@ -185,6 +204,7 @@ impl Presenter {
         source_view: Option<bevy::render::render_resource::TextureView>,
         viewport: [f32; 4],
         visible: bool,
+        occlusion_rects: &[[f32; 4]],
         before_present: impl FnOnce(),
     ) -> Result<bool> {
         // Clip in the full surface rather than using an invalid negative GPU viewport.
@@ -196,6 +216,17 @@ impl Presenter {
         ];
         let bytes: Vec<u8> = rect.into_iter().flat_map(f32::to_ne_bytes).collect();
         self.queue.write_buffer(&self.rectangle, 0, &bytes);
+        let mut mask = Vec::with_capacity(16 + 64 * 16);
+        mask.extend_from_slice(&(occlusion_rects.len().min(64) as u32).to_ne_bytes());
+        mask.extend_from_slice(&0u32.to_ne_bytes());
+        mask.extend_from_slice(&(self.config.width as f32).to_ne_bytes());
+        mask.extend_from_slice(&(self.config.height as f32).to_ne_bytes());
+        for index in 0..64 {
+            for value in occlusion_rects.get(index).copied().unwrap_or([0.0; 4]) {
+                mask.extend_from_slice(&value.to_ne_bytes());
+            }
+        }
+        self.queue.write_buffer(&self.occlusion, 0, &mask);
         let Some(view) = source_view else {
             return Ok(false);
         };
@@ -218,6 +249,10 @@ impl Presenter {
                         wgpu::BindGroupEntry {
                             binding: 1,
                             resource: wgpu::BindingResource::Sampler(&self.sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: self.occlusion.as_entire_binding(),
                         },
                     ],
                 });

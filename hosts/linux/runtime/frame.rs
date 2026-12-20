@@ -15,6 +15,8 @@ pub struct Frame {
     pub height: u32,
     pub enabled: bool,
     #[serde(default)]
+    pub always_on_top: bool,
+    #[serde(default)]
     pub foot_ik: Option<bool>,
     #[serde(default)]
     pub drag_gravity: Option<f32>,

@@ -326,6 +326,7 @@ pub(super) fn frame(
     character: &Character,
     output: String,
     logical_size: Option<(i32, i32)>,
+    always_on_top: bool,
 ) -> Frame {
     let settings = &character.settings;
     let (output_width, output_height) = logical_size.unwrap_or((1920, 1080));
@@ -338,6 +339,7 @@ pub(super) fn frame(
         width,
         height,
         enabled: true,
+        always_on_top,
         foot_ik: Some(settings.shared.foot_ik),
         drag_gravity: Some(settings.shared.drag_gravity as f32),
         dance_lock_x: settings.shared.dance_lock_x,

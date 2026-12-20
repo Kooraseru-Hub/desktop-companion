@@ -253,6 +253,8 @@ struct Configuration {
     #[serde(default)]
     defaults: SharedSettings,
     #[serde(default)]
+    environment: crate::management::EnvironmentSettings,
+    #[serde(default)]
     wander_area: Option<WanderArea>,
     #[serde(default)]
     pause_processes: Vec<String>,
@@ -359,6 +361,9 @@ impl Configuration {
                 roaming_speed: Some(settings.shared.roaming_speed),
                 follow_cursor: Some(settings.shared.follow_cursor),
                 look_transition: Some(settings.shared.look_transition),
+                window_offset_enabled: None,
+                window_offset_y: None,
+                window_offset_z: None,
                 lighting_technology: None,
                 lighting_settings: None,
                 wander_mode: None,
@@ -416,11 +421,19 @@ fn configuration(store: &Store) -> Result<Configuration> {
     Ok(state)
 }
 
+pub(crate) fn environment(store: &Store) -> Result<crate::management::EnvironmentSettings> {
+    Ok(configuration(store)?.environment)
+}
+
 fn validate_shared(next: &SharedSettings, previous: &SharedSettings, store: &Store) -> Result<()> {
     ensure!(
         (25..=200).contains(&next.size)
             && (1..=2000).contains(&next.roaming_speed)
             && (0.2..=3.0).contains(&next.look_transition)
+            && next.window_offset_y.is_finite()
+            && (-10.0..=10.0).contains(&next.window_offset_y)
+            && next.window_offset_z.is_finite()
+            && (-10.0..=10.0).contains(&next.window_offset_z)
             && next.drag_gravity.is_finite()
             && (0.0..=3.0).contains(&next.drag_gravity),
         "Behavior settings are outside the supported range"
@@ -685,6 +698,7 @@ pub(crate) fn run() -> Result<()> {
             motion_names: state.motion_names(),
             companions: state.companions,
             defaults: state.defaults,
+            environment: state.environment,
             wander_area: state.wander_area,
             pause_processes: state.pause_processes,
             dance: store.get::<DancePlayback>(DANCE_PLAYBACK)?,
@@ -895,6 +909,13 @@ pub(crate) fn run() -> Result<()> {
                     state.pause_processes = normalized;
                 }
                 Request::SetDefaults { defaults } => state.defaults = defaults,
+                Request::SetEnvironment { environment } => state.environment = environment,
+                Request::ReleaseWindow { id } => {
+                    let character = state.companions.iter_mut().find(|item| item.id == id)
+                        .context("Character no longer exists")?;
+                    character.taskbar_placement = None;
+                    character.position_revision = character.position_revision.wrapping_add(1);
+                }
                 Request::ResetDefaults => {
                     let previous = &state.defaults;
                     state.defaults = SharedSettings {
@@ -1076,6 +1097,7 @@ pub(crate) fn run() -> Result<()> {
         motion_names: state.motion_names(),
         companions: state.companions,
         defaults: state.defaults,
+        environment: state.environment,
         wander_area: state.wander_area,
         pause_processes: state.pause_processes,
         dance,

@@ -85,6 +85,7 @@ public:
     Q_INVOKABLE void addEmoteClip(const QString &clipPath, const QString &label = QString());
     Q_INVOKABLE void removeCharacter(const QString &id);
     Q_INVOKABLE void resetCharacterPosition(const QString &id);
+    Q_INVOKABLE void releaseCharacterWindow(const QString &id);
     Q_INVOKABLE void resetCharacterToDefaults(const QString &id);
     Q_INVOKABLE void loadRigTree(const QString &id);
 
