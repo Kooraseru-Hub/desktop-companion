@@ -6,8 +6,10 @@
 #include <QColorDialog>
 #include <QDesktopServices>
 #include <QDir>
+#include <QDirIterator>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFont>
 #include <QFormLayout>
 #include <QFrame>
 #include <QGroupBox>
@@ -975,8 +977,24 @@ QWidget *MainWindow::buildCharacterDetailPage()
     auto *root = new QVBoxLayout(page);
     root->setContentsMargins(12, 12, 12, 12);
 
-    m_charTabs = new QTabWidget(page);
-    root->addWidget(m_charTabs);
+    auto *configurationRow = new QHBoxLayout();
+    configurationRow->setSpacing(10);
+    m_charNavigation = new QTreeWidget(page);
+    m_charNavigation->setHeaderHidden(true);
+    m_charNavigation->setRootIsDecorated(true);
+    m_charNavigation->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_charNavigation->setIndentation(16);
+    m_charNavigation->setMinimumWidth(142);
+    m_charNavigation->setMaximumWidth(190);
+    m_charContentStack = new QStackedWidget(page);
+    configurationRow->addWidget(m_charNavigation);
+    configurationRow->addWidget(m_charContentStack, 1);
+    root->addLayout(configurationRow, 1);
+
+    const auto addNavigationPage = [this](QTreeWidgetItem *item, QWidget *content) {
+        const int index = m_charContentStack->addWidget(content);
+        item->setData(0, Qt::UserRole, index);
+    };
 
     m_resetDefaultsFactoryBtn = new QPushButton(
         LucideIcon::icon(QStringLiteral("rotate-ccw"), palette(), 16),
@@ -995,12 +1013,21 @@ QWidget *MainWindow::buildCharacterDetailPage()
 
     // 1. Behavior tab
     {
-        auto *scroll = makeVerticalScroll(m_charTabs);
+        auto *scroll = makeVerticalScroll(m_charContentStack);
         auto *w = new QWidget(scroll);
         auto *behaviorLayout = new QVBoxLayout(w);
         behaviorLayout->setContentsMargins(12, 12, 12, 12);
         behaviorLayout->setSpacing(12);
 
+        auto *motionPage = new QWidget(m_charContentStack);
+        auto *motionLayout = new QVBoxLayout(motionPage);
+        motionLayout->setContentsMargins(8, 8, 8, 8);
+        auto *appearancePage = new QWidget(m_charContentStack);
+        auto *appearanceLayout = new QVBoxLayout(appearancePage);
+        appearanceLayout->setContentsMargins(8, 8, 8, 8);
+        auto *attachmentPage = new QWidget(m_charContentStack);
+        auto *attachmentLayout = new QVBoxLayout(attachmentPage);
+        attachmentLayout->setContentsMargins(8, 8, 8, 8);
         auto *form = new QFormLayout();
         form->setContentsMargins(0, 0, 0, 0);
 
@@ -1091,14 +1118,26 @@ QWidget *MainWindow::buildCharacterDetailPage()
         form->addRow(QStringLiteral("Size:"), m_charSizeSpin);
         form->addRow(QStringLiteral("Behavior preset:"), m_charPresetCombo);
         form->addRow(QStringLiteral("While hovering:"), m_charHoverCombo);
-        form->addRow(QString(), m_charFollowCursorCheck);
-        form->addRow(QStringLiteral("Look transition:"), m_charLookTransitionSpin);
-        form->addRow(QStringLiteral("Lighting:"), lightingRow);
-        form->addRow(QString(), m_charWalkAroundCheck);
-        form->addRow(QStringLiteral("Travel speed:"), m_charTravelSpeedSpin);
         behaviorLayout->addLayout(form);
+        behaviorLayout->addStretch(1);
 
-        auto *windowGroup = new QGroupBox(QStringLiteral("Window"), w);
+        auto *motionForm = new QFormLayout();
+        motionForm->addRow(QString(), m_charWalkAroundCheck);
+        motionForm->addRow(QStringLiteral("Travel speed:"), m_charTravelSpeedSpin);
+        motionLayout->addLayout(motionForm);
+        motionLayout->addStretch(1);
+
+        auto *appearanceForm = new QFormLayout();
+        appearanceForm->addRow(QStringLiteral("Lighting:"), lightingRow);
+        appearanceLayout->addLayout(appearanceForm);
+        appearanceLayout->addStretch(1);
+
+        auto *lookForm = new QFormLayout();
+        lookForm->addRow(QString(), m_charFollowCursorCheck);
+        lookForm->addRow(QStringLiteral("Look transition:"), m_charLookTransitionSpin);
+        appearanceLayout->insertLayout(0, lookForm);
+
+        auto *windowGroup = new QGroupBox(w);
         auto *windowForm = new QFormLayout(windowGroup);
         auto *followRow = new QWidget(windowGroup);
         auto *followLayout = new QHBoxLayout(followRow);
@@ -1111,10 +1150,10 @@ QWidget *MainWindow::buildCharacterDetailPage()
         });
         followLayout->addWidget(m_charWindowFollowStatus, 1);
         followLayout->addWidget(m_charWindowReleaseBtn);
-        windowForm->addRow(QStringLiteral("Window attachment:"), followRow);
+        windowForm->addRow(QStringLiteral("Attachment:"), followRow);
 
-        m_charWindowOffsetCheck = new QCheckBox(QStringLiteral("Apply offsets while following a window"), windowGroup);
-        m_charWindowOffsetCheck->setToolTip(QStringLiteral("Offsets use the model-space units used by animation positioning. They affect Y (up/down) and Z (depth) only while attached to an application window."));
+        m_charWindowOffsetCheck = new QCheckBox(QStringLiteral("Apply pose offsets"), windowGroup);
+        m_charWindowOffsetCheck->setToolTip(QStringLiteral("Apply Y and Z model-space offsets to supported sitting and lying poses, including window and taskbar placement."));
         connect(m_charWindowOffsetCheck, &QCheckBox::toggled, this, [this](bool enabled) {
             m_charWindowOffsetYSpin->setEnabled(enabled);
             m_charWindowOffsetZSpin->setEnabled(enabled);
@@ -1141,84 +1180,117 @@ QWidget *MainWindow::buildCharacterDetailPage()
             if (!m_updatingUi) applyCharacterOrDefaultPatch({{QStringLiteral("windowOffsetY"), value}});
         });
         connect(m_charWindowOffsetZSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double value) {
-            if (!m_updatingUi) applyCharacterOrDefaultPatch({{QStringLiteral("windowOffsetZ"), value}});
+            if (!m_updatingUi) {
+                const auto key = m_bridge->renderMode() == QStringLiteral("sharedWorld")
+                    ? QStringLiteral("windowPaneDepth") : QStringLiteral("windowOffsetZ");
+                applyCharacterOrDefaultPatch({{key, value}});
+            }
         });
-        windowForm->addRow(QStringLiteral("Window offset (model units):"), offsetRow);
-        behaviorLayout->addWidget(windowGroup);
-        behaviorLayout->addStretch(1);
+        windowForm->addRow(QStringLiteral("Attachment offsets (model units)"), offsetRow);
+        attachmentLayout->addWidget(windowGroup);
+        attachmentLayout->addStretch(1);
 
         scroll->setWidget(w);
-        m_charTabs->addTab(scroll, QStringLiteral("Behavior"));
+        m_behaviorNavigationItem = new QTreeWidgetItem(m_charNavigation, {QStringLiteral("Behavior")});
+        m_behaviorNavigationItem->setFlags(m_behaviorNavigationItem->flags() & ~Qt::ItemIsSelectable);
+        m_behaviorNavigationItem->setExpanded(true);
+        m_generalNavigationItem = new QTreeWidgetItem(m_behaviorNavigationItem, {QStringLiteral("General")});
+        auto *motionNavigationItem = new QTreeWidgetItem(m_behaviorNavigationItem, {QStringLiteral("Motion")});
+        auto *appearanceNavigationItem = new QTreeWidgetItem(m_behaviorNavigationItem, {QStringLiteral("Appearance")});
+        auto *windowNavigationItem = new QTreeWidgetItem(m_behaviorNavigationItem, {QStringLiteral("Pose & Offsets")});
+        auto *ikNavigationItem = new QTreeWidgetItem(m_behaviorNavigationItem, {QStringLiteral("IK")});
+        auto *ikPage = new QWidget(m_charContentStack);
+        auto *ikLayout = new QVBoxLayout(ikPage);
+        m_behaviorIkLayout = ikLayout;
+        ikLayout->setContentsMargins(8, 8, 8, 8);
+        ikLayout->addStretch(1);
+        addNavigationPage(ikNavigationItem, ikPage);
+        addNavigationPage(m_generalNavigationItem, scroll);
+        addNavigationPage(motionNavigationItem, motionPage);
+        addNavigationPage(appearanceNavigationItem, appearancePage);
+        addNavigationPage(windowNavigationItem, attachmentPage);
     }
 
     // 2. Animations tab
     {
-        auto *w = new QWidget(m_charTabs);
+        auto *w = new QWidget(m_charContentStack);
         auto *v = new QVBoxLayout(w);
         v->setContentsMargins(12, 12, 12, 12);
         v->setSpacing(8);
 
-        m_charAnimCategoryCombo = new QComboBox(w);
-        m_charAnimCategoryCombo->addItem(QStringLiteral("Idle"), QStringLiteral("idlePlaylist"));
-        m_charAnimCategoryCombo->addItem(QStringLiteral("Walk"), QStringLiteral("walkPlaylist"));
-        m_charAnimCategoryCombo->addItem(QStringLiteral("Taskbar"), QStringLiteral("taskbarPlaylist"));
-        connect(m_charAnimCategoryCombo, &QComboBox::activated, this, &MainWindow::syncCharacterDetailFromBridge);
-
-        m_charAnimList = new QListWidget(w);
-        auto *weightRow = new QHBoxLayout();
-        weightRow->addWidget(new QLabel(QStringLiteral("Selected motion weight:"), w));
-        m_charAnimWeightSpin = new QSpinBox(w);
-        m_charAnimWeightSpin->setRange(1, 100);
-        m_charAnimWeightSpin->setToolTip(QStringLiteral("Relative chance when this playlist selects a motion (1–100)."));
-        m_charAnimWeightSpin->setEnabled(false);
-        weightRow->addWidget(m_charAnimWeightSpin);
-        weightRow->addStretch(1);
-        connect(m_charAnimList, &QListWidget::currentRowChanged, this, [this](int row) {
-            const QString catKey = m_charAnimCategoryCombo->currentData().toString();
-            const QVariantMap source = m_editingDefaults
-                ? m_bridge->defaults()
-                : currentCharacter().value(QStringLiteral("settings")).toMap();
-            const QVariantMap playlist = source.value(catKey).toMap();
-            const QVariantList weights = playlist.value(QStringLiteral("weights")).toList();
-            m_charAnimWeightSpin->setEnabled(row >= 0);
-            if (row >= 0)
-                m_charAnimWeightSpin->setValue(row < weights.size() ? weights.at(row).toInt() : 1);
-            const QStringList clips = playlist.value(QStringLiteral("clips")).toStringList();
-            const bool required = catKey == QStringLiteral("idlePlaylist")
-                || catKey == QStringLiteral("walkPlaylist");
-            const bool canRemove = row >= 0 && (!required || clips.size() > 1);
-            m_removeAnimBtn->setEnabled(canRemove);
-            m_removeAnimBtn->setToolTip(canRemove
-                ? QStringLiteral("Remove selected animation")
-                : QStringLiteral("Idle and Walk must each keep at least one animation"));
+        m_charAnimCategoryCombo = new QTabWidget(w);
+        const QStringList playlistLabels{QStringLiteral("Idle"), QStringLiteral("Walk"), QStringLiteral("Sit"), QStringLiteral("Lay")};
+        for (const QString &label : playlistLabels) {
+            auto *playlistPage = new QWidget(m_charAnimCategoryCombo);
+            auto *playlistLayout = new QVBoxLayout(playlistPage);
+            playlistLayout->setContentsMargins(4, 4, 4, 4);
+            m_charAnimCategoryCombo->addTab(playlistPage, label);
+        }
+        m_charAnimList = new QListWidget(m_charAnimCategoryCombo->widget(0));
+        qobject_cast<QVBoxLayout *>(m_charAnimCategoryCombo->widget(0)->layout())->addWidget(m_charAnimList);
+        connect(m_charAnimCategoryCombo, &QTabWidget::currentChanged, this, [this](int index) {
+            if (index < 0) return;
+            auto *page = m_charAnimCategoryCombo->widget(index);
+            m_charAnimList->setParent(page);
+            qobject_cast<QVBoxLayout *>(page->layout())->addWidget(m_charAnimList);
+            syncCharacterDetailFromBridge();
         });
-        connect(m_charAnimWeightSpin, &QSpinBox::editingFinished, this, [this] {
-            if (m_updatingUi || m_charAnimList->currentRow() < 0)
-                return;
-            const QString catKey = m_charAnimCategoryCombo->currentData().toString();
-            const QVariantMap source = m_editingDefaults
-                ? m_bridge->defaults()
+        m_animationSearch = new QLineEdit(w);
+        m_animationSearch->setPlaceholderText(QStringLiteral("Search animations…"));
+        connect(m_animationSearch, &QLineEdit::textChanged, this, [this](const QString &query) {
+            const QString needle = query.trimmed();
+            for (int i = 0; i < m_charAnimList->count(); ++i) {
+                auto *item = m_charAnimList->item(i);
+                item->setHidden(!needle.isEmpty()
+                    && !item->text().contains(needle, Qt::CaseInsensitive)
+                    && !item->toolTip().contains(needle, Qt::CaseInsensitive));
+            }
+        });
+        connect(m_charAnimList, &QListWidget::itemChanged, this, [this](QListWidgetItem *item) {
+            const QString catKey = QStringList{QStringLiteral("idlePlaylist"), QStringLiteral("walkPlaylist"), QStringLiteral("sitPlaylist"), QStringLiteral("layPlaylist")}.value(m_charAnimCategoryCombo->currentIndex());
+            const QVariantMap source = m_editingDefaults ? m_bridge->defaults()
                 : currentCharacter().value(QStringLiteral("settings")).toMap();
             QVariantMap playlist = source.value(catKey).toMap();
-            const QStringList clips = playlist.value(QStringLiteral("clips")).toStringList();
-            const int row = m_charAnimList->currentRow();
-            if (row >= clips.size())
-                return;
+            QStringList clips = playlist.value(QStringLiteral("clips")).toStringList();
             QVariantList weights = playlist.value(QStringLiteral("weights")).toList();
-            while (weights.size() < clips.size())
-                weights.append(1);
-            while (weights.size() > clips.size())
-                weights.removeLast();
-            for (QVariant &weight : weights) {
-                const int value = weight.toInt();
-                if (value < 1 || value > 100)
-                    weight = 1;
-            }
-            weights[row] = m_charAnimWeightSpin->value();
+            QStringList names = playlist.value(QStringLiteral("names")).toStringList();
+            const QString path = item->data(Qt::UserRole).toString();
+            const int oldIndex = clips.indexOf(path);
+            if (item->checkState() == Qt::Checked && oldIndex < 0) {
+                clips.append(path); weights.append(1); names.append(QString());
+            } else if (item->checkState() != Qt::Checked && oldIndex >= 0) {
+                if ((catKey == QStringLiteral("idlePlaylist") || catKey == QStringLiteral("walkPlaylist")) && clips.size() == 1) {
+                    const QSignalBlocker blocker(m_charAnimList);
+                    item->setCheckState(Qt::Checked);
+                    return;
+                }
+                clips.removeAt(oldIndex);
+                if (oldIndex < weights.size()) weights.removeAt(oldIndex);
+                if (oldIndex < names.size()) names.removeAt(oldIndex);
+            } else return;
+            playlist[QStringLiteral("clips")] = clips;
             playlist[QStringLiteral("weights")] = weights;
+            playlist[QStringLiteral("names")] = names;
             applyCharacterOrDefaultPatch({{catKey, playlist}});
         });
-
+        connect(m_charAnimList, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
+            const QString catKey = QStringList{QStringLiteral("idlePlaylist"), QStringLiteral("walkPlaylist"), QStringLiteral("sitPlaylist"), QStringLiteral("layPlaylist")}.value(m_charAnimCategoryCombo->currentIndex());
+            const QVariantMap source = m_editingDefaults ? m_bridge->defaults()
+                : currentCharacter().value(QStringLiteral("settings")).toMap();
+            QVariantMap playlist = source.value(catKey).toMap();
+            QStringList names = playlist.value(QStringLiteral("names")).toStringList();
+            const int row = playlist.value(QStringLiteral("clips")).toStringList().indexOf(item->data(Qt::UserRole).toString());
+            if (row < 0) return;
+            while (names.size() < playlist.value(QStringLiteral("clips")).toStringList().size()) names.append(QString());
+            const QString name = QInputDialog::getText(this, QStringLiteral("Animation name"),
+                QStringLiteral("Display name:"), QLineEdit::Normal, item->text());
+            if (name.trimmed().isEmpty()) return;
+            names[row] = name.trimmed();
+            playlist[QStringLiteral("names")] = names;
+            if (auto *rowWidget = m_charAnimList->itemWidget(item))
+                if (auto *nameLabel = rowWidget->findChild<QLabel *>()) nameLabel->setText(name.trimmed());
+            applyCharacterOrDefaultPatch({{catKey, playlist}});
+        });
         auto *animActionsRow = new QHBoxLayout();
         auto *addAnimBtn = new QPushButton(LucideIcon::icon(QStringLiteral("plus"), palette(), 16),
                                            QStringLiteral("Add Animation…"), w);
@@ -1231,86 +1303,46 @@ QWidget *MainWindow::buildCharacterDetailPage()
             if (files.isEmpty())
                 return;
 
-            const QString catKey = m_charAnimCategoryCombo->currentData().toString();
+            const QString catKey = QStringList{QStringLiteral("idlePlaylist"), QStringLiteral("walkPlaylist"), QStringLiteral("sitPlaylist"), QStringLiteral("layPlaylist")}.value(m_charAnimCategoryCombo->currentIndex());
             const QVariantMap source = m_editingDefaults
                 ? m_bridge->defaults()
                 : currentCharacter().value(QStringLiteral("settings")).toMap();
             QVariantMap playlist = source.value(catKey).toMap();
             QStringList clips = playlist.value(QStringLiteral("clips")).toStringList();
+            QStringList names = playlist.value(QStringLiteral("names")).toStringList();
             QVariantList weights = playlist.value(QStringLiteral("weights")).toList();
             for (const QString &f : files) {
-                if (!clips.contains(f))
+                if (!clips.contains(f)) {
                     clips.append(f);
-            }
-            if (!weights.isEmpty()) {
-                while (weights.size() < clips.size())
-                    weights.append(1);
-                while (weights.size() > clips.size())
-                    weights.removeLast();
-                for (QVariant &weight : weights) {
-                    const int value = weight.toInt();
-                    if (value < 1 || value > 100)
-                        weight = 1;
+                    names.append(QString());
                 }
-                playlist[QStringLiteral("weights")] = weights;
             }
+            while (weights.size() < clips.size()) weights.append(1);
+            while (weights.size() > clips.size()) weights.removeLast();
+            for (QVariant &weight : weights) {
+                const int value = weight.toInt();
+                if (value < 1 || value > 100) weight = 1;
+            }
+            playlist[QStringLiteral("weights")] = weights;
             playlist[QStringLiteral("clips")] = clips;
+            while (names.size() < clips.size()) names.append(QString());
+            playlist[QStringLiteral("names")] = names;
             applyCharacterOrDefaultPatch({{catKey, playlist}});
-        });
-
-        m_removeAnimBtn = new QPushButton(LucideIcon::icon(QStringLiteral("trash-2"), palette(), 16),
-                                          QString(), w);
-        m_removeAnimBtn->setFixedSize(30, 30);
-        m_removeAnimBtn->setIconSize(QSize(16, 16));
-        m_removeAnimBtn->setToolTip(QStringLiteral("Remove selected animation"));
-        m_removeAnimBtn->setEnabled(false);
-        connect(m_removeAnimBtn, &QPushButton::clicked, this, [this] {
-            const int row = m_charAnimList->currentRow();
-            if (row < 0)
-                return;
-            const QString catKey = m_charAnimCategoryCombo->currentData().toString();
-            const QVariantMap source = m_editingDefaults
-                ? m_bridge->defaults()
-                : currentCharacter().value(QStringLiteral("settings")).toMap();
-            QVariantMap playlist = source.value(catKey).toMap();
-            QStringList clips = playlist.value(QStringLiteral("clips")).toStringList();
-            if (row < clips.size()) {
-                clips.removeAt(row);
-                QVariantList weights = playlist.value(QStringLiteral("weights")).toList();
-                if (!weights.isEmpty()) {
-                    if (row < weights.size())
-                        weights.removeAt(row);
-                    while (weights.size() < clips.size())
-                        weights.append(1);
-                    while (weights.size() > clips.size())
-                        weights.removeLast();
-                    for (QVariant &weight : weights) {
-                        const int value = weight.toInt();
-                        if (value < 1 || value > 100)
-                            weight = 1;
-                    }
-                    playlist[QStringLiteral("weights")] = weights;
-                }
-                playlist[QStringLiteral("clips")] = clips;
-                applyCharacterOrDefaultPatch({{catKey, playlist}});
-            }
         });
 
         animActionsRow->addStretch(1);
         animActionsRow->addWidget(addAnimBtn);
-        animActionsRow->addWidget(m_removeAnimBtn);
 
-        v->addWidget(m_charAnimCategoryCombo);
-        v->addWidget(m_charAnimList, 1);
-        v->addLayout(weightRow);
+        v->addWidget(m_animationSearch);
+        v->addWidget(m_charAnimCategoryCombo, 1);
         v->addLayout(animActionsRow);
 
-        m_charTabs->addTab(w, QStringLiteral("Animations"));
+        addNavigationPage(new QTreeWidgetItem(m_charNavigation, {QStringLiteral("Animations")}), w);
     }
 
     // 3. Rig tab: source hierarchy, semantic mapping labels, and viewport overlays.
     {
-        auto *scroll = makeVerticalScroll(m_charTabs);
+        auto *scroll = makeVerticalScroll(m_charContentStack);
         auto *w = new QWidget(scroll);
         m_rigPage = scroll;
         auto *v = new QVBoxLayout(w);
@@ -1478,7 +1510,10 @@ QWidget *MainWindow::buildCharacterDetailPage()
         m_rigStatusLabel->hide();
         v->addWidget(m_rigStatusLabel);
 
-        auto *groupsBox = new QGroupBox(QStringLiteral("Bone groups"), w);
+        auto *boneGroupsPage = new QWidget(m_charContentStack);
+        auto *boneGroupsLayout = new QVBoxLayout(boneGroupsPage);
+        boneGroupsLayout->setContentsMargins(12, 12, 12, 12);
+        auto *groupsBox = new QGroupBox(boneGroupsPage);
         auto *groupsLayout = new QVBoxLayout(groupsBox);
         auto *groupRow = new QHBoxLayout();
         m_boneGroupCombo = new QComboBox(groupsBox);
@@ -1505,7 +1540,8 @@ QWidget *MainWindow::buildCharacterDetailPage()
         m_boneGroupInfo = new QLabel(groupsBox);
         m_boneGroupInfo->setWordWrap(true);
         groupsLayout->addWidget(m_boneGroupInfo);
-        v->addWidget(groupsBox);
+        boneGroupsLayout->addWidget(groupsBox);
+        boneGroupsLayout->addStretch(1);
         auto *resetRigBtn = new QPushButton(QStringLiteral("Reset Rig"), w);
         resetRigBtn->setObjectName(QStringLiteral("resetCharacterRig"));
         resetRigBtn->setToolTip(QStringLiteral("Restore automatic mappings and clear custom bone organization"));
@@ -1730,12 +1766,18 @@ QWidget *MainWindow::buildCharacterDetailPage()
         connect(removeMembers, &QPushButton::clicked, this, [changeMembership] { changeMembership(false); });
 
         scroll->setWidget(w);
-        m_charTabs->addTab(scroll, QStringLiteral("Rig"));
+        m_rigNavigationItem = new QTreeWidgetItem(m_charNavigation, {QStringLiteral("Rig")});
+        m_rigNavigationItem->setFlags(m_rigNavigationItem->flags() & ~Qt::ItemIsSelectable);
+        m_rigNavigationItem->setExpanded(true);
+        auto *mappingNavigationItem = new QTreeWidgetItem(m_rigNavigationItem, {QStringLiteral("Mapping")});
+        auto *groupsNavigationItem = new QTreeWidgetItem(m_rigNavigationItem, {QStringLiteral("Bone Groups")});
+        addNavigationPage(mappingNavigationItem, scroll);
+        addNavigationPage(groupsNavigationItem, boneGroupsPage);
     }
 
     // 4. Physics settings and collision relationships for Rig bone groups.
     {
-        auto *scroll = makeVerticalScroll(m_charTabs);
+        auto *scroll = makeVerticalScroll(m_charContentStack);
         auto *w = new QWidget(scroll);
         auto *v = new QVBoxLayout(w);
         v->setContentsMargins(12, 12, 12, 12);
@@ -1758,7 +1800,7 @@ QWidget *MainWindow::buildCharacterDetailPage()
             if (!m_updatingUi)
                 applyCharacterOrDefaultPatch({{QStringLiteral("footIk"), val}});
         });
-        form->addRow(QStringLiteral("Legs:"), m_charFootIkCheck);
+        m_behaviorIkLayout->insertWidget(0, m_charFootIkCheck);
         v->addLayout(form);
 
         m_modelPhysicsControls = new QWidget(w);
@@ -1847,7 +1889,10 @@ QWidget *MainWindow::buildCharacterDetailPage()
         connect(m_springGravitySpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [updateSpringGroup](double) { updateSpringGroup(); });
         connect(m_springCollisionScale, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [updateSpringGroup](double) { updateSpringGroup(); });
 
-        auto *collisionBox = new QGroupBox(QStringLiteral("Collision relationships"), w);
+        auto *collisionsPage = new QWidget(m_charContentStack);
+        auto *collisionsLayout = new QVBoxLayout(collisionsPage);
+        collisionsLayout->setContentsMargins(12, 12, 12, 12);
+        auto *collisionBox = new QGroupBox(collisionsPage);
         auto *collisionLayout = new QVBoxLayout(collisionBox);
         auto *collisionHelp = new QLabel(QStringLiteral("Advanced collision relationships are preserved independently of bone organization. Shapes approximate the body and clothing."), collisionBox);
         collisionHelp->setWordWrap(true);
@@ -1858,7 +1903,8 @@ QWidget *MainWindow::buildCharacterDetailPage()
         m_collisionMatrix->setSelectionMode(QAbstractItemView::NoSelection);
         m_collisionMatrix->setEditTriggers(QAbstractItemView::NoEditTriggers);
         collisionLayout->addWidget(m_collisionMatrix);
-        modelPhysicsLayout->addWidget(collisionBox, 1);
+        collisionsLayout->addWidget(collisionBox);
+        collisionsLayout->addStretch(1);
         collisionBox->setVisible(false);
         connect(physicsMode, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [physicsMode, collisionBox](int) {
             collisionBox->setVisible(physicsMode->currentData().toString() == QStringLiteral("advanced"));
@@ -1906,18 +1952,34 @@ QWidget *MainWindow::buildCharacterDetailPage()
         v->addWidget(m_modelPhysicsControls);
         v->addStretch();
         scroll->setWidget(w);
-        m_charTabs->addTab(scroll, QStringLiteral("Physics"));
+        auto *physicsNavigationItem = new QTreeWidgetItem(m_charNavigation, {QStringLiteral("Physics")});
+        physicsNavigationItem->setFlags(physicsNavigationItem->flags() & ~Qt::ItemIsSelectable);
+        physicsNavigationItem->setExpanded(true);
+        auto *dynamicsNavigationItem = new QTreeWidgetItem(physicsNavigationItem, {QStringLiteral("Dynamics")});
+        m_physicsCollisionNavigationItem = new QTreeWidgetItem(physicsNavigationItem, {QStringLiteral("Collisions")});
+        addNavigationPage(dynamicsNavigationItem, scroll);
+        addNavigationPage(m_physicsCollisionNavigationItem, collisionsPage);
     }
 
     // 5. Debug tab
     {
-        auto *w = new QWidget(m_charTabs);
+        auto *w = new QWidget(m_charContentStack);
         m_debugTab = w;
         auto *v = new QVBoxLayout(w);
         v->setContentsMargins(12, 12, 12, 12);
 
-        m_charDebugIkCheck = new QCheckBox(QStringLiteral("Foot IK joints and targets"), w);
-        m_charDebugGazeCheck = new QCheckBox(QStringLiteral("Gaze target and direction"), w);
+        auto *debugIkPage = new QWidget(m_charContentStack);
+        auto *debugIkLayout = new QVBoxLayout(debugIkPage);
+        debugIkLayout->setContentsMargins(12, 12, 12, 12);
+        m_charDebugIkCheck = new QCheckBox(QStringLiteral("Show IK joints and targets"), debugIkPage);
+        debugIkLayout->addWidget(m_charDebugIkCheck);
+        debugIkLayout->addStretch(1);
+        auto *debugGazePage = new QWidget(m_charContentStack);
+        auto *debugGazeLayout = new QVBoxLayout(debugGazePage);
+        debugGazeLayout->setContentsMargins(12, 12, 12, 12);
+        m_charDebugGazeCheck = new QCheckBox(QStringLiteral("Show gaze target and direction"), debugGazePage);
+        debugGazeLayout->addWidget(m_charDebugGazeCheck);
+        debugGazeLayout->addStretch(1);
 
         connect(m_charDebugIkCheck, &QCheckBox::toggled, this, [this](bool val) {
             if (!m_updatingUi)
@@ -1928,15 +1990,18 @@ QWidget *MainWindow::buildCharacterDetailPage()
                 applyCharacterOrDefaultPatch({{QStringLiteral("debugGaze"), val}});
         });
 
-        v->addWidget(m_charDebugIkCheck);
-        v->addWidget(m_charDebugGazeCheck);
-        v->addStretch(1);
-        m_charTabs->addTab(w, QStringLiteral("Debug"));
+        m_debugNavigationItem = new QTreeWidgetItem(m_charNavigation, {QStringLiteral("Debug")});
+        m_debugNavigationItem->setFlags(m_debugNavigationItem->flags() & ~Qt::ItemIsSelectable);
+        auto *debugIkNavigationItem = new QTreeWidgetItem(m_debugNavigationItem, {QStringLiteral("IK")});
+        auto *debugGazeNavigationItem = new QTreeWidgetItem(m_debugNavigationItem, {QStringLiteral("Gaze")});
+        m_debugNavigationItem->setExpanded(true);
+        addNavigationPage(debugIkNavigationItem, debugIkPage);
+        addNavigationPage(debugGazeNavigationItem, debugGazePage);
     }
 
     // 6. Details tab
     {
-        auto *w = new QWidget(m_charTabs);
+        auto *w = new QWidget(m_charContentStack);
         m_detailsTab = w;
         auto *form = new QFormLayout(w);
         form->setContentsMargins(12, 12, 12, 12);
@@ -2013,13 +2078,35 @@ QWidget *MainWindow::buildCharacterDetailPage()
         form->addRow(QString(), actionsRow);
         form->addRow(syncBox);
 
-        m_charTabs->addTab(w, QStringLiteral("Details"));
+        m_detailsNavigationItem = new QTreeWidgetItem(m_charNavigation, {QStringLiteral("Character")});
+        addNavigationPage(m_detailsNavigationItem, w);
     }
 
-    connect(m_charTabs, &QTabWidget::currentChanged, this, [this](int index) {
-        if (index != m_charTabs->indexOf(m_rigPage))
+    connect(m_charNavigation, &QTreeWidget::currentItemChanged, this,
+            [this](QTreeWidgetItem *current, QTreeWidgetItem *) {
+        if (!current) return;
+        if (current == m_behaviorNavigationItem) {
+            m_charNavigation->setCurrentItem(m_generalNavigationItem);
+            return;
+        }
+        if (current == m_debugNavigationItem) {
+            m_charNavigation->setCurrentItem(m_debugNavigationItem->child(0));
+            return;
+        }
+        if (current == m_rigNavigationItem) {
+            m_charNavigation->setCurrentItem(m_rigNavigationItem->child(0));
+            return;
+        }
+        if (current->text(0) == QStringLiteral("Physics") && current->childCount() > 0) {
+            m_charNavigation->setCurrentItem(current->child(0));
+            return;
+        }
+        if (!current->data(0, Qt::UserRole).isValid()) return;
+        m_charContentStack->setCurrentIndex(current->data(0, Qt::UserRole).toInt());
+        if (current->parent() != m_rigNavigationItem)
             clearRigSelection();
     });
+    m_charNavigation->setCurrentItem(m_generalNavigationItem);
 
     return page;
 }
@@ -2441,12 +2528,14 @@ void MainWindow::openCharacterDetail(const QString &characterId)
     m_selectedCharacterId = characterId;
     m_rigSelectionIds.clear();
     m_renderedRigTree.clear();
-    m_charTabs->setTabVisible(m_charTabs->indexOf(m_rigPage), true);
+    m_rigNavigationItem->setHidden(false);
+    m_physicsCollisionNavigationItem->setHidden(false);
     m_modelPhysicsControls->setVisible(true);
-    m_charTabs->setTabVisible(m_charTabs->indexOf(m_debugTab), true);
-    m_charTabs->setTabVisible(m_charTabs->indexOf(m_detailsTab), true);
+    m_debugNavigationItem->setHidden(false);
+    m_detailsNavigationItem->setHidden(false);
     if (m_resetDefaultsFactoryBtn)
         m_resetDefaultsFactoryBtn->setVisible(false);
+    m_charNavigation->setCurrentItem(m_generalNavigationItem);
     m_bridge->loadRigTree(characterId);
     syncCharacterDetailFromBridge();
     navigateTo(Page_CharacterDetail);
@@ -2459,12 +2548,14 @@ void MainWindow::openDefaultCharacter()
     m_rigSelectionIds.clear();
     m_renderedRigTree.clear();
     m_bridge->loadRigTree(QString());
-    m_charTabs->setTabVisible(m_charTabs->indexOf(m_rigPage), false);
+    m_rigNavigationItem->setHidden(true);
+    m_physicsCollisionNavigationItem->setHidden(true);
     m_modelPhysicsControls->setVisible(false);
-    m_charTabs->setTabVisible(m_charTabs->indexOf(m_debugTab), false);
-    m_charTabs->setTabVisible(m_charTabs->indexOf(m_detailsTab), false);
+    m_debugNavigationItem->setHidden(true);
+    m_detailsNavigationItem->setHidden(true);
     if (m_resetDefaultsFactoryBtn)
         m_resetDefaultsFactoryBtn->setVisible(true);
+    m_charNavigation->setCurrentItem(m_generalNavigationItem);
     syncCharacterDetailFromBridge();
     navigateTo(Page_CharacterDetail);
 }
@@ -2871,12 +2962,20 @@ void MainWindow::syncCharacterDetailFromBridge()
     const bool followsWindow = !taskbarPlacement.value(QStringLiteral("window")).toString().isEmpty();
     m_charWindowFollowStatus->setText(followsWindow
         ? QStringLiteral("Following a window")
-        : (taskbarPlacement.isEmpty() ? QStringLiteral("Drag onto a window to follow it")
-                                      : QStringLiteral("Attached to the screen bottom")));
+        : !taskbarPlacement.value(QStringLiteral("panel")).toMap().isEmpty()
+            ? QStringLiteral("Following a panel")
+            : (taskbarPlacement.isEmpty() ? QStringLiteral("Drag onto a window or panel to follow it")
+                                          : QStringLiteral("Attached to the screen bottom")));
     m_charWindowReleaseBtn->setVisible(!m_editingDefaults && !taskbarPlacement.isEmpty());
     m_charWindowOffsetCheck->setChecked(s.value(QStringLiteral("windowOffsetEnabled"), false).toBool());
     m_charWindowOffsetYSpin->setValue(s.value(QStringLiteral("windowOffsetY"), 0.0).toDouble());
-    m_charWindowOffsetZSpin->setValue(s.value(QStringLiteral("windowOffsetZ"), 0.0).toDouble());
+    const bool hasDepthPane = m_bridge->renderMode() == QStringLiteral("sharedWorld");
+    const auto zKey = hasDepthPane ? QStringLiteral("windowPaneDepth") : QStringLiteral("windowOffsetZ");
+    m_charWindowOffsetZSpin->setValue(s.value(zKey, 0.0).toDouble());
+    m_charWindowOffsetZSpin->setToolTip(hasDepthPane
+        ? QStringLiteral("Pane depth. Positive values move the pane away from the camera.")
+        : QStringLiteral("Legacy foreground clipping offset."));
+
 
     const QString lightingTech = s.value(QStringLiteral("lightingTechnology"), QStringLiteral("auto")).toString();
     const int lightIdx = m_charLightingCombo->findData(lightingTech);
@@ -2885,14 +2984,102 @@ void MainWindow::syncCharacterDetailFromBridge()
         m_lightingSettingsBtn->setVisible(lightingTech != QStringLiteral("unlit"));
 
     // Animations playlist
-    const int selectedAnimationRow = m_charAnimList->currentRow();
+    const QString selectedAnimationPath = m_charAnimList->currentItem()
+        ? m_charAnimList->currentItem()->data(Qt::UserRole).toString() : QString();
     m_charAnimList->clear();
-    const QString catKey = m_charAnimCategoryCombo->currentData().toString();
-    const QStringList clips = s.value(catKey).toMap().value(QStringLiteral("clips")).toStringList();
-    for (const QString &clip : clips)
-        m_charAnimList->addItem(QFileInfo(clip).fileName().isEmpty() ? clip : QFileInfo(clip).fileName());
-    if (!clips.isEmpty())
-        m_charAnimList->setCurrentRow(qBound(0, selectedAnimationRow, clips.size() - 1));
+    const QString catKey = QStringList{QStringLiteral("idlePlaylist"), QStringLiteral("walkPlaylist"), QStringLiteral("sitPlaylist"), QStringLiteral("layPlaylist")}.value(m_charAnimCategoryCombo->currentIndex());
+    const QVariantMap playlist = s.value(catKey).toMap();
+    const QStringList clips = playlist.value(QStringLiteral("clips")).toStringList();
+    const QStringList names = playlist.value(QStringLiteral("names")).toStringList();
+    const QVariantList weights = playlist.value(QStringLiteral("weights")).toList();
+    QStringList assets = clips;
+    QStringList supportedExtensions;
+    for (const QVariant &providerValue : m_bridge->motionProviders()) {
+        for (const QVariant &extensionValue : providerValue.toMap().value(QStringLiteral("extensions")).toList()) {
+            QString extension = extensionValue.toString().toLower();
+            if (extension.startsWith(QStringLiteral("*."))) extension.remove(0, 2);
+            else if (extension.startsWith('.')) extension.remove(0, 1);
+            if (!extension.isEmpty() && !supportedExtensions.contains(extension)) supportedExtensions.append(extension);
+        }
+    }
+    if (supportedExtensions.isEmpty())
+        supportedExtensions = {QStringLiteral("vrma"), QStringLiteral("vmd"), QStringLiteral("anim"), QStringLiteral("dcmotion")};
+    if (!m_bridge->animationDirectory().isEmpty()) {
+        QDirIterator iterator(m_bridge->animationDirectory(), QDir::Files, QDirIterator::Subdirectories);
+        while (iterator.hasNext()) {
+            const QString path = iterator.next();
+            const QString extension = QFileInfo(path).suffix().toLower();
+            if (supportedExtensions.contains(extension)
+                && !assets.contains(path)) assets.append(path);
+        }
+    }
+    std::stable_sort(assets.begin(), assets.end(), [&clips](const QString &left, const QString &right) {
+        const bool leftActive = clips.contains(left);
+        const bool rightActive = clips.contains(right);
+        if (leftActive != rightActive) return leftActive;
+        return QString::compare(QFileInfo(left).completeBaseName(), QFileInfo(right).completeBaseName(), Qt::CaseInsensitive) < 0;
+    });
+    const QSignalBlocker listBlocker(m_charAnimList);
+    for (const QString &path : assets) {
+        const int playlistIndex = clips.indexOf(path);
+        const QString fallback = path == QStringLiteral("bundled:idle") ? QStringLiteral("Idle")
+            : path == QStringLiteral("bundled:walk") ? QStringLiteral("Walk") : QFileInfo(path).completeBaseName();
+        const QString displayName = playlistIndex >= 0 && playlistIndex < names.size() && !names.at(playlistIndex).trimmed().isEmpty()
+            ? names.at(playlistIndex) : fallback;
+        auto *item = new QListWidgetItem(displayName, m_charAnimList);
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(playlistIndex >= 0 ? Qt::Checked : Qt::Unchecked);
+        item->setToolTip(path);
+        item->setData(Qt::UserRole, path);
+        auto *rowWidget = new QWidget(m_charAnimList);
+        auto *rowLayout = new QHBoxLayout(rowWidget);
+        rowLayout->setContentsMargins(4, 1, 4, 1);
+        auto *nameLabel = new QLabel(displayName, rowWidget);
+        QFont animationFont = nameLabel->font();
+        animationFont.setWeight(QFont::Normal);
+        nameLabel->setFont(animationFont);
+        auto *weight = new QSpinBox(rowWidget);
+        auto *weightLabel = new QLabel(QStringLiteral("Weight"), rowWidget);
+        QFont weightFont = weightLabel->font();
+        weightFont.setWeight(QFont::Normal);
+        weightLabel->setFont(weightFont);
+        weight->setRange(1, 100);
+        weight->setToolTip(QStringLiteral("Relative chance for this animation in the playlist (1–100)."));
+        weight->setEnabled(playlistIndex >= 0);
+        weight->setVisible(playlistIndex >= 0);
+        weight->setFixedWidth(68);
+        weight->setValue(playlistIndex >= 0 && playlistIndex < weights.size() ? weights.at(playlistIndex).toInt() : 1);
+        rowLayout->addWidget(nameLabel, 1);
+        rowLayout->addWidget(weightLabel);
+        rowLayout->addWidget(weight);
+        weightLabel->setVisible(playlistIndex >= 0);
+        m_charAnimList->setItemWidget(item, rowWidget);
+        item->setSizeHint(rowWidget->sizeHint());
+        connect(weight, &QSpinBox::editingFinished, this, [this, path, weight, catKey] {
+            const QVariantMap source = m_editingDefaults ? m_bridge->defaults()
+                : currentCharacter().value(QStringLiteral("settings")).toMap();
+            QVariantMap updated = source.value(catKey).toMap();
+            const QStringList paths = updated.value(QStringLiteral("clips")).toStringList();
+            QVariantList values = updated.value(QStringLiteral("weights")).toList();
+            while (values.size() < paths.size()) values.append(1);
+            const int index = paths.indexOf(path);
+            if (index < 0 || index >= values.size()) return;
+            values[index] = weight->value();
+            updated[QStringLiteral("weights")] = values;
+            applyCharacterOrDefaultPatch({{catKey, updated}});
+        });
+    }
+    for (int i = 0; i < m_charAnimList->count(); ++i)
+        if (!selectedAnimationPath.isEmpty() && m_charAnimList->item(i)->data(Qt::UserRole).toString() == selectedAnimationPath)
+            m_charAnimList->setCurrentRow(i);
+    if (m_animationSearch) {
+        const QString query = m_animationSearch->text().trimmed();
+        for (int i = 0; i < m_charAnimList->count(); ++i) {
+            auto *item = m_charAnimList->item(i);
+            item->setHidden(!query.isEmpty() && !item->text().contains(query, Qt::CaseInsensitive)
+                && !item->toolTip().contains(query, Qt::CaseInsensitive));
+        }
+    }
 
     // Physics and leg-only IK
     m_charGravitySpin->setValue(s.value(QStringLiteral("dragGravity"), 0.0).toDouble());

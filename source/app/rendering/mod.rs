@@ -1,6 +1,8 @@
 //! Shared renderer lifecycle, scene preparation and bounded capture.
 
 #[cfg(target_os = "linux")]
+pub(crate) mod attachment;
+#[cfg(target_os = "linux")]
 mod hit_mask;
 mod native_cache;
 pub(crate) mod native_model;
@@ -1169,6 +1171,7 @@ pub(crate) fn framing_metrics(model: &Model) -> (f32, f32) {
 }
 
 pub(crate) const WORLD_PIXELS_PER_UNIT: f32 = 250.0;
+pub(crate) const WORLD_CAMERA_Z: f32 = 40.0;
 
 #[derive(Component)]
 pub(crate) struct WorldActorRoot;
@@ -1212,20 +1215,46 @@ struct WorldRenderTarget {
     image: Handle<Image>,
 }
 
-/// Single shared Bevy `App` + single `OrthographicProjection` `Camera3d` rendering all characters.
+#[derive(Resource)]
+struct WorldDesktopExtent(u32, u32);
+
+#[cfg(target_os = "linux")]
+#[derive(Resource, Default)]
+struct AttachmentAnchorTrace(Option<bevy::prelude::Vec2>);
+
+#[cfg(target_os = "linux")]
+fn draw_attachment_anchor(trace: Res<AttachmentAnchorTrace>, mut gizmos: bevy::prelude::Gizmos) {
+    if let Some(anchor) = trace.0 {
+        let center = anchor.extend(WORLD_CAMERA_Z - 0.5);
+        let radius = 5.0 / WORLD_PIXELS_PER_UNIT;
+        let magenta = Color::srgb(1.0, 0.0, 1.0);
+        gizmos.line(center - Vec3::X * radius, center + Vec3::X * radius, magenta);
+        gizmos.line(center - Vec3::Y * radius, center + Vec3::Y * radius, magenta);
+    }
+}
+
+/// One shared Bevy app and one orthographic camera for all desktop characters.
 pub(crate) struct SharedWorldRenderer {
     pub(crate) app: App,
+    #[cfg(target_os = "linux")]
+    render_scale: f32,
+}
+
+fn world_target_size(width: u32, height: u32, scale: f32) -> (u32, u32) {
+    let width = width.max(1) as f32;
+    let height = height.max(1) as f32;
+    let scale = scale.min(MAX_TARGET_DIMENSION as f32 / width.max(height));
+    ((width * scale).round().max(1.0) as u32, (height * scale).round().max(1.0) as u32)
 }
 
 impl SharedWorldRenderer {
     pub(crate) fn new(output_size: (u32, u32), render_scale: f32) -> Result<Self> {
         let scale = render_scale.clamp(0.5, 1.5);
-        let target_w = ((output_size.0.max(64) as f32) * scale).round().max(64.0) as u32;
-        let target_h = ((output_size.1.max(64) as f32) * scale).round().max(64.0) as u32;
 
         let mut app = App::new();
         let gpu = bevy::render::settings::WgpuSettings::default();
-        app.insert_resource(ClearColor(Color::NONE))
+        app.insert_resource(WorldDesktopExtent(output_size.0, output_size.1))
+            .insert_resource(ClearColor(Color::NONE))
             .insert_resource(crate::app::animation::CalibrateArms)
             .insert_resource(ManualMappingWorkPending::default())
             .add_plugins(
@@ -1261,14 +1290,20 @@ impl SharedWorldRenderer {
                     .chain(),
             );
 
-        let world_w = output_size.0.max(64) as f32 / WORLD_PIXELS_PER_UNIT;
-        let world_h = output_size.1.max(64) as f32 / WORLD_PIXELS_PER_UNIT;
+        #[cfg(target_os = "linux")]
+        {
+            attachment::install(&mut app);
+            app.init_resource::<AttachmentAnchorTrace>()
+                .add_systems(Update, draw_attachment_anchor);
+        }
+
         app.add_systems(
             Startup,
-            move |mut commands: Commands, mut images: ResMut<Assets<Image>>| {
+            move |mut commands: Commands, mut images: ResMut<Assets<Image>>, extent: bevy::prelude::Res<WorldDesktopExtent>| {
                 let layers = bevy::camera::visibility::RenderLayers::default();
                 #[cfg(target_os = "linux")]
                 let layers = layers.with(hit_mask::DEBUG_LAYER);
+                let (target_w, target_h) = world_target_size(extent.0, extent.1, scale);
                 let target = images.add(Image::new_target_texture(
                     target_w,
                     target_h,
@@ -1291,12 +1326,12 @@ impl SharedWorldRenderer {
                         near: 0.05,
                         far: 100.0,
                         scaling_mode: bevy::camera::ScalingMode::Fixed {
-                            width: world_w,
-                            height: world_h,
+                            width: extent.0.max(1) as f32 / WORLD_PIXELS_PER_UNIT,
+                            height: extent.1.max(1) as f32 / WORLD_PIXELS_PER_UNIT,
                         },
                         ..bevy::camera::OrthographicProjection::default_3d()
                     }),
-                    Transform::from_translation(Vec3::new(0.0, 0.0, 40.0))
+                    Transform::from_translation(Vec3::new(0.0, 0.0, WORLD_CAMERA_Z))
                         .looking_at(Vec3::ZERO, Vec3::Y),
                     Tonemapping::None,
                     DebandDither::Disabled,
@@ -1319,6 +1354,8 @@ impl SharedWorldRenderer {
         }
         app.finish();
         app.cleanup();
+        #[cfg(target_os = "linux")]
+        attachment::init(&mut app);
         {
             let mut store = app.world_mut().resource_mut::<bevy::gizmos::config::GizmoConfigStore>();
             let (config, _) = store.config_mut::<bevy::gizmos::config::DefaultGizmoConfigGroup>();
@@ -1329,7 +1366,53 @@ impl SharedWorldRenderer {
         }
         Ok(Self {
             app,
+            #[cfg(target_os = "linux")]
+            render_scale: scale,
         })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn set_attachment_anchor_trace(&mut self, anchor: Option<(f32, f32)>) {
+        self.app.world_mut().resource_mut::<AttachmentAnchorTrace>().0 =
+            anchor.map(|(x, y)| bevy::prelude::Vec2::new(x, y));
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn set_attachment_panes(
+        &mut self,
+        panes: Vec<(bevy::prelude::Entity, Option<attachment::ActorPane>)>,
+        rectangles: &[[f32; 4]],
+    ) -> Result<bool> {
+        attachment::update(&mut self.app, panes, rectangles)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn set_desktop_extent(&mut self, width: u32, height: u32) {
+        use bevy::prelude::With;
+        use bevy::render::render_resource::Extent3d;
+
+        let world = self.app.world_mut();
+        world.insert_resource(WorldDesktopExtent(width, height));
+        let image = world.get_resource::<WorldRenderTarget>().map(|target| target.image.clone());
+        if let Some(handle) = image {
+            let (width, height) = world_target_size(width, height, self.render_scale);
+            let mut images = world.resource_mut::<Assets<Image>>();
+            if let Some(mut image) = images.get_mut(&handle) {
+                let size = Extent3d { width, height, depth_or_array_layers: 1 };
+                if image.texture_descriptor.size != size {
+                    image.resize(size);
+                }
+            }
+        }
+        let mut cameras = world.query_filtered::<&mut Projection, With<AvatarCamera>>();
+        for mut projection in cameras.iter_mut(world) {
+            if let Projection::Orthographic(projection) = &mut *projection {
+                projection.scaling_mode = bevy::camera::ScalingMode::Fixed {
+                    width: width as f32 / WORLD_PIXELS_PER_UNIT,
+                    height: height as f32 / WORLD_PIXELS_PER_UNIT,
+                };
+            }
+        }
     }
 
     pub(crate) fn source_view(&self) -> Option<bevy::render::render_resource::TextureView> {

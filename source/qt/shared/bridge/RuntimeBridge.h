@@ -65,6 +65,7 @@ public:
     QVariantList builtInPlugins() const { return m_builtInPlugins; }
     QVariantList modelProviders() const { return m_modelProviders; }
     QVariantList motionProviders() const { return m_motionProviders; }
+    QString animationDirectory() const { return m_animationDirectory; }
     QVariantMap rigTree() const { return m_rigTree; }
     QVariantList springPresets() const { return m_springPresets; }
 
@@ -164,6 +165,7 @@ private:
     QVariantList m_builtInPlugins;
     QVariantList m_modelProviders;
     QVariantList m_motionProviders;
+    QString m_animationDirectory;
     QVariantMap m_rigTree;
     QVariantList m_springPresets;
     QString m_rigTreeCharacterId;

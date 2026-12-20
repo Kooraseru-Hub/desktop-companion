@@ -197,7 +197,8 @@ export function CharacterBehavior({ settings, onSettings, lightingOptions, overr
 const categories = {
   idlePlaylist: { label: "Idle", bundled: bundledClips.idle },
   walkPlaylist: { label: "Walk", bundled: bundledClips.walk },
-  taskbarPlaylist: { label: "Taskbar", bundled: undefined },
+  sitPlaylist: { label: "Sit", bundled: undefined },
+  layPlaylist: { label: "Lay", bundled: undefined },
 } as const;
 
 export function CharacterAnimations({ names, settings, providers, pickMotionFiles, onSettings, overrides, onReset }: {

@@ -48,6 +48,38 @@ pub(crate) fn display_name(path: &Path) -> Option<String> {
     )
 }
 
+/// Discovers the built-in support poses used when a playlist has no saved choices.
+pub(crate) fn support_poses(sitting: bool) -> crate::management::Playlist {
+    fn visit(root: &Path, sitting: bool, clips: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(root) else { return; };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else { continue; };
+            if kind.is_dir() {
+                visit(&path, sitting, clips);
+            } else if kind.is_file()
+                && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("vrma"))
+                && let Some(name) = path.file_stem().and_then(|stem| stem.to_str())
+            {
+                let name = name.to_ascii_uppercase();
+                if (sitting && name.contains("SIT")) || (!sitting && name.contains("LAY")) {
+                    clips.push(path.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    let mut clips = Vec::new();
+    if let Ok(root) = root() {
+        let mate = root.join("MateEngine");
+        visit(&mate.join("PET_SITTING"), sitting, &mut clips);
+        if sitting {
+            visit(&mate.join("PET_IDLE/ME_02/HUSBANDO"), true, &mut clips);
+        }
+    }
+    clips.sort();
+    crate::management::Playlist { weights: vec![1; clips.len()], clips, names: Vec::new() }
+}
+
 pub(crate) fn duration_seconds(path: &Path) -> Option<f32> {
     manifest_for_source(path).map(|m| m.duration_seconds)
 }

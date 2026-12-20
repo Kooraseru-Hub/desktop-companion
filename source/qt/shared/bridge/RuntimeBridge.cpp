@@ -153,11 +153,14 @@ QVariantMap RuntimeBridge::defaultSettingsMap() const
         {QStringLiteral("windowOffsetEnabled"), false},
         {QStringLiteral("windowOffsetY"), 0.0},
         {QStringLiteral("windowOffsetZ"), 0.0},
+        {QStringLiteral("windowPaneDepth"), 0.0},
         {QStringLiteral("debugIk"), false},
         {QStringLiteral("debugSkeleton"), false},
         {QStringLiteral("debugGaze"), false},
         {QStringLiteral("idlePlaylist"), QVariantMap{{QStringLiteral("clips"), QStringList{QStringLiteral("bundled:idle")}}}},
         {QStringLiteral("walkPlaylist"), QVariantMap{{QStringLiteral("clips"), QStringList{QStringLiteral("bundled:walk")}}}},
+        {QStringLiteral("sitPlaylist"), QVariantMap{{QStringLiteral("clips"), QStringList{}}}},
+        {QStringLiteral("layPlaylist"), QVariantMap{{QStringLiteral("clips"), QStringList{}}}},
         {QStringLiteral("taskbarPlaylist"), QVariantMap{{QStringLiteral("clips"), QStringList{}}}},
         {QStringLiteral("reactionPlaylist"), QVariantMap{{QStringLiteral("clips"), QStringList{}}}},
         {QStringLiteral("gesturePlaylist"), QVariantMap{{QStringLiteral("clips"), QStringList{}}}},
@@ -342,6 +345,8 @@ void RuntimeBridge::applySnapshot(const QVariantMap &snapshot)
         if (!mprov.isEmpty())
             m_motionProviders = mprov;
     }
+    if (snapshot.contains(QStringLiteral("animationDirectory")))
+        m_animationDirectory = snapshot.value(QStringLiteral("animationDirectory")).toString();
     if (snapshot.contains(QStringLiteral("builtInPlugins")))
         m_builtInPlugins = snapshot.value(QStringLiteral("builtInPlugins")).toList();
     if (snapshot.contains(QStringLiteral("rig")) && !snapshot.value(QStringLiteral("rig")).isNull()) {
@@ -701,9 +706,10 @@ void RuntimeBridge::updateCharacterSettings(const QString &id, const QVariantMap
         QStringLiteral("size"), QStringLiteral("behaviorProfile"), QStringLiteral("behavior"),
         QStringLiteral("roamingSpeed"), QStringLiteral("footIk"), QStringLiteral("dragGravity"),
         QStringLiteral("hoverBehavior"), QStringLiteral("followCursor"), QStringLiteral("lookTransition"),
-        QStringLiteral("windowOffsetEnabled"), QStringLiteral("windowOffsetY"), QStringLiteral("windowOffsetZ"),
+        QStringLiteral("windowOffsetEnabled"), QStringLiteral("windowOffsetY"), QStringLiteral("windowOffsetZ"), QStringLiteral("windowPaneDepth"),
         QStringLiteral("lightingTechnology"), QStringLiteral("lightingSettings"),
-        QStringLiteral("idlePlaylist"), QStringLiteral("walkPlaylist"), QStringLiteral("taskbarPlaylist"), QStringLiteral("reactionPlaylist"),
+        QStringLiteral("idlePlaylist"), QStringLiteral("walkPlaylist"), QStringLiteral("sitPlaylist"), QStringLiteral("layPlaylist"),
+        QStringLiteral("reactionPlaylist"),
         QStringLiteral("gesturePlaylist"), QStringLiteral("dancePlaylist"),
     };
 

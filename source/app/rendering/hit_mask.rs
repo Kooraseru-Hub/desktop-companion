@@ -30,6 +30,7 @@ struct HitCapture {
     failed: bool,
     camera: Option<Entity>,
     size: (u32, u32),
+    geometry_revision: u64,
 }
 
 impl Renderer {
@@ -51,7 +52,13 @@ impl Renderer {
 }
 
 impl SharedWorldRenderer {
-    pub(crate) fn update_hit_capture(&mut self, enabled: bool, now: Instant) {
+    pub(crate) fn update_hit_capture(&mut self, enabled: bool, now: Instant, invalidate: bool) {
+        if invalidate
+            && let Some(mut capture) = self.app.world_mut().get_resource_mut::<HitCapture>()
+        {
+            capture.result = None;
+            capture.geometry_revision = capture.geometry_revision.wrapping_add(1);
+        }
         update_hit_capture_world(self.app.world_mut(), enabled, now, (320, 180));
     }
 
@@ -157,6 +164,7 @@ fn update_hit_capture_world(
                 };
                 target.handle.clone()
             };
+            let geometry_revision = capture.geometry_revision;
             let request = world
                 .spawn(Screenshot::image(target))
                 .observe(
@@ -168,6 +176,9 @@ fn update_hit_capture_world(
                             return;
                         }
                         capture.pending = None;
+                        if capture.geometry_revision != geometry_revision {
+                            return;
+                        }
                         match event.image.clone().try_into_dynamic() {
                             Ok(image) => {
                                 let image = image.into_rgba8();

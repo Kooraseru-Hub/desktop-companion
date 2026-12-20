@@ -85,8 +85,8 @@ impl Cycle {
 pub(super) struct PlaybackLists {
     idle: Cycle,
     walk: Cycle,
-    taskbar: Cycle,
-    window_lay: Cycle,
+    sit: Cycle,
+    lay: Cycle,
     snap_key: Option<Option<String>>,
     idle_clip: Arc<Clip>,
     idle_time: f32,
@@ -101,11 +101,11 @@ pub(super) struct PlaybackLists {
     pub(super) warning: Option<String>,
     idle_warnings: Vec<String>,
     walk_warnings: Vec<String>,
-    taskbar_warnings: Vec<String>,
+    pose_warnings: Vec<String>,
 }
 
 impl PlaybackLists {
-    pub(super) fn new(idle: &Playlist, walk: &Playlist, taskbar: &Playlist, store: &Store) -> Self {
+    pub(super) fn new(idle: &Playlist, walk: &Playlist, sit: &Playlist, lay: &Playlist, store: &Store) -> Self {
         let mut idle_warnings = Vec::new();
         let mut walk_warnings = Vec::new();
         let mut idle = Cycle::load(
@@ -120,11 +120,12 @@ impl PlaybackLists {
             (BUNDLED_WALK, Playback::bundled_walk),
             &mut walk_warnings,
         );
-        let mut taskbar_warnings = Vec::new();
-        let floor_list = if taskbar.clips.is_empty() { mate_seating(false) } else { taskbar.clone() };
-        let mut taskbar = Cycle::load(&floor_list, store, (BUNDLED_IDLE, bundled_idle), &mut taskbar_warnings);
-        let window_lay = Cycle::load(&mate_seating(true), store, (BUNDLED_IDLE, bundled_idle), &mut taskbar_warnings);
-        let taskbar_clip = taskbar.next();
+        let mut pose_warnings = Vec::new();
+        let sit_list = if sit.clips.is_empty() { motions::support_poses(true) } else { sit.clone() };
+        let lay_list = if lay.clips.is_empty() { motions::support_poses(false) } else { lay.clone() };
+        let sit = Cycle::load(&sit_list, store, (BUNDLED_IDLE, bundled_idle), &mut pose_warnings);
+        let mut lay = Cycle::load(&lay_list, store, (BUNDLED_IDLE, bundled_idle), &mut pose_warnings);
+        let taskbar_clip = lay.next();
         let drag_path = motions::root()
             .ok()
             .map(|root| root.join("MateEngine/PET_MISC/PET_DRAGGING.vrma"));
@@ -143,8 +144,8 @@ impl PlaybackLists {
         let mut lists = Self {
             idle,
             walk,
-            taskbar,
-            window_lay,
+            sit,
+            lay,
             snap_key: None,
             idle_clip,
             idle_time: 0.0,
@@ -159,7 +160,7 @@ impl PlaybackLists {
             warning: None,
             idle_warnings,
             walk_warnings,
-            taskbar_warnings,
+            pose_warnings,
         };
         lists.update_warning();
         lists
@@ -169,7 +170,8 @@ impl PlaybackLists {
         &mut self,
         idle: Option<&Playlist>,
         walk: Option<&Playlist>,
-        taskbar: Option<&Playlist>,
+        sit: Option<&Playlist>,
+        lay: Option<&Playlist>,
         store: &Store,
     ) {
         if let Some(idle) = idle {
@@ -190,13 +192,19 @@ impl PlaybackLists {
                 &mut self.walk_warnings,
             );
         }
-        if let Some(taskbar) = taskbar {
+        if let Some(sit) = sit {
             let mut warnings = Vec::new();
-            let list = if taskbar.clips.is_empty() { mate_seating(false) } else { taskbar.clone() };
-            self.taskbar = Cycle::load(&list, store, (BUNDLED_IDLE, bundled_idle), &mut warnings);
+            let list = if sit.clips.is_empty() { motions::support_poses(true) } else { sit.clone() };
+            self.sit = Cycle::load(&list, store, (BUNDLED_IDLE, bundled_idle), &mut warnings);
+            self.pose_warnings = warnings;
+        }
+        if let Some(lay) = lay {
+            let mut warnings = Vec::new();
+            let list = if lay.clips.is_empty() { motions::support_poses(false) } else { lay.clone() };
+            self.lay = Cycle::load(&list, store, (BUNDLED_IDLE, bundled_idle), &mut warnings);
             self.taskbar_time = 0.0;
-            self.taskbar_clip = self.taskbar.next();
-            self.taskbar_warnings = warnings;
+            self.taskbar_clip = self.lay.next();
+            self.pose_warnings = warnings;
         }
         self.update_warning();
     }
@@ -220,7 +228,7 @@ impl PlaybackLists {
             .idle_warnings
             .iter()
             .chain(&self.walk_warnings)
-            .chain(&self.taskbar_warnings)
+            .chain(&self.pose_warnings)
             .chain(self.drag_warning.iter())
             .next()
             .map(|warning| format!("Skipped animation {warning}"));
@@ -253,7 +261,7 @@ impl PlaybackLists {
         playback.facial_overlay = None;
         if self.snap_key.as_ref().map(|key| key.as_deref()) != Some(window) {
             self.snap_key = Some(window.map(str::to_owned));
-            self.taskbar_clip = if window.is_some() { self.window_lay.next() } else { self.taskbar.next() };
+            self.taskbar_clip = if window.is_some() { self.sit.next() } else { self.lay.next() };
             self.taskbar_time = 0.0;
         }
         playback.managed_walk = None;
@@ -311,37 +319,6 @@ impl PlaybackLists {
     }
 }
 
-fn mate_seating(window: bool) -> Playlist {
-    fn visit(root: &Path, window: bool, clips: &mut Vec<String>) {
-        let Ok(entries) = std::fs::read_dir(root) else { return; };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(kind) = entry.file_type() else { continue; };
-            if kind.is_dir() {
-                visit(&path, window, clips);
-            } else if kind.is_file() && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("vrma"))
-                && let Some(name) = path.file_stem().and_then(|stem| stem.to_str())
-            {
-                let name = name.to_ascii_uppercase();
-                if (window && name.contains("LAY")) || (!window && name.contains("SIT")) {
-                    clips.push(path.to_string_lossy().into_owned());
-                }
-            }
-        }
-    }
-
-    let mut clips = Vec::new();
-    if let Ok(root) = motions::root() {
-        let mate = root.join("MateEngine");
-        visit(&mate.join("PET_SITTING"), window, &mut clips);
-        if !window {
-            visit(&mate.join("PET_IDLE/ME_02/HUSBANDO"), false, &mut clips);
-        }
-    }
-    clips.sort();
-    Playlist { weights: vec![1; clips.len()], clips }
-}
-
 fn repair_drag_export(clip: Clip) -> Clip {
     use crate::app::clip::PoseValue;
     use bevy::math::Quat;
@@ -390,7 +367,7 @@ mod tests {
     fn real_dance_loads_facial_companion_and_clears_it_after_dance() {
         let path = std::env::var("CODEX_REAL_DANCE").expect("set CODEX_REAL_DANCE");
         let store = Store::open(&std::env::temp_dir().join("codex-facial-probe/store.sqlite")).unwrap();
-        let mut lists = PlaybackLists::new(&Playlist::default(), &Playlist::default(), &Playlist::default(), &store);
+        let mut lists = PlaybackLists::new(&Playlist::default(), &Playlist::default(), &Playlist::default(), &Playlist::default(), &store);
         let mut playback = Playback::new(None, false);
         assert!(lists.play_dance(&mut playback, &path, 44.7, &store));
         let (facial, time) = playback.facial_overlay.as_ref().expect("facial sibling must load");
@@ -471,6 +448,7 @@ mod tests {
             &Playlist::default(),
             &Playlist::default(),
             &Playlist::default(),
+            &Playlist::default(),
             &store,
         );
         let clip = Arc::new(bundled_idle());
@@ -490,7 +468,7 @@ mod tests {
             clips: vec!["missing-companion-fixture.vrma".into()],
             ..Playlist::default()
         };
-        let mut lists = PlaybackLists::new(&missing, &Playlist::default(), &Playlist::default(), &store);
+        let mut lists = PlaybackLists::new(&missing, &Playlist::default(), &Playlist::default(), &Playlist::default(), &store);
         assert!(
             lists
                 .warning

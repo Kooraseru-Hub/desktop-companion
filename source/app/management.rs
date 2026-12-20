@@ -292,6 +292,9 @@ impl Configuration {
                 [
                     &settings.idle_playlist,
                     &settings.walk_playlist,
+                    &settings.sit_playlist,
+                    &settings.lay_playlist,
+                    &settings.taskbar_playlist,
                     &settings.reaction_playlist,
                     &settings.gesture_playlist,
                     &settings.dance_playlist,
@@ -310,8 +313,28 @@ impl Configuration {
         self.shared_foot_ik = true;
         restore_bundled(&mut self.defaults.idle_playlist, BUNDLED_IDLE);
         restore_bundled(&mut self.defaults.walk_playlist, BUNDLED_WALK);
+        if self.defaults.lay_playlist.clips.is_empty() && !self.defaults.taskbar_playlist.clips.is_empty() {
+            self.defaults.lay_playlist = std::mem::take(&mut self.defaults.taskbar_playlist);
+        }
+        self.defaults.taskbar_playlist = Playlist::default();
+        if self.defaults.sit_playlist.clips.is_empty() {
+            self.defaults.sit_playlist = super::content::motions::support_poses(true);
+        }
+        if self.defaults.lay_playlist.clips.is_empty() {
+            self.defaults.lay_playlist = super::content::motions::support_poses(false);
+        }
         for character in &mut self.companions {
             let settings = &mut character.settings;
+            if settings.shared.lay_playlist.clips.is_empty() && !settings.shared.taskbar_playlist.clips.is_empty() {
+                settings.shared.lay_playlist = std::mem::take(&mut settings.shared.taskbar_playlist);
+            }
+            settings.shared.taskbar_playlist = Playlist::default();
+            if settings.shared.sit_playlist.clips.is_empty() {
+                settings.shared.sit_playlist = self.defaults.sit_playlist.clone();
+            }
+            if settings.shared.lay_playlist.clips.is_empty() {
+                settings.shared.lay_playlist = self.defaults.lay_playlist.clone();
+            }
             if settings.rig.bone_grouping.is_none() {
                 settings.rig.bone_grouping = Some(crate::management::BoneGrouping::from_legacy(
                     &settings.rig.spring_groups,
@@ -364,6 +387,7 @@ impl Configuration {
                 window_offset_enabled: None,
                 window_offset_y: None,
                 window_offset_z: None,
+                window_pane_depth: None,
                 lighting_technology: None,
                 lighting_settings: None,
                 wander_mode: None,
@@ -375,6 +399,8 @@ impl Configuration {
                 hover_behavior: None,
                 idle_playlist: legacy_playlist(settings.idle_clip.take()),
                 walk_playlist: legacy_playlist(settings.walk_clip.take()),
+                sit_playlist: None,
+                lay_playlist: None,
                 taskbar_playlist: None,
                 reaction_playlist: legacy_playlist(settings.reaction_clip.take()),
                 gesture_playlist: legacy_playlist(settings.gesture_clip.take()),
@@ -385,6 +411,11 @@ impl Configuration {
             }
             if let Some(walk) = &mut overrides.walk_playlist {
                 restore_bundled(walk, BUNDLED_WALK);
+            }
+            if overrides.lay_playlist.is_none() {
+                overrides.lay_playlist = overrides.taskbar_playlist.take();
+            } else {
+                overrides.taskbar_playlist = None;
             }
             let independent = overrides.is_independent();
             settings.shared = overrides.resolve(&self.defaults);
@@ -434,6 +465,7 @@ fn validate_shared(next: &SharedSettings, previous: &SharedSettings, store: &Sto
             && (-10.0..=10.0).contains(&next.window_offset_y)
             && next.window_offset_z.is_finite()
             && (-10.0..=10.0).contains(&next.window_offset_z)
+            && (-10.0..=10.0).contains(&next.window_pane_depth)
             && next.drag_gravity.is_finite()
             && (0.0..=3.0).contains(&next.drag_gravity),
         "Behavior settings are outside the supported range"
@@ -454,14 +486,17 @@ fn validate_shared(next: &SharedSettings, previous: &SharedSettings, store: &Sto
             Some(BUNDLED_WALK),
         ),
         (&next.taskbar_playlist, &previous.taskbar_playlist, None),
+        (&next.sit_playlist, &previous.sit_playlist, None),
+        (&next.lay_playlist, &previous.lay_playlist, None),
         (&next.reaction_playlist, &previous.reaction_playlist, None),
         (&next.gesture_playlist, &previous.gesture_playlist, None),
         (&next.dance_playlist, &previous.dance_playlist, None),
     ] {
         ensure!(
             (new.weights.is_empty() || new.weights.len() == new.clips.len())
-                && new.weights.iter().all(|weight| (1..=100).contains(weight)),
-            "Animation weights must match the clip count and each be between 1 and 100"
+                && new.weights.iter().all(|weight| (1..=100).contains(weight))
+                && (new.names.is_empty() || new.names.len() == new.clips.len()),
+            "Animation names and weights must match the clip count; weights must be between 1 and 100"
         );
         for path in &new.clips {
             if bundled != Some(path.as_str()) && !old.clips.contains(path) {
@@ -1125,6 +1160,27 @@ fn canonical_mapping_targets() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_taskbar_playlist_migrates_to_lay() {
+        let legacy = Playlist {
+            clips: vec!["/poses/window-lay.vrma".into()],
+            weights: vec![4],
+            names: vec!["Lean".into()],
+        };
+        let mut state = Configuration {
+            defaults: SharedSettings {
+                taskbar_playlist: legacy.clone(),
+                ..SharedSettings::default()
+            },
+            ..Configuration::default()
+        };
+        state.resolve();
+        assert_eq!(state.defaults.lay_playlist.clips, legacy.clips);
+        assert_eq!(state.defaults.lay_playlist.weights, legacy.weights);
+        assert_eq!(state.defaults.lay_playlist.names, legacy.names);
+        assert!(state.defaults.taskbar_playlist.clips.is_empty());
+    }
 
     #[test]
     fn stopping_a_dance_clears_the_shared_playback_state() {

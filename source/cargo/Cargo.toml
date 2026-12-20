@@ -48,7 +48,7 @@ rodio = "0.20"
 [target.'cfg(target_os = "linux")'.dependencies]
 tempfile = "3"
 companion-wayland-gpu = { path = "../../hosts/linux/runtime/wayland" }
-nix = { version = "0.31", features = ["signal", "process", "resource"] }
+nix = { version = "0.31", features = ["signal", "process", "resource", "time"] }
 smithay-client-toolkit = { version = "0.20", default-features = false, features = ["calloop"] }
 wayland-client = "0.31"
 calloop = { version = "0.14", features = ["signals"] }

@@ -80,5 +80,6 @@
 			"url": "./config/projects/project.schema.json"
 		}
 	],
-	"stylua.targetReleaseVersion": "latest"
+	"stylua.targetReleaseVersion": "latest",
+	"cmake.sourceDirectory": "/mnt/data/documents/development/github/desktop-companion/source/qt"
 }

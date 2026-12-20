@@ -124,7 +124,15 @@ private:
     // Character Detail (also used for Default Character when m_editingDefaults is true)
     bool m_editingDefaults = false;
     QString m_selectedCharacterId;
-    QTabWidget *m_charTabs = nullptr;
+    QTreeWidget *m_charNavigation = nullptr;
+    QStackedWidget *m_charContentStack = nullptr;
+    QTreeWidgetItem *m_rigNavigationItem = nullptr;
+    QTreeWidgetItem *m_debugNavigationItem = nullptr;
+    QTreeWidgetItem *m_detailsNavigationItem = nullptr;
+    QTreeWidgetItem *m_physicsCollisionNavigationItem = nullptr;
+    QTreeWidgetItem *m_behaviorNavigationItem = nullptr;
+    QTreeWidgetItem *m_generalNavigationItem = nullptr;
+    QVBoxLayout *m_behaviorIkLayout = nullptr;
     QWidget *m_debugTab = nullptr;
     QWidget *m_rigPage = nullptr;
     QWidget *m_modelPhysicsControls = nullptr;
@@ -154,10 +162,9 @@ private:
     QLabel *m_backdropStrengthLabel = nullptr;
     QVBoxLayout *m_pointLightsLayout = nullptr;
     QString m_lastPointLightsKey;
-    QComboBox *m_charAnimCategoryCombo = nullptr;
+    QTabWidget *m_charAnimCategoryCombo = nullptr;
     QListWidget *m_charAnimList = nullptr;
-    QSpinBox *m_charAnimWeightSpin = nullptr;
-    QPushButton *m_removeAnimBtn = nullptr;
+    QLineEdit *m_animationSearch = nullptr;
     QDoubleSpinBox *m_charGravitySpin = nullptr;
     QCheckBox *m_charFootIkCheck = nullptr;
     QCheckBox *m_charWalkAroundCheck = nullptr;

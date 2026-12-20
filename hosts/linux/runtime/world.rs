@@ -7,7 +7,7 @@ use super::{
         normalized_look_point, step_motion, sync_drag_dance_pause, sync_managed_playback,
     },
     cursor::Cursor,
-    hit_area::Silhouette,
+    hit_area::{Rect, Silhouette},
     playlist::PlaybackLists,
     present::Presenter,
 };
@@ -20,7 +20,7 @@ use crate::{
         management::{DANCE_PLAYBACK, OVERLAY_PAUSED, RENDERER_STATUS, active_world, character_key},
         preferences::Store,
         rendering::{
-            ActorLook, ActorPlayback, BackdropSample, HEIGHT, SharedWorldRenderer, WIDTH, WORLD_PIXELS_PER_UNIT,
+            ActorLook, ActorPlayback, BackdropSample, HEIGHT, SharedWorldRenderer, WIDTH, WORLD_PIXELS_PER_UNIT, WORLD_CAMERA_Z,
             WorldActorHandle,
         },
     },
@@ -31,7 +31,8 @@ use crate::{
 use anyhow::{Context, Result};
 use bevy::prelude::Transform;
 use calloop::{
-    EventLoop, LoopSignal,
+    Dispatcher, EventLoop, LoopSignal,
+    ping::make_ping,
     timer::{TimeoutAction, Timer},
 };
 use calloop_wayland_source::WaylandSource;
@@ -46,10 +47,21 @@ use smithay_client_toolkit::{
         protocol::{wl_output, wl_pointer, wl_seat, wl_surface},
     },
     registry::{ProvidesRegistryState, RegistryState},
+    reexports::protocols::wp::{
+        fractional_scale::v1::client::{
+            wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+            wp_fractional_scale_v1::{self, WpFractionalScaleV1},
+        },
+        presentation_time::client::{
+            wp_presentation::{self, WpPresentation},
+            wp_presentation_feedback::{self, WpPresentationFeedback},
+        },
+        viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
+    },
     registry_handlers,
     seat::{
         Capability, SeatHandler, SeatState,
-        pointer::{BTN_LEFT, PointerEvent, PointerEventKind, PointerHandler},
+        pointer::{BTN_LEFT, BTN_MIDDLE, PointerEvent, PointerEventKind, PointerHandler},
     },
     shell::{
         WaylandSurface,
@@ -60,7 +72,9 @@ use smithay_client_toolkit::{
     },
     shm::{Shm, ShmHandler},
 };
+use nix::time::{ClockId, clock_gettime};
 use std::time::{Duration, Instant};
+use wayland_client::Dispatch;
 
 struct WorldActor {
     character: Character,
@@ -131,6 +145,74 @@ struct DragState {
     button: u32,
 }
 
+fn is_snap_button(button: u32) -> bool {
+    button == BTN_LEFT || button == BTN_MIDDLE
+}
+
+struct WorldOutput {
+    presenter: Presenter,
+    layer: LayerSurface,
+    output: wl_output::WlOutput,
+    origin: (i32, i32),
+    size: (u32, u32),
+    scale: u32,
+    configured: bool,
+    frame_ready: bool,
+    fractional: Option<FractionalOutput>,
+}
+
+struct FractionalOutput {
+    viewport: WpViewport,
+    subscription: WpFractionalScaleV1,
+    scale_120: Option<u32>,
+}
+
+impl Drop for FractionalOutput {
+    fn drop(&mut self) {
+        self.subscription.destroy();
+        self.viewport.destroy();
+    }
+}
+
+impl WorldOutput {
+    fn physical_size(&self) -> Option<(u32, u32)> {
+        let scale_120 = self.fractional.as_ref().and_then(|fractional| fractional.scale_120)
+            .unwrap_or(self.scale.checked_mul(120)?);
+        let scaled = |logical: u32| {
+            u32::try_from((u64::from(logical) * u64::from(scale_120) + 60) / 120).ok()
+        };
+        Some((scaled(self.size.0)?, scaled(self.size.1)?))
+    }
+
+    fn configure(&mut self) -> Result<()> {
+        let (width, height) = self.physical_size().context("output buffer size overflow")?;
+        if let Some(fractional) = &self.fractional && fractional.scale_120.is_some() {
+            self.layer.wl_surface().set_buffer_scale(1);
+            fractional.viewport.set_destination(self.size.0 as i32, self.size.1 as i32);
+        } else {
+            self.layer.wl_surface().set_buffer_scale(self.scale as i32);
+        }
+        self.presenter.configure(width, height)?;
+        self.configured = true;
+        self.frame_ready = true;
+        Ok(())
+    }
+
+    fn input_region(&self, compositor: &CompositorState, origin: (i32, i32), input: &[Rect]) -> Option<Region> {
+        let dx = (self.origin.0 - origin.0) as f32;
+        let dy = (self.origin.1 - origin.1) as f32;
+        let region = Region::new(compositor).ok()?;
+        for rect in input {
+            let x = rect.x as f32 - dx;
+            let y = rect.y as f32 - dy;
+            if let Some(rect) = Rect::clipped([x, y, x + rect.width as f32, y + rect.height as f32], self.size) {
+                region.add(rect.x, rect.y, rect.width, rect.height);
+            }
+        }
+        Some(region)
+    }
+}
+
 struct WorldState {
     store: Store,
     registry: RegistryState,
@@ -140,20 +222,28 @@ struct WorldState {
     seats: SeatState,
     pointer: Option<wl_pointer::WlPointer>,
     cursor: Option<Cursor>,
-    surface: Option<LayerSurface>,
-    presenter: Option<Presenter>,
+    shell: LayerShell,
+    fractional: Option<(WpFractionalScaleManagerV1, WpViewporter)>,
+    views: Vec<WorldOutput>,
     world_renderer: SharedWorldRenderer,
+    presentation_trace: Option<WpPresentation>,
+    last_feedback_revision: Option<u64>,
+    presentation_clock: Option<ClockId>,
+    trace_anchor: bool,
+    last_pane_change: Option<Instant>,
     actors: Vec<WorldActor>,
     output_size: (u32, u32),
     output_origin: (i32, i32),
-    configured: bool,
+    compositor_paced: bool,
+    early_acquire: bool,
+    reported_frame_interval: Option<Duration>,
     paused: bool,
     pointer_pos: Option<(f64, f64)>,
     drag: Option<DragState>,
-    panels: super::panels::PanelSnapshot,
     drag_dance_pause: Option<DragDancePause>,
     drag_hit_area: DragHitArea,
     silhouette: Option<Silhouette>,
+    clip_pointer_region: bool,
     last_sync: Instant,
     last_tick: Instant,
     exit: bool,
@@ -161,6 +251,21 @@ struct WorldState {
 }
 
 impl WorldState {
+    fn frame_interval(&self) -> Duration {
+        // The shared world serves every configured output, so schedule for the
+        // fastest active output. The 16 ms fallback covers modes that Wayland
+        // doesn't report. Keep the timer anchored to its start time below so
+        // scene work does not accumulate onto every frame period.
+        let fastest = self.views.iter().filter(|view| view.configured)
+            .filter_map(|view| self.outputs.info(&view.output))
+            .flat_map(|info| info.modes.into_iter().filter(|mode| mode.current).map(|mode| mode.refresh_rate))
+            .filter(|refresh| *refresh > 0)
+            .max();
+        fastest.map_or(Duration::from_millis(16), |refresh_millihz| {
+            Duration::from_nanos(1_000_000_000_000u64 / refresh_millihz as u64)
+        }).max(Duration::from_millis(4))
+    }
+
     fn spawn_actor(
         character: Character,
         store: &Store,
@@ -188,7 +293,8 @@ impl WorldState {
         let lists = PlaybackLists::new(
             &character.settings.shared.idle_playlist,
             &character.settings.shared.walk_playlist,
-            &character.settings.shared.taskbar_playlist,
+            &character.settings.shared.sit_playlist,
+            &character.settings.shared.lay_playlist,
             store,
         );
         let last_pos_rev = character.position_revision;
@@ -281,10 +387,10 @@ impl WorldState {
                     .then_some(&new_shared.idle_playlist);
                 let walk = (new_shared.walk_playlist != old_shared.walk_playlist)
                     .then_some(&new_shared.walk_playlist);
-                let taskbar = (new_shared.taskbar_playlist != old_shared.taskbar_playlist)
-                    .then_some(&new_shared.taskbar_playlist);
-                if idle.is_some() || walk.is_some() || taskbar.is_some() {
-                    existing.lists.replace(idle, walk, taskbar, &self.store);
+                let sit = (new_shared.sit_playlist != old_shared.sit_playlist).then_some(&new_shared.sit_playlist);
+                let lay = (new_shared.lay_playlist != old_shared.lay_playlist).then_some(&new_shared.lay_playlist);
+                if idle.is_some() || walk.is_some() || sit.is_some() || lay.is_some() {
+                    existing.lists.replace(idle, walk, sit, lay, &self.store);
                 }
                 let new_scale = (new_shared.size as f32 / 100.0).clamp(0.25, 2.0);
                 if (new_scale - existing.avatar_scale).abs() > f32::EPSILON {
@@ -329,50 +435,135 @@ impl WorldState {
         }
     }
 
-    fn build_input_region(&self) -> Option<Region> {
-        let region = Region::new(&self.compositor).ok()?;
-        if !self.paused {
-            if self.drag.is_some() {
-                region.add(0, 0, self.output_size.0 as i32, self.output_size.1 as i32);
-            } else if self.drag_hit_area == DragHitArea::Bounds || self.silhouette.is_none() {
-                for actor in self.actors.iter().filter(|actor| !actor.window_hidden) {
-                    let (x, y, w, h) = actor.visual_rect();
-                    region.add(
-                        x.floor() as i32,
-                        y.floor() as i32,
-                        w.ceil().max(1.0) as i32,
-                        h.ceil().max(1.0) as i32,
-                    );
-                }
-            } else if let Some(silhouette) = &self.silhouette {
-                for rect in silhouette.project(
-                    (0.0, 0.0),
-                    (self.output_size.0 as f32, self.output_size.1 as f32),
-                    self.output_size,
-                ) {
-                    region.add(rect.x, rect.y, rect.width, rect.height);
-                }
-            }
+    fn input_rects(&self) -> Vec<Rect> {
+        if self.paused {
+            return Vec::new();
         }
-        Some(region)
+        if self.drag.is_some() {
+            return vec![Rect { x: 0, y: 0, width: self.output_size.0 as i32, height: self.output_size.1 as i32 }];
+        }
+        if !self.clip_pointer_region
+            && (self.drag_hit_area == DragHitArea::Bounds || self.silhouette.is_none())
+        {
+            return self.actors.iter().filter(|actor| !actor.window_hidden).map(|actor| {
+                let (x, y, w, h) = actor.visual_rect();
+                Rect { x: x.floor() as i32, y: y.floor() as i32, width: w.ceil() as i32, height: h.ceil() as i32 }
+            }).collect();
+        }
+        self.silhouette.as_ref().map_or_else(Vec::new, |silhouette| {
+            silhouette.project(
+                (0.0, 0.0),
+                (self.output_size.0 as f32, self.output_size.1 as f32),
+                self.output_size,
+            )
+        })
     }
 
-    fn update_input_region(&self) {
-        let Some(layer) = &self.surface else {
+    fn present_outputs(&mut self, visible: bool, revision: Option<u64>, qh: &QueueHandle<Self>, mut early_frame: Option<(usize, Option<wgpu::SurfaceTexture>, Duration)>) -> Option<(Instant, Duration)> {
+        let input = self.input_rects();
+        let texture = self.world_renderer.source_view();
+        let mut submitted_at = None;
+        let mut acquire_time = Duration::ZERO;
+        for (view_index, view) in self.views.iter_mut().enumerate() {
+            if !view.configured || (self.compositor_paced && !view.frame_ready) {
+                continue;
+            }
+            let width = self.output_size.0 as f32;
+            let height = self.output_size.1 as f32;
+            let crop = [
+                (view.origin.0 - self.output_origin.0) as f32 / width,
+                (view.origin.1 - self.output_origin.1) as f32 / height,
+                view.size.0 as f32 / width,
+                view.size.1 as f32 / height,
+            ];
+            let Some((physical_width, physical_height)) = view.physical_size() else { continue; };
+            let viewport = [0.0, 0.0, physical_width as f32, physical_height as f32];
+            let region = view.input_region(&self.compositor, self.output_origin, &input);
+            let surface = view.layer.wl_surface();
+            let prepared = if early_frame.as_ref().is_some_and(|(index, _, _)| *index == view_index) { early_frame.take() } else { None };
+            let was_prepared = prepared.is_some();
+            if let Some((_, _, elapsed)) = &prepared { acquire_time = *elapsed; }
+            let callback = || {
+                submitted_at.get_or_insert_with(Instant::now);
+                if let (Some(presentation), Some(revision)) = (&self.presentation_trace, revision)
+                    && self.last_feedback_revision != Some(revision)
+                {
+                    let submitted_ns = self.presentation_clock.and_then(|clock| {
+                        let time = clock_gettime(clock).ok()?;
+                        Some(i128::from(time.tv_sec()) * 1_000_000_000 + i128::from(time.tv_nsec()))
+                    });
+                    presentation.feedback(surface, qh, PresentationTrace { revision, submitted_ns });
+                    self.last_feedback_revision = Some(revision);
+                }
+                if let Some(region) = &region {
+                    surface.set_input_region(Some(region.wl_region()));
+                }
+                if self.compositor_paced {
+                    surface.frame(qh, surface.clone());
+                    view.frame_ready = false;
+                }
+            };
+            let result = if let Some((_, frame, _)) = prepared {
+                view.presenter.draw_view_region_acquired(texture.clone(), viewport, crop, visible, &[], 0.0, frame, callback).map(|drawn| (drawn, Duration::ZERO))
+            } else {
+                view.presenter.draw_view_region_timed(texture.clone(), viewport, crop, visible, &[], 0.0, callback)
+            };
+            match result {
+                Ok((_, elapsed)) if !was_prepared => acquire_time = elapsed,
+                Err(error) => eprintln!("Shared World presentation failed: {error:#}"),
+                _ => {}
+            }
+        }
+        submitted_at.map(|at| (at, acquire_time))
+    }
+
+    fn update_desktop_extent(&mut self) {
+        let mut configured = self.views.iter().filter(|view| view.configured);
+        let Some(first) = configured.next() else { return; };
+        let mut x0 = first.origin.0;
+        let mut y0 = first.origin.1;
+        let mut x1 = x0 + first.size.0 as i32;
+        let mut y1 = y0 + first.size.1 as i32;
+        for view in configured {
+            x0 = x0.min(view.origin.0);
+            y0 = y0.min(view.origin.1);
+            x1 = x1.max(view.origin.0 + view.size.0 as i32);
+            y1 = y1.max(view.origin.1 + view.size.1 as i32);
+        }
+        let size = ((x1 - x0) as u32, (y1 - y0) as u32);
+        if self.output_size == size && self.output_origin == (x0, y0) {
             return;
-        };
-        let Some(region) = self.build_input_region() else {
-            return;
-        };
-        layer.wl_surface().set_input_region(Some(region.wl_region()));
-        layer.wl_surface().commit();
+        }
+        let dx = (self.output_origin.0 - x0) as f32;
+        let dy = (self.output_origin.1 - y0) as f32;
+        for actor in self.actors.iter_mut().filter(|actor| actor.placed) {
+            let old = actor.placement(self.output_size);
+            let new = actor.placement(size);
+            let (left, right) = new.horizontal_limits();
+            actor.walk.reposition(actor.walk.x + dx / new.ppm, left, right);
+            actor.drop_offset += dy + old.floor - new.floor;
+        }
+        if let Some(drag) = &mut self.drag {
+            drag.target.0 += dx;
+            drag.target.1 += dy;
+        }
+        if let Some((x, y)) = &mut self.pointer_pos {
+            *x += f64::from(dx);
+            *y += f64::from(dy);
+        }
+        self.output_origin = (x0, y0);
+        self.output_size = size;
+        self.silhouette = None;
+        self.world_renderer.set_desktop_extent(size.0, size.1);
     }
 
     fn hits_pointer(&self, px: f32, py: f32) -> bool {
         if self.paused {
             return false;
         }
-        if self.drag_hit_area == DragHitArea::Bounds || self.actors.iter().any(|actor| actor.window_hidden) {
+        if !self.clip_pointer_region
+            && (self.drag_hit_area == DragHitArea::Bounds || self.actors.iter().any(|actor| actor.window_hidden))
+        {
             return self.actors.iter().any(|a| a.contains(px, py));
         }
         if let Some(sil) = &self.silhouette {
@@ -386,14 +577,14 @@ impl WorldState {
         false
     }
 
-    fn tick(&mut self) {
+    fn tick(&mut self, qh: &QueueHandle<Self>) {
         if self.last_sync.elapsed() >= Duration::from_millis(300) {
             self.last_sync = Instant::now();
             self.sync_actors();
         }
         let dragged_character = self.drag.as_ref().map(|drag| drag.actor_id.as_str());
         sync_drag_dance_pause(&mut self.drag_dance_pause, dragged_character, &self.store);
-        if !self.configured {
+        if !self.views.iter().any(|view| view.configured && (!self.compositor_paced || view.frame_ready)) {
             return;
         }
 
@@ -403,16 +594,8 @@ impl WorldState {
 
         let (out_w, out_h) = (self.output_size.0.max(1) as f32, self.output_size.1.max(1) as f32);
 
-        let region = self.build_input_region();
         if self.paused {
-            if let Some(presenter) = &mut self.presenter {
-                let view = self.world_renderer.source_view();
-                let _ = presenter.draw_view(view, [0.0, 0.0, out_w, out_h], false, &[], || {
-                    if let (Some(layer), Some(reg)) = (&self.surface, &region) {
-                        layer.wl_surface().set_input_region(Some(reg.wl_region()));
-                    }
-                });
-            }
+            self.present_outputs(false, None, qh, None);
             return;
         }
 
@@ -422,8 +605,17 @@ impl WorldState {
             .ok()
             .flatten();
 
+        let early_started = Instant::now();
+        let early_frame = if self.early_acquire {
+            self.views.iter().enumerate().find(|(_, view)| view.configured && (!self.compositor_paced || view.frame_ready))
+                .map(|(index, view)| (index, view.presenter.acquire_frame()))
+        } else { None };
+        let early_frame = early_frame.and_then(|(index, result)| match result {
+            Ok(frame) => Some((index, frame, early_started.elapsed())),
+            Err(error) => { eprintln!("Early desktop frame acquisition failed: {error:#}"); None }
+        });
         let window_snapshot = self.cursor.as_ref().and_then(|cursor| cursor.windows());
-        let windows = window_snapshot.as_deref().unwrap_or_default();
+        let windows = window_snapshot.as_ref().map_or(&[][..], |snapshot| snapshot.windows.as_slice());
         let always_on_top = crate::app::management::environment(&self.store)
             .map(|environment| environment.always_on_top)
             .unwrap_or(false);
@@ -433,10 +625,23 @@ impl WorldState {
         let cursor_point = self.cursor.as_ref().and_then(|c| c.point());
         let mut scene_lighting: Option<(LightingSettings, Option<BackdropSample>)> = None;
         let mut pending_looks: Vec<(usize, Option<[f32; 2]>, (f32, f32), f32)> = Vec::new();
-        // The shared renderer composites all characters into one image. Keep
-        // that image above windows whenever any actor is free-roaming.
-        let mut all_actors_window_attached = !self.actors.is_empty();
+        let mut panes = Vec::with_capacity(self.actors.len());
+        let desktop_panes = super::panels::WindowPanes::new(
+            if always_on_top { &[] } else { windows },
+            self.output_origin,
+            (out_w, out_h),
+        );
         let mut attached_window_ids = Vec::new();
+        let mut trace_anchor = None;
+        let hover_target = self.pointer_pos.and_then(|(x, y)| {
+            let px = x as f32 + self.output_origin.0 as f32;
+            let py = y as f32 + self.output_origin.1 as f32;
+            self.views.iter().find(|view| {
+                let (left, top) = (view.origin.0 as f32, view.origin.1 as f32);
+                view.configured && (left..left + view.size.0 as f32).contains(&px)
+                    && (top..top + view.size.1 as f32).contains(&py)
+            }).map(|view| ((px, py), view))
+        });
 
         for (idx, actor) in self.actors.iter_mut().enumerate() {
             let is_dragging = self
@@ -452,26 +657,26 @@ impl WorldState {
             let needs_placement = !actor.placed;
 
             let hover_snap = self.drag.as_ref()
-                .filter(|drag| drag.actor_id == actor.character.id && drag.button == BTN_LEFT)
-                .zip(self.pointer_pos)
-                .and_then(|(_, (x, y))| super::panels::snap_target(
-                    (x as f32 + self.output_origin.0 as f32, y as f32 + self.output_origin.1 as f32),
-                    self.output_origin, &placement, windows, &mut self.panels,
+                .filter(|drag| drag.actor_id == actor.character.id && is_snap_button(drag.button))
+                .zip(hover_target)
+                .and_then(|(_, (pointer, view))| super::panels::snap_target(
+                    pointer, view.origin, &actor.placement(view.size), windows,
                 ));
             let saved_snap = actor.character.taskbar_placement.clone();
             let snap = hover_snap.as_ref().or(saved_snap.as_ref());
-            all_actors_window_attached &= snap.is_some_and(|snap| snap.window.is_some());
             if let Some(window_id) = snap.and_then(|snap| snap.window.as_deref()) {
                 attached_window_ids.push(window_id.to_owned());
             }
             let support = snap.and_then(|snap| super::panels::resolve(snap, windows, self.output_origin, width));
             actor.window_hidden = snap
-                .and_then(|snap| snap.window.as_ref())
-                .and_then(|id| windows.iter().find(|window| &window.id == id))
-                .is_some_and(|window| !window.visible);
+                .and_then(|snap| snap.surface_id())
+                .and_then(|id| windows.iter().find(|window| window.id == id))
+                .map_or_else(|| snap.is_some_and(|snap| snap.panel.is_some()), |window| !window.visible);
             let support_edge = snap.is_some_and(|snap| snap.support_edge);
             let snap_kind = support.and(snap).map(|snap| snap.window.clone());
-            if saved_snap.is_some() && support.is_none() && window_snapshot.is_some() {
+            if saved_snap.as_ref().is_some_and(|snap| snap.window.is_some())
+                && support.is_none() && window_snapshot.is_some()
+            {
                 let _ = crate::app::management::set_taskbar_placement(&actor.character.id, None);
                 actor.character.taskbar_placement = None;
             }
@@ -603,6 +808,16 @@ impl WorldState {
                 actor.drop_offset = y - seat - floor;
             }
             actor.position = (actor.walk.x * ppm, floor + actor.drop_offset);
+            if self.trace_anchor && trace_anchor.is_none()
+                && snap.is_some_and(|snap| snap.window.is_some())
+                && let Some((_, support_y)) = support
+            {
+                trace_anchor = Some((
+                    (actor.position.0 + width * 0.5 - out_w * 0.5) / WORLD_PIXELS_PER_UNIT,
+                    (out_h * 0.5 - support_y + 24.0) / WORLD_PIXELS_PER_UNIT,
+                ));
+            }
+
 
             // Capture lighting from the primary active character for the shared scene.
             let (ax, ay, aw, ah) = actor.rect();
@@ -628,28 +843,19 @@ impl WorldState {
             let world_x = (center_px_x - out_w * 0.5) / WORLD_PIXELS_PER_UNIT;
             let world_y = (out_h * 0.5 - center_px_y) / WORLD_PIXELS_PER_UNIT;
             let model_y_offset = actor.handle.model_center.y * world_scale;
-            let attached_window = snap.is_some_and(|snap| snap.window.is_some());
-            let offset_y = if attached_window && shared.window_offset_enabled {
+            let actor_z = idx as f32 * 0.001;
+            let pane_depth = WORLD_CAMERA_Z - actor_z + if shared.window_offset_enabled {
+                shared.window_pane_depth as f32 * world_scale
+            } else {
+                0.0
+            };
+            let pane = snap.and_then(|snap| snap.surface_id())
+                .and_then(|window_id| desktop_panes.for_actor(window_id, pane_depth));
+            panes.push((root, pane));
+            let offset_y = if snap.is_some() && shared.window_offset_enabled {
                 shared.window_offset_y as f32 * world_scale
             } else {
                 0.0
-            };
-            let offset_z = if attached_window && shared.window_offset_enabled {
-                shared.window_offset_z as f32 * world_scale
-            } else {
-                0.0
-            };
-            // The shared camera is orthographic, so raw Z translation is
-            // invisible. Reproduce perspective depth from the isolated
-            // renderer by scaling around its equivalent model-space camera
-            // distance. Positive Z moves toward the camera and enlarges.
-            let depth_scale = if attached_window && shared.window_offset_enabled {
-                let camera_distance = (actor.handle.vertical * 0.5)
-                    / (35.0_f32.to_radians() * 0.5).tan();
-                (camera_distance / (camera_distance - shared.window_offset_z as f32).max(camera_distance * 0.1))
-                    .clamp(0.1, 10.0)
-            } else {
-                1.0
             };
 
             let settings = &actor.character.settings;
@@ -684,9 +890,9 @@ impl WorldState {
                 tf.translation = bevy::prelude::Vec3::new(
                     world_x,
                     world_y + offset_y - model_y_offset,
-                    idx as f32 * 2.0 + offset_z,
+                    actor_z,
                 );
-                tf.scale = bevy::prelude::Vec3::splat(world_scale * depth_scale);
+                tf.scale = bevy::prelude::Vec3::splat(world_scale);
             }
         }
 
@@ -700,7 +906,31 @@ impl WorldState {
             self.world_renderer.set_scene_lighting(&ls, sample);
         }
 
+        self.clip_pointer_region = panes.iter().any(|(_, pane)| pane.is_some());
+        let mask_enabled = self.clip_pointer_region || self.drag_hit_area == DragHitArea::Silhouette;
+        let changed = match self.world_renderer.set_attachment_panes(panes, &desktop_panes.rectangles) {
+            Ok(changed) => changed,
+            Err(error) => {
+                eprintln!("Shared World attachment data unavailable: {error:#}");
+                self.clip_pointer_region = true;
+                self.silhouette = None;
+                self.present_outputs(false, None, qh, None);
+                return;
+            }
+        };
+        if self.trace_anchor {
+            self.world_renderer.set_attachment_anchor_trace(trace_anchor);
+        }
+        if changed {
+            self.last_pane_change = Some(now);
+        }
+        let stable_pane = self.last_pane_change.is_none_or(|last_change| {
+            now.duration_since(last_change) >= Duration::from_millis(18)
+        });
+        self.world_renderer.update_hit_capture(mask_enabled && stable_pane, now, changed);
+        let update_started = Instant::now();
         self.world_renderer.app.update();
+        let update_elapsed = update_started.elapsed();
         let debug_now = Instant::now();
         for actor in &mut self.actors {
             let world = self.world_renderer.app.world();
@@ -746,47 +976,129 @@ impl WorldState {
             }
             actor.last_debug_dragging = dragging;
         }
-        self.world_renderer
-            .update_hit_capture(self.drag_hit_area == DragHitArea::Silhouette, Instant::now());
-        if self.drag_hit_area == DragHitArea::Silhouette {
-            if let Some(mask) = self.world_renderer.hit_mask() {
-                self.silhouette = Some(Silhouette::from_image(mask));
-            }
-        } else {
-            self.silhouette = None;
-        }
+        self.silhouette = mask_enabled
+            .then(|| self.world_renderer.hit_mask())
+            .flatten()
+            .map(Silhouette::from_image);
 
-        let region = self.build_input_region();
-        let view = self.world_renderer.source_view();
-        if let Some(presenter) = &mut self.presenter {
-            // A shared surface cannot mask one actor independently. Clip it
-            // only when every visible actor is attached; free-roaming actors
-            // always remain above normal windows.
-            let occlusion = if all_actors_window_attached && !always_on_top {
-                attached_window_ids.iter().flat_map(|window_id| {
-                    super::panels::occlusion_rects(windows, window_id, self.output_origin, (out_w, out_h))
-                }).collect()
-            } else {
-                Vec::new()
-            };
-            let _ = presenter.draw_view(view, [0.0, 0.0, out_w, out_h], !self.actors.is_empty(), &occlusion, || {
-                if let (Some(layer), Some(reg)) = (&self.surface, &region) {
-                    layer.wl_surface().set_input_region(Some(reg.wl_region()));
-                }
-            });
+        let revision = if attached_window_ids.is_empty() {
+            None
+        } else {
+            window_snapshot.as_ref().and_then(|snapshot| snapshot.revision)
+        };
+        let submitted = self.present_outputs(!self.actors.is_empty(), revision, qh, early_frame);
+        if let Some((submitted_at, acquire_elapsed)) = submitted
+            && let Some(snapshot) = &window_snapshot
+            && let Some(window_id) = attached_window_ids.first()
+            && let Some(cursor) = &mut self.cursor
+        {
+            cursor.trace_window_submission(snapshot, window_id, submitted_at, update_elapsed, acquire_elapsed);
+        }
+    }
+}
+
+struct PresentationTrace {
+    revision: u64,
+    submitted_ns: Option<i128>,
+}
+
+impl Dispatch<WpPresentation, ()> for WorldState {
+    fn event(
+        state: &mut Self,
+        _: &WpPresentation,
+        event: wp_presentation::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_presentation::Event::ClockId { clk_id } = event {
+            state.presentation_clock = i32::try_from(clk_id).ok().map(ClockId::from_raw);
+            eprintln!("Window follow presentation clock: clock_id={clk_id}");
+        }
+    }
+}
+
+impl Dispatch<WpPresentationFeedback, PresentationTrace> for WorldState {
+    fn event(
+        _: &mut Self,
+        _: &WpPresentationFeedback,
+        event: wp_presentation_feedback::Event,
+        trace: &PresentationTrace,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let revision = trace.revision;
+        match event {
+            wp_presentation_feedback::Event::Presented {
+                tv_sec_hi, tv_sec_lo, tv_nsec, refresh, seq_hi, seq_lo, flags,
+            } => {
+                let seconds = (u64::from(tv_sec_hi) << 32) | u64::from(tv_sec_lo);
+                let sequence = (u64::from(seq_hi) << 32) | u64::from(seq_lo);
+                let submit_to_present_us = trace.submitted_ns.map(|submitted_ns| {
+                    (i128::from(seconds) * 1_000_000_000 + i128::from(tv_nsec) - submitted_ns) / 1_000
+                });
+                eprintln!(
+                    "Window follow presented: revision={revision} time={seconds}.{tv_nsec:09} refresh_ns={refresh} sequence={sequence} submit_to_present_us={submit_to_present_us:?} flags={flags:?}"
+                );
+            }
+            wp_presentation_feedback::Event::Discarded => {
+                eprintln!("Window follow discarded: revision={revision}");
+            }
+            _ => {}
+        }
+    }
+}
+
+wayland_client::delegate_noop!(WorldState: ignore WpFractionalScaleManagerV1);
+wayland_client::delegate_noop!(WorldState: ignore WpViewporter);
+wayland_client::delegate_noop!(WorldState: ignore WpViewport);
+
+impl Dispatch<WpFractionalScaleV1, wl_output::WlOutput> for WorldState {
+    fn event(
+        state: &mut Self,
+        _: &WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        output: &wl_output::WlOutput,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event
+            && scale > 0
+            && let Some(view) = state.views.iter_mut().find(|view| view.output == *output)
+            && let Some(fractional) = &mut view.fractional
+        {
+            fractional.scale_120 = Some(scale);
+            if view.configured && let Err(error) = view.configure() {
+                eprintln!("Shared World fractional output scaling failed: {error:#}");
+            }
         }
     }
 }
 
 impl CompositorHandler for WorldState {
-    fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: i32) {}
-    fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
-    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
-    fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, output: &wl_output::WlOutput) {
-        if let Some(info) = self.outputs.info(output) {
-            self.output_origin = info.location;
+    fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &wl_surface::WlSurface, scale: i32) {
+        if let Some(view) = self.views.iter_mut().find(|view| view.layer.wl_surface() == surface)
+            && scale > 0 && view.scale != scale as u32
+        {
+            view.scale = scale as u32;
+            if view.configured && let Err(error) = view.configure() {
+                eprintln!("Shared World output scaling failed: {error:#}");
+            }
         }
     }
+
+    fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
+
+    fn frame(&mut self, _: &Connection, qh: &QueueHandle<Self>, surface: &wl_surface::WlSurface, _: u32) {
+        if let Some(view) = self.views.iter_mut().find(|view| view.layer.wl_surface() == surface) {
+            view.frame_ready = true;
+            if self.compositor_paced && self.last_tick.elapsed() >= Duration::from_millis(4) {
+                self.tick(qh);
+            }
+        }
+    }
+
+    fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
     fn surface_leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
 }
 
@@ -794,34 +1106,68 @@ impl OutputHandler for WorldState {
     fn output_state(&mut self) -> &mut OutputState {
         &mut self.outputs
     }
-    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, output: wl_output::WlOutput) {
-        if let Some(info) = self.outputs.info(&output)
-            && let Some((w, h)) = info.logical_size
-            && w > 0
-            && h > 0
-        {
-            self.output_size = (w as u32, h as u32);
-            self.output_origin = info.location;
+
+    fn new_output(&mut self, connection: &Connection, qh: &QueueHandle<Self>, output: wl_output::WlOutput) {
+        let Some(info) = self.outputs.info(&output) else { return; };
+        let surface = self.compositor.create_surface(qh);
+        let layer = self.shell.create_layer_surface(qh, surface, Layer::Overlay, Some("dock"), Some(&output));
+        layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
+        layer.set_exclusive_zone(-1);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        if let Ok(region) = Region::new(&self.compositor) {
+            layer.wl_surface().set_input_region(Some(region.wl_region()));
+        }
+        let fractional = self.fractional.as_ref().map(|(manager, viewporter)| FractionalOutput {
+            viewport: viewporter.get_viewport(layer.wl_surface(), qh, ()),
+            subscription: manager.get_fractional_scale(layer.wl_surface(), qh, output.clone()),
+            scale_120: None,
+        });
+        layer.commit();
+        match Presenter::from_app(&self.world_renderer.app, connection.clone(), layer.clone()) {
+            Ok(presenter) => self.views.push(WorldOutput {
+                presenter, layer, output,
+                origin: info.logical_position.unwrap_or(info.location),
+                size: info.logical_size.map_or((0, 0), |(width, height)| (width.max(0) as u32, height.max(0) as u32)),
+                scale: info.scale_factor.max(1) as u32,
+                configured: false,
+                frame_ready: true,
+                fractional,
+            }),
+            Err(error) => eprintln!("Shared World could not open output {:?}: {error:#}", info.name),
         }
     }
-    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
-    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+
+    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, output: wl_output::WlOutput) {
+        if let Some(info) = self.outputs.info(&output)
+            && let Some(view) = self.views.iter_mut().find(|view| view.output == output)
+        {
+            view.origin = info.logical_position.unwrap_or(info.location);
+            self.update_desktop_extent();
+        }
+    }
+
+    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, output: wl_output::WlOutput) {
+        self.views.retain(|view| view.output != output);
+        self.update_desktop_extent();
+    }
 }
 
 impl LayerShellHandler for WorldState {
-    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) {
-        self.exit = true;
-        self.loop_signal.stop();
+    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
+        self.views.retain(|view| view.layer != *layer);
+        self.update_desktop_extent();
     }
-    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface, configure: LayerSurfaceConfigure, _: u32) {
-        if configure.new_size.0 > 0 && configure.new_size.1 > 0 {
-            self.output_size = configure.new_size;
+
+    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface, configure: LayerSurfaceConfigure, _: u32) {
+        if let Some(view) = self.views.iter_mut().find(|view| view.layer == *layer) {
+            if configure.new_size.0 > 0 && configure.new_size.1 > 0 {
+                view.size = configure.new_size;
+            }
+            if let Err(error) = view.configure() {
+                eprintln!("Shared World output configuration failed: {error:#}");
+            }
+            self.update_desktop_extent();
         }
-        if let Some(presenter) = &mut self.presenter {
-            let _ = presenter.configure(self.output_size.0, self.output_size.1);
-        }
-        self.configured = true;
-        self.update_input_region();
     }
 }
 
@@ -849,8 +1195,15 @@ impl SeatHandler for WorldState {
 impl PointerHandler for WorldState {
     fn pointer_frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_pointer::WlPointer, events: &[PointerEvent]) {
         for ev in events {
-            self.pointer_pos = Some(ev.position);
-            let (px, py) = (ev.position.0 as f32, ev.position.1 as f32);
+            let Some(view) = self.views.iter().find(|view| *view.layer.wl_surface() == ev.surface) else {
+                continue;
+            };
+            let position = (
+                ev.position.0 + f64::from(view.origin.0 - self.output_origin.0),
+                ev.position.1 + f64::from(view.origin.1 - self.output_origin.1),
+            );
+            self.pointer_pos = Some(position);
+            let (px, py) = (position.0 as f32, position.1 as f32);
             match ev.kind {
                 PointerEventKind::Motion { .. } => {
                     let hit_ok = self.hits_pointer(px, py);
@@ -859,8 +1212,8 @@ impl PointerHandler for WorldState {
                     }
                     if let Some(drag) = &mut self.drag {
                         drag.target = (
-                            (ev.position.0 - drag.grab_offset.0) as f32,
-                            (ev.position.1 - drag.grab_offset.1) as f32,
+                            (position.0 - drag.grab_offset.0) as f32,
+                            (position.1 - drag.grab_offset.1) as f32,
                         );
                     }
                 }
@@ -875,7 +1228,7 @@ impl PointerHandler for WorldState {
                     {
                         let id = hit.character.id.clone();
                         let pos = hit.position;
-                        if button == BTN_LEFT {
+                        if is_snap_button(button) {
                             if let Some(actor) = self.actors.iter_mut().find(|a| a.character.id == id)
                                 && actor.character.taskbar_placement.take().is_some()
                             {
@@ -884,8 +1237,8 @@ impl PointerHandler for WorldState {
                             self.drag = Some(DragState {
                                 actor_id: id.clone(),
                                 grab_offset: (
-                                    ev.position.0 - f64::from(pos.0),
-                                    ev.position.1 - f64::from(pos.1),
+                                    position.0 - f64::from(pos.0),
+                                    position.1 - f64::from(pos.1),
                                 ),
                                 target: pos,
                                 button,
@@ -904,10 +1257,10 @@ impl PointerHandler for WorldState {
                     if let Some(actor) = self.actors.iter_mut().find(|a| a.character.id == drag.actor_id) {
                         let placement = actor.placement(self.output_size);
                         actor.drop_offset = placement.put(&mut actor.walk, drag.target);
-                        if button == BTN_LEFT {
+                        if is_snap_button(button) {
                             let pointer = (px + self.output_origin.0 as f32, py + self.output_origin.1 as f32);
-                            let windows = self.cursor.as_ref().and_then(|cursor| cursor.windows()).unwrap_or_default();
-                            if let Some(snap) = super::panels::snap_target(pointer, self.output_origin, &placement, &windows, &mut self.panels)
+                            let windows = self.cursor.as_ref().and_then(|cursor| cursor.windows()).map(|snapshot| snapshot.windows).unwrap_or_default();
+                            if let Some(snap) = super::panels::snap_target(pointer, view.origin, &actor.placement(view.size), &windows)
                                 && crate::app::management::set_taskbar_placement(&drag.actor_id, Some(snap.clone())).is_ok()
                             {
                                 actor.character.taskbar_placement = Some(snap);
@@ -958,28 +1311,72 @@ pub(crate) fn run() -> Result<()> {
     let shm = Shm::bind(&globals, &qh).context("binding wl_shm")?;
     let outputs = OutputState::new(&globals, &qh);
     let seats = SeatState::new(&globals, &qh);
+    let fractional = globals.bind::<WpFractionalScaleManagerV1, _, _>(&qh, 1..=1, ()).ok()
+        .zip(globals.bind::<WpViewporter, _, _>(&qh, 1..=1, ()).ok());
 
     let mut event_loop: EventLoop<WorldState> = EventLoop::try_new()?;
     let loop_signal = event_loop.get_signal();
 
-    let wl_surface = compositor.create_surface(&qh);
-    let layer = layer_shell.create_layer_surface(
-        &qh,
-        wl_surface,
-        Layer::Overlay,
-        // Match per-character windows on KWin, including fullscreen and Peek.
-        Some("dock"),
-        None,
-    );
-    layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
-    layer.set_exclusive_zone(-1);
-    layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-    layer.commit();
-
     let output_size = (1920, 1080);
     let world_renderer = SharedWorldRenderer::new(output_size, render_scale)?;
-    let presenter = Presenter::from_app(&world_renderer.app, connection.clone(), layer.clone())?;
-    let cursor = Cursor::start().ok();
+    let pacing = std::env::var("DESKTOP_COMPANION_EXPERIMENT_PACING").ok();
+    let compositor_paced = matches!(pacing.as_deref(), Some("compositor" | "wake-compositor" | "coalesced-compositor"));
+    let early_acquire = std::env::var_os("DESKTOP_COMPANION_EXPERIMENT_EARLY_ACQUIRE").is_some();
+    let coalesced = matches!(pacing.as_deref(), Some("coalesced" | "coalesced-compositor"));
+    let frame_queue = qh.clone();
+    let clock = Dispatcher::new(Timer::from_duration(Duration::from_millis(16)), move |_, _, state: &mut WorldState| {
+        let start = Instant::now();
+        state.tick(&frame_queue);
+        if state.exit {
+            TimeoutAction::Drop
+        } else {
+            let interval = state.frame_interval();
+            if std::env::var_os("DESKTOP_COMPANION_TRACE_WINDOW_FOLLOW").is_some()
+                && state.reported_frame_interval != Some(interval)
+            {
+                eprintln!("Window follow frame interval: {:?}", interval);
+                state.reported_frame_interval = Some(interval);
+            }
+            TimeoutAction::ToInstant((start + interval).max(Instant::now() + Duration::from_micros(500)))
+        }
+    });
+    let frame_token = event_loop.handle().register_dispatcher(clock.clone())
+        .map_err(|error| anyhow::anyhow!("registering frame clock: {error}"))?;
+    let wake = if coalesced || matches!(pacing.as_deref(), Some("wake" | "wake-compositor")) {
+        let (wake, source) = make_ping()?;
+        let handle = qh.clone();
+        let loop_handle = event_loop.handle();
+        let clock_handle = loop_handle.clone();
+        loop_handle.insert_source(source, move |_, _, state| {
+            if coalesced {
+                let earliest = (state.last_tick + Duration::from_millis(4)).max(Instant::now());
+                let deadline = clock.as_source_ref().current_deadline();
+                if deadline.is_none_or(|deadline| earliest < deadline) {
+                    clock.as_source_mut().set_deadline(earliest);
+                    if let Err(error) = clock_handle.update(&frame_token) {
+                        eprintln!("Desktop-state wakeup failed: {error}");
+                    }
+                }
+            } else if state.last_tick.elapsed() >= Duration::from_millis(4) {
+                state.tick(&handle);
+            }
+        }).map_err(|error| anyhow::anyhow!("registering desktop-state wakeup: {error}"))?;
+        Some(wake)
+    } else {
+        None
+    };
+    let cursor = Cursor::start(wake).ok();
+    let presentation_trace = if std::env::var_os("DESKTOP_COMPANION_TRACE_WINDOW_FOLLOW").is_some() {
+        match globals.bind::<WpPresentation, _, _>(&qh, 1..=1, ()) {
+            Ok(presentation) => Some(presentation),
+            Err(error) => {
+                eprintln!("Window follow presentation feedback unavailable: {error}");
+                None
+            }
+        }
+    } else {
+        None
+    };
 
     let mut state = WorldState {
         store,
@@ -990,20 +1387,28 @@ pub(crate) fn run() -> Result<()> {
         seats,
         pointer: None,
         cursor,
-        surface: Some(layer),
-        presenter: Some(presenter),
+        shell: layer_shell,
+        fractional,
+        views: Vec::new(),
         world_renderer,
+        presentation_trace,
+        last_feedback_revision: None,
+        presentation_clock: None,
+        trace_anchor: std::env::var_os("DESKTOP_COMPANION_TRACE_ANCHOR").is_some(),
+        last_pane_change: None,
         actors: Vec::new(),
         output_size,
         output_origin: (0, 0),
-        configured: false,
+        compositor_paced,
+        early_acquire,
+        reported_frame_interval: None,
         paused: false,
         pointer_pos: None,
         drag: None,
-        panels: super::panels::PanelSnapshot::default(),
         drag_dance_pause: None,
         drag_hit_area,
         silhouette: None,
+        clip_pointer_region: false,
         last_sync: Instant::now() - Duration::from_secs(1),
         last_tick: Instant::now(),
         exit: false,
@@ -1014,19 +1419,6 @@ pub(crate) fn run() -> Result<()> {
     WaylandSource::new(connection, event_queue)
         .insert(event_loop.handle())
         .map_err(|e| anyhow::anyhow!("inserting Wayland source: {e}"))?;
-
-    let timer = Timer::from_duration(Duration::from_millis(33));
-    event_loop
-        .handle()
-        .insert_source(timer, |_, _, state| {
-            state.tick();
-            if state.exit {
-                TimeoutAction::Drop
-            } else {
-                TimeoutAction::ToDuration(Duration::from_millis(33))
-            }
-        })
-        .map_err(|e| anyhow::anyhow!("inserting frame timer: {e}"))?;
 
     while !state.exit {
         event_loop.dispatch(Some(Duration::from_millis(50)), &mut state)?;

@@ -89,6 +89,8 @@ pub struct WanderArea {
 pub struct Playlist {
     pub clips: Vec<String>,
     pub weights: Vec<u16>,
+    /// Optional user-facing labels aligned by index with `clips`.
+    pub names: Vec<String>,
 }
 
 pub const BUNDLED_IDLE: &str = "bundled:idle";
@@ -99,6 +101,7 @@ impl Playlist {
         Self {
             clips: vec![id.into()],
             weights: vec![1],
+            names: Vec::new(),
         }
     }
 }
@@ -249,11 +252,14 @@ shared_settings! {
     window_offset_enabled: bool = false,
     window_offset_y: f64 = 0.0,
     window_offset_z: f64 = 0.0,
+    window_pane_depth: f64 = 0.0,
     lighting_technology: LightingTechnology = LightingTechnology::Auto,
     lighting_settings: LightingSettings = LightingSettings::default(),
     wander_mode: WanderMode = WanderMode::FullScreen,
     idle_playlist: Playlist = Playlist::bundled(BUNDLED_IDLE),
     walk_playlist: Playlist = Playlist::bundled(BUNDLED_WALK),
+    sit_playlist: Playlist = Playlist::default(),
+    lay_playlist: Playlist = Playlist::default(),
     taskbar_playlist: Playlist = Playlist::default(),
     reaction_playlist: Playlist = Playlist::default(),
     gesture_playlist: Playlist = Playlist::default(),
@@ -554,8 +560,23 @@ pub struct TaskbarPlacement {
     pub window: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_offset: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<PanelAttachment>,
     #[serde(default)]
     pub support_edge: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelAttachment {
+    pub id: String,
+    pub along: f32,
+}
+
+impl TaskbarPlacement {
+    pub fn surface_id(&self) -> Option<&str> {
+        self.panel.as_ref().map(|panel| panel.id.as_str()).or(self.window.as_deref())
+    }
 }
 
 #[derive(Deserialize, PartialEq, Serialize)]

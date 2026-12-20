@@ -1,4 +1,5 @@
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDBusConnection>
 #include <QDBusInterface>
 #include <QDBusReply>
@@ -21,13 +22,62 @@ public:
     bool windowsReady = false;
     bool alwaysOnTop = false;
     QJsonArray windows;
+    qint64 windowsUpdatedAt = 0;
+    qint64 windowsReceivedAt = 0;
+    quint64 windowsRevision = 0;
 public slots:
     void update(int nx, int ny) { x = nx; y = ny; valid = true; }
     bool getAlwaysOnTop() const { return alwaysOnTop; }
     void setAlwaysOnTop(bool enabled) { alwaysOnTop = enabled; }
     void updateWindows(const QString &json) {
         const auto document = QJsonDocument::fromJson(json.toUtf8());
-        if (document.isArray()) { windows = document.array(); windowsReady = true; }
+        if (!document.isObject()) return;
+        const auto object = document.object();
+        const auto revision = object.value("revision").toVariant().toULongLong();
+        if (revision <= windowsRevision) return;
+        const auto receivedAt = QDateTime::currentMSecsSinceEpoch();
+        if (object.value("full").toBool()) {
+            if (!object.value("windows").isArray()) return;
+            windows = object.value("windows").toArray();
+            for (qsizetype index = 0; index < windows.size(); ++index) {
+                auto window = windows[index].toObject();
+                window.insert("updatedAt", window.value("updatedAt").toString().toLongLong());
+                window.insert("receivedAt", receivedAt);
+                windows[index] = window;
+            }
+        } else {
+            if (!object.value("changes").isArray()) return;
+            const auto changes = object.value("changes").toArray();
+            for (const auto &changeValue : changes) {
+                const auto change = changeValue.toObject();
+                const auto id = change.value("id").toString();
+                if (id.isEmpty()) continue;
+                for (qsizetype index = 0; index < windows.size(); ++index) {
+                    auto window = windows[index].toObject();
+                    if (window.value("id").toString() != id) continue;
+                    for (const auto key : {"x", "y", "width", "height", "panelEdge", "visible", "snapEligible"}) {
+                        if (change.contains(QLatin1String(key))) window.insert(QLatin1String(key), change.value(QLatin1String(key)));
+                    }
+                    window.insert("updatedAt", change.value("updatedAt").toString().toLongLong());
+                    window.insert("receivedAt", receivedAt);
+                    windows[index] = window;
+                    break;
+                }
+            }
+        }
+        windowsUpdatedAt = object.value("updatedAt").toString().toLongLong();
+        windowsReceivedAt = receivedAt;
+        windowsRevision = revision;
+        windowsReady = true;
+        QJsonObject sample;
+        sample.insert("windows", windows);
+        sample.insert("windowsUpdatedAt", windowsUpdatedAt);
+        sample.insert("windowsReceivedAt", windowsReceivedAt);
+        sample.insert("windowsRevision", static_cast<qint64>(windowsRevision));
+        const auto output = QJsonDocument(sample).toJson(QJsonDocument::Compact);
+        std::fwrite(output.constData(), 1, static_cast<size_t>(output.size()), stdout);
+        std::fputc('\n', stdout);
+        std::fflush(stdout);
     }
 };
 int main(int argc, char **argv) {
@@ -41,35 +91,34 @@ int main(int argc, char **argv) {
     }
     QTemporaryFile script;
     const QString code = QStringLiteral(
-        "var sent=0,windowsSent=0,closed=new Set();function publish(){var now=Date.now();if(now-sent<33)return;sent=now;var p=workspace.cursorPos;callDBus('%1','/Cursor','org.desktopcompanion.Cursor','update',p.x,p.y);if(now-windowsSent>=100){windowsSent=now;publishWindows();}}\n"
+        "var sent=0,windowsSent=0,closed=new Set(),windowsRevision=0,windowsInFlight=false,pendingFull=null,pendingChanges={};"
+        "function isPanel(w){return w.dock&&(String(w.resourceClass)==='plasmashell'||String(w.resourceClass)==='org.kde.plasmashell'||w.desktopFileName==='org.kde.plasmashell');}"
+        "function trackedWindow(w){return w.normalWindow||w.dialog||isPanel(w);}"
+        "function panelEdge(w,g){var o=w.output;if(!isPanel(w)||!o)return null;var s=o.geometry;if(!s)return null;return g.width>=g.height?(g.y+g.height/2<s.y+s.height/2?'top':'bottom'):(g.x+g.width/2<s.x+s.width/2?'left':'right');}"
+        "function visibleWindow(w,g){var o=w.output,desktopVisible=!w.desktops.length||(o&&w.desktops.includes(workspace.currentDesktopForScreen(o)));var activityVisible=!w.activities.length||w.activities.indexOf(workspace.currentActivity)!==-1;if(w.minimized||w.hidden||!desktopVisible||!activityVisible)return false;if(!isPanel(w)||!o)return true;var s=o.geometry;return w.readyForPainting!==false&&(!s||(g.x<s.x+s.width&&g.x+g.width>s.x&&g.y<s.y+s.height&&g.y+g.height>s.y));}"
+        "function makeFull(){var now=String(Date.now());var windows=workspace.stackingOrder.filter(function(w){return trackedWindow(w)&&!closed.has(String(w.internalId));}).map(function(w){var g=w.frameGeometry,visible=visibleWindow(w,g),panel=isPanel(w);return {id:String(w.internalId),x:g.x,y:g.y,width:g.width,height:g.height,visible:visible,snapEligible:visible&&!panel&&!w.fullScreen,panelEdge:panelEdge(w,g),updatedAt:now};});return {full:true,updatedAt:now,windows:windows};}"
+        "function mergeGeometry(change){pendingChanges[change.id]=change;}"
+        "function flushWindows(){if(windowsInFlight)return;var payload;if(pendingFull){payload=pendingFull;pendingFull=null;pendingChanges={};}else{var changes=Object.keys(pendingChanges).map(function(id){return pendingChanges[id];});if(!changes.length)return;pendingChanges={};payload={full:false,updatedAt:changes.reduce(function(latest,change){return change.updatedAt>latest?change.updatedAt:latest;},changes[0].updatedAt),changes:changes};}payload.revision=++windowsRevision;windowsInFlight=true;callDBus('%1','/Cursor','org.desktopcompanion.Cursor','updateWindows',JSON.stringify(payload),function(){windowsInFlight=false;flushWindows();});}"
+        "function publishWindows(){var snapshot=makeFull();if(windowsInFlight){pendingFull=snapshot;pendingChanges={};}else{pendingFull=snapshot;flushWindows();}syncLayerState();}"
+        "function publishGeometry(w){var g=w.frameGeometry,change={id:String(w.internalId),x:g.x,y:g.y,width:g.width,height:g.height,updatedAt:String(Date.now())};if(isPanel(w)){change.panelEdge=panelEdge(w,g);change.visible=visibleWindow(w,g);}if(windowsInFlight){if(pendingFull){pendingFull=makeFull();pendingChanges={};}else{mergeGeometry(change);}}else{pendingChanges={};mergeGeometry(change);flushWindows();}}"
+        "function publish(){var now=Date.now();if(now-sent>=16){sent=now;var p=workspace.cursorPos;callDBus('%1','/Cursor','org.desktopcompanion.Cursor','update',p.x,p.y);}if(now-windowsSent>=100){windowsSent=now;publishWindows();}}\n"
         "workspace.cursorPosChanged.connect(publish);publish();\n"
         "var layerState=null,layerPollAt=0,layerPollPending=false;"
         "function syncLayerState(){var now=Date.now();if(layerPollPending||now-layerPollAt<250)return;layerPollAt=now;layerPollPending=true;"
         "callDBus('%1','/Cursor','org.desktopcompanion.Cursor','getAlwaysOnTop',function(above){layerPollPending=false;above=!!above;if(layerState===above)return;layerState=above;"
         "workspace.windowList().forEach(function(w){if(w.resourceClass==='desktop-companion'&&w.windowType===2&&w.keepAbove!==above)w.keepAbove=above;});});}"
-        "function publishWindows() {"
-        "var activity=workspace.currentActivity;"
-        "var windows=workspace.stackingOrder.filter(function(w) {"
-        "return (w.normalWindow || w.dialog) && !closed.has(String(w.internalId));"
-        "}).map(function(w) {var g=w.frameGeometry;"
-        "var desktopVisible=!w.desktops.length || w.desktops.includes(workspace.currentDesktopForScreen(w.output));"
-        "var activityVisible=!w.activities.length || w.activities.indexOf(activity)!==-1;"
-        "var visible=!w.minimized&&!w.hidden&&desktopVisible&&activityVisible;"
-        "return {id:String(w.internalId),x:g.x,y:g.y,width:g.width,height:g.height,visible:visible,snapEligible:visible&&!w.fullScreen};});"
-        "callDBus('%1','/Cursor','org.desktopcompanion.Cursor','updateWindows',JSON.stringify(windows));"
-        "syncLayerState();"
-        "}\n"
         "function connect(signal, fn){if(signal)signal.connect(fn);}"
         "var tracked=[];"
         "function watchWindows(){"
         "var current=workspace.stackingOrder;"
         "closed.forEach(function(id){if(!current.some(function(w){return String(w.internalId)===id;}))closed.delete(id);});"
         "current.forEach(function(w){if(w.resourceClass==='desktop-companion'&&w.windowType===2&&layerState!==null&&w.keepAbove!==layerState)w.keepAbove=layerState;"
-        "if(!(w.normalWindow || w.dialog) || tracked.indexOf(w)!==-1)return;"
-        "tracked.push(w);connect(w.frameGeometryChanged,publishWindows);"
+        "if(!trackedWindow(w)||tracked.indexOf(w)!==-1)return;"
+        "tracked.push(w);connect(w.frameGeometryChanged,function(){publishGeometry(w);});"
         "connect(w.minimizedChanged,publishWindows);connect(w.desktopsChanged,publishWindows);"
         "connect(w.activitiesChanged,publishWindows);connect(w.fullScreenChanged,publishWindows);"
-        "connect(w.hiddenChanged,publishWindows);"
+        "connect(w.hiddenChanged,publishWindows);connect(w.outputChanged,publishWindows);"
+        "if(isPanel(w)){connect(w.windowShown,publishWindows);connect(w.windowHidden,publishWindows);connect(w.readyForPaintingChanged,publishWindows);}"
         "var id=String(w.internalId);connect(w.closed,function(){closed.add(id);publishWindows();});});"
         "publishWindows();}"
         "workspace.windowAdded.connect(watchWindows);"
@@ -122,20 +171,15 @@ int main(int argc, char **argv) {
     });
     QTimer timer;
     QObject::connect(&timer, &QTimer::timeout, [&] {
-        if (!receiver.valid && !receiver.windowsReady) return;
+        if (!receiver.valid) return;
         QJsonObject sample;
-        if (receiver.valid) {
-            sample.insert("x", receiver.x);
-            sample.insert("y", receiver.y);
-        }
-        if (receiver.windowsReady) {
-            sample.insert("windows", receiver.windows);
-        }
+        sample.insert("x", receiver.x);
+        sample.insert("y", receiver.y);
         const auto json = QJsonDocument(sample).toJson(QJsonDocument::Compact);
         std::fwrite(json.constData(), 1, static_cast<size_t>(json.size()), stdout);
         std::fputc('\n', stdout); std::fflush(stdout);
     });
-    timer.start(33);
+    timer.start(16);
     return app.exec();
 }
 #include "cursor.moc"

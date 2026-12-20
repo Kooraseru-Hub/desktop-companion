@@ -18,6 +18,8 @@ pub struct Presenter {
     binding: Option<(TextureViewId, wgpu::BindGroup)>,
     rectangle: wgpu::Buffer,
     occlusion: wgpu::Buffer,
+    occlusion_capacity: usize,
+    occlusion_limit: usize,
 }
 
 impl Presenter {
@@ -29,7 +31,11 @@ impl Presenter {
         Self::from_app(&renderer.app, connection, layer)
     }
 
-    pub fn from_app(app: &bevy::prelude::App, connection: Connection, layer: LayerSurface) -> Result<Self> {
+    pub fn from_app(
+        app: &bevy::prelude::App,
+        connection: Connection,
+        layer: LayerSurface,
+    ) -> Result<Self> {
         let world = app.sub_app(bevy::render::RenderApp).world();
         let instance = world.resource::<RenderInstance>();
         let adapter = world.resource::<RenderAdapter>();
@@ -49,18 +55,46 @@ impl Presenter {
         .into_iter()
         .find(|f| caps.formats.contains(f))
         .context("GPU surface has no supported linear-format alpha target")?;
+        let present_mode =
+            match std::env::var("DESKTOP_COMPANION_EXPERIMENT_PRESENT_MODE").as_deref() {
+                Ok("mailbox") => wgpu::PresentMode::Mailbox,
+                Ok("immediate") => wgpu::PresentMode::Immediate,
+                Ok("fifo-relaxed") => wgpu::PresentMode::FifoRelaxed,
+                Ok("fifo") | Err(_) => wgpu::PresentMode::Fifo,
+                Ok(mode) => bail!("unknown experimental presentation mode {mode}"),
+            };
+        ensure!(
+            caps.present_modes.contains(&present_mode),
+            "presentation mode {present_mode:?} unavailable, supported modes: {:?}",
+            caps.present_modes
+        );
+        let frame_latency =
+            match std::env::var("DESKTOP_COMPANION_EXPERIMENT_FRAME_LATENCY").as_deref() {
+                Ok("1") => 1,
+                Ok("2") | Err(_) => 2,
+                Ok(value) => bail!("unknown experimental frame latency {value}"),
+            };
+        if std::env::var_os("DESKTOP_COMPANION_TRACE_WINDOW_FOLLOW").is_some() {
+            eprintln!(
+                "Window follow surface: modes={:?} mode={present_mode:?} requested_latency={frame_latency}",
+                caps.present_modes
+            );
+        }
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
             color_space: wgpu::SurfaceColorSpace::Auto,
             width: 480,
             height: 560,
-            present_mode: wgpu::PresentMode::Fifo,
-            desired_maximum_frame_latency: 2,
+            present_mode,
+            desired_maximum_frame_latency: frame_latency,
             alpha_mode: wgpu::CompositeAlphaMode::PreMultiplied,
             view_formats: vec![],
         };
         let gpu = device.wgpu_device();
+        let max_occlusion_bytes = device.limits().max_storage_buffer_binding_size as usize;
+        let occlusion_limit = max_occlusion_bytes.saturating_sub(16) / 16;
+        let occlusion_capacity = 64.min(occlusion_limit);
         let layout = gpu.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("avatar presentation layout"),
             entries: &[
@@ -94,7 +128,7 @@ impl Presenter {
                     binding: 3,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
                         has_dynamic_offset: false,
                         min_binding_size: None,
                     },
@@ -143,14 +177,14 @@ impl Presenter {
         });
         let rectangle = gpu.create_buffer(&wgpu::BufferDescriptor {
             label: Some("logical avatar rectangle"),
-            size: 16,
+            size: 32,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let occlusion = gpu.create_buffer(&wgpu::BufferDescriptor {
             label: Some("window pane occlusion"),
-            size: 16 + 64 * 16,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            size: (16 + occlusion_capacity * 16) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         Ok(Self {
@@ -164,6 +198,8 @@ impl Presenter {
             binding: None,
             rectangle,
             occlusion,
+            occlusion_capacity,
+            occlusion_limit,
         })
     }
 
@@ -194,9 +230,17 @@ impl Presenter {
         viewport: [f32; 4],
         visible: bool,
         occlusion_rects: &[[f32; 4]],
+        foreground_fraction: f32,
         before_present: impl FnOnce(),
     ) -> Result<bool> {
-        self.draw_view(renderer.source_view(), viewport, visible, occlusion_rects, before_present)
+        self.draw_view(
+            renderer.source_view(),
+            viewport,
+            visible,
+            occlusion_rects,
+            foreground_fraction,
+            before_present,
+        )
     }
 
     pub fn draw_view(
@@ -205,6 +249,92 @@ impl Presenter {
         viewport: [f32; 4],
         visible: bool,
         occlusion_rects: &[[f32; 4]],
+        foreground_fraction: f32,
+        before_present: impl FnOnce(),
+    ) -> Result<bool> {
+        self.draw_view_region(
+            source_view,
+            viewport,
+            [0.0, 0.0, 1.0, 1.0],
+            visible,
+            occlusion_rects,
+            foreground_fraction,
+            before_present,
+        )
+    }
+
+    pub fn draw_view_region(
+        &mut self,
+        source_view: Option<bevy::render::render_resource::TextureView>,
+        viewport: [f32; 4],
+        source: [f32; 4],
+        visible: bool,
+        occlusion_rects: &[[f32; 4]],
+        foreground_fraction: f32,
+        before_present: impl FnOnce(),
+    ) -> Result<bool> {
+        self.draw_view_region_timed(
+            source_view,
+            viewport,
+            source,
+            visible,
+            occlusion_rects,
+            foreground_fraction,
+            before_present,
+        )
+        .map(|(drawn, _)| drawn)
+    }
+
+    pub fn draw_view_region_timed(
+        &mut self,
+        source_view: Option<bevy::render::render_resource::TextureView>,
+        viewport: [f32; 4],
+        source: [f32; 4],
+        visible: bool,
+        occlusion_rects: &[[f32; 4]],
+        foreground_fraction: f32,
+        before_present: impl FnOnce(),
+    ) -> Result<(bool, std::time::Duration)> {
+        let started = std::time::Instant::now();
+        let frame = self.acquire_frame()?;
+        let acquired = started.elapsed();
+        self.draw_view_region_acquired(
+            source_view,
+            viewport,
+            source,
+            visible,
+            occlusion_rects,
+            foreground_fraction,
+            frame,
+            before_present,
+        )
+        .map(|drawn| (drawn, acquired))
+    }
+
+    pub fn acquire_frame(&self) -> Result<Option<wgpu::SurfaceTexture>> {
+        Ok(match self.native.surface().get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => Some(frame),
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => None,
+            wgpu::CurrentSurfaceTexture::Outdated => {
+                self.native
+                    .surface()
+                    .configure(self.device.wgpu_device(), &self.config);
+                None
+            }
+            other => bail!("acquiring desktop GPU frame: {other:?}"),
+        })
+    }
+
+    pub fn draw_view_region_acquired(
+        &mut self,
+        source_view: Option<bevy::render::render_resource::TextureView>,
+        viewport: [f32; 4],
+        source: [f32; 4],
+        visible: bool,
+        occlusion_rects: &[[f32; 4]],
+        foreground_fraction: f32,
+        frame: Option<wgpu::SurfaceTexture>,
         before_present: impl FnOnce(),
     ) -> Result<bool> {
         // Clip in the full surface rather than using an invalid negative GPU viewport.
@@ -214,15 +344,41 @@ impl Presenter {
             viewport[2] / self.config.width as f32,
             viewport[3] / self.config.height as f32,
         ];
-        let bytes: Vec<u8> = rect.into_iter().flat_map(f32::to_ne_bytes).collect();
+        let bytes: Vec<u8> = rect
+            .into_iter()
+            .chain(source)
+            .flat_map(f32::to_ne_bytes)
+            .collect();
         self.queue.write_buffer(&self.rectangle, 0, &bytes);
-        let mut mask = Vec::with_capacity(16 + 64 * 16);
-        mask.extend_from_slice(&(occlusion_rects.len().min(64) as u32).to_ne_bytes());
-        mask.extend_from_slice(&0u32.to_ne_bytes());
+        ensure!(
+            occlusion_rects.len() <= self.occlusion_limit,
+            "window occlusion needs {} rectangles but the GPU storage binding supports {}",
+            occlusion_rects.len(),
+            self.occlusion_limit,
+        );
+        if occlusion_rects.len() > self.occlusion_capacity {
+            self.occlusion_capacity = occlusion_rects
+                .len()
+                .next_power_of_two()
+                .min(self.occlusion_limit);
+            self.occlusion = self
+                .device
+                .wgpu_device()
+                .create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("window pane occlusion"),
+                    size: (16 + self.occlusion_capacity * 16) as u64,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+            self.binding = None;
+        }
+        let mut mask = Vec::with_capacity(16 + occlusion_rects.len() * 16);
+        mask.extend_from_slice(&(occlusion_rects.len() as u32).to_ne_bytes());
+        mask.extend_from_slice(&foreground_fraction.clamp(0.0, 1.0).to_ne_bytes());
         mask.extend_from_slice(&(self.config.width as f32).to_ne_bytes());
         mask.extend_from_slice(&(self.config.height as f32).to_ne_bytes());
-        for index in 0..64 {
-            for value in occlusion_rects.get(index).copied().unwrap_or([0.0; 4]) {
+        for rect in occlusion_rects {
+            for value in rect {
                 mask.extend_from_slice(&value.to_ne_bytes());
             }
         }
@@ -258,19 +414,8 @@ impl Presenter {
                 });
             self.binding = Some((view.id(), binding));
         }
-        let frame = match self.native.surface().get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
-            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                return Ok(false);
-            }
-            wgpu::CurrentSurfaceTexture::Outdated => {
-                self.native
-                    .surface()
-                    .configure(self.device.wgpu_device(), &self.config);
-                return Ok(false);
-            }
-            other => bail!("acquiring desktop GPU frame: {other:?}"),
+        let Some(frame) = frame else {
+            return Ok(false);
         };
         let target = frame.texture.create_view(&Default::default());
         let mut encoder = self
@@ -310,5 +455,4 @@ impl Presenter {
         self.queue.present(frame);
         Ok(true)
     }
-
 }

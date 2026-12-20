@@ -21,6 +21,7 @@ export interface WanderArea {
 export interface Playlist {
   clips: string[];
   weights?: number[];
+  names?: string[];
 }
 
 export const bundledClips = {
@@ -47,11 +48,13 @@ export interface SharedSettings {
   windowOffsetEnabled: boolean;
   windowOffsetY: number;
   windowOffsetZ: number;
+  windowPaneDepth: number;
   lightingTechnology: LightingTechnology;
   wanderMode: WanderMode;
   idlePlaylist: Playlist;
   walkPlaylist: Playlist;
-  taskbarPlaylist: Playlist;
+  sitPlaylist: Playlist;
+  layPlaylist: Playlist;
   reactionPlaylist: Playlist;
   gesturePlaylist: Playlist;
   dancePlaylist: Playlist;
@@ -60,8 +63,8 @@ export interface SharedSettings {
 export type Overrides = Partial<SharedSettings>;
 
 export const sharedKeys = [
-  "size", "behaviorProfile", "behavior", "roamingSpeed", "followCursor", "lookTransition", "windowOffsetEnabled", "windowOffsetY", "windowOffsetZ", "lightingTechnology", "footIk", "dragGravity", "hoverBehavior",
-  "idlePlaylist", "walkPlaylist", "taskbarPlaylist", "reactionPlaylist", "gesturePlaylist", "dancePlaylist",
+  "size", "behaviorProfile", "behavior", "roamingSpeed", "followCursor", "lookTransition", "windowOffsetEnabled", "windowOffsetY", "windowOffsetZ", "windowPaneDepth", "lightingTechnology", "footIk", "dragGravity", "hoverBehavior",
+  "idlePlaylist", "walkPlaylist", "sitPlaylist", "layPlaylist", "reactionPlaylist", "gesturePlaylist", "dancePlaylist",
 ] as const satisfies readonly (keyof SharedSettings)[];
 
 export interface CharacterSettings extends SharedSettings {
@@ -93,7 +96,7 @@ export interface ManagedCharacter extends CharacterIdentity {
   enabled: boolean;
   settings: CharacterSettings;
   overrides: Overrides;
-  taskbarPlacement?: { x: number; y: number; window?: string; windowOffset?: number; supportEdge?: boolean } | null;
+  taskbarPlacement?: { x: number; y: number; window?: string; windowOffset?: number; panel?: { id: string; along: number }; supportEdge?: boolean } | null;
 }
 
 export interface BuiltInPlugin {

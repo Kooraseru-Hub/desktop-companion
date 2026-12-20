@@ -2,40 +2,11 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "CI: Run locally",
-      "type": "process",
-      "command": "act",
-      "args": [
-        "-W",
-        ".github/workflows/ci.yml",
-        "push"
-      ],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "problemMatcher": []
-    },
-    {
-      "label": "Frontend: Browser",
-      "type": "npm",
-      "script": "dev",
-      "path": "source/frontend",
-      "problemMatcher": []
-    },
-    {
-      "label": "Frontend: Storybook",
-      "type": "npm",
-      "script": "storybook",
-      "path": "source/frontend",
-      "problemMatcher": []
-    },
-    {
-      "label": "Desktop: Build",
+      "label": "Run Installer",
       "type": "process",
       "command": "bash",
       "args": [
-        "-c",
-        "set -e\nnpm --prefix source/frontend run build\ncargo build --locked --release --manifest-path source/cargo/Cargo.toml --target-dir build/temp/cargo --bin desktop-companion\nif [[ \"$(uname -s)\" == Linux ]]; then\n  cmake -S hosts/linux/runtime/plasma -B build/temp/cmake/plasma -DCOMPANION_WORKBENCH=ON\n  cmake --build build/temp/cmake/plasma --target companion-cursor companionbackend\n  install -m755 build/temp/cmake/plasma/companion-cursor build/temp/cargo/release/companion-cursor\nfi\nif [[ -n \"$PKG_CONFIG_PATH\" ]]; then PKG_CONFIG_PATH=\":$PKG_CONFIG_PATH\"; fi\nexport PKG_CONFIG_PATH=\"$PWD/build/management-sysroot/usr/lib/pkgconfig$PKG_CONFIG_PATH\"\ncargo build --locked --manifest-path source/desktop/Cargo.toml --features custom-protocol --target-dir build/temp/management"
+        "source/qt/stage-installer.sh"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -47,52 +18,23 @@
       "problemMatcher": []
     },
     {
-      "label": "Desktop: Run",
+      "label": "Build Installer",
       "type": "process",
       "command": "bash",
       "args": [
-        "-c",
-        "if [[ \"$(uname -s)\" == Linux ]]; then exec bash hosts/linux/runtime/plasma/run-workbench.sh --sync-widget; fi\nif [[ -x build/open-desktop-companion ]]; then exec ./build/open-desktop-companion; fi\nif [[ ! -v DESKTOP_COMPANION_RUNTIME ]]; then export DESKTOP_COMPANION_RUNTIME=\"$PWD/build/temp/cargo/release/desktop-companion\"; fi\nexec ./build/temp/management/debug/desktop-companion-management"
+        "source/qt/stage-installer.sh",
+        "--no-run"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
       },
+      "group": "build",
       "problemMatcher": []
     },
     {
-      "label": "installer-preview",
+      "label": "Launch Staged Installer",
       "type": "process",
-      "command": "bash",
-      "args": [
-        "-c",
-        "set -e\ncmake -S source/qt -B build/temp/qt-preview -G Ninja\ncmake --build build/temp/qt-preview --target dc-installer-preview dc-app-preview\nexec ./build/temp/qt-preview/installer/dc-installer-preview"
-      ],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "problemMatcher": []
-    },
-    {
-      "label": "app-preview",
-      "type": "process",
-      "command": "bash",
-      "args": [
-        "-c",
-        "set -e\ncmake -S source/qt -B build/temp/qt-preview -G Ninja\ncmake --build build/temp/qt-preview --target dc-app-preview\nif [[ ! -v DESKTOP_COMPANION_RUNTIME ]] && [[ -x \"$PWD/build/temp/cargo/release/desktop-companion\" ]]; then export DESKTOP_COMPANION_RUNTIME=\"$PWD/build/temp/cargo/release/desktop-companion\"; fi\nexec ./build/temp/qt-preview/app/dc-app-preview"
-      ],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "problemMatcher": []
-    },
-    {
-      "label": "radial-preview",
-      "type": "process",
-      "command": "bash",
-      "args": [
-        "-c",
-        "set -e\ncmake -S source/qt -B build/temp/qt-preview -G Ninja\ncmake --build build/temp/qt-preview --target dc-radial-preview\nif [[ ! -v DESKTOP_COMPANION_RUNTIME ]] && [[ -x \"$PWD/build/temp/cargo/release/desktop-companion\" ]]; then export DESKTOP_COMPANION_RUNTIME=\"$PWD/build/temp/cargo/release/desktop-companion\"; fi\nexec ./build/temp/qt-preview/radial/dc-radial-preview"
-      ],
+      "command": "./build/staging/linux-x64/desktop-companion-setup",
       "options": {
         "cwd": "${workspaceFolder}"
       },

@@ -106,7 +106,7 @@ impl Host {
             reload: false,
             paused: false,
             presenter: None,
-            cursor: match super::cursor::Cursor::start() {
+            cursor: match super::cursor::Cursor::start(None) {
                 Ok(c) => Some(c),
                 Err(e) => {
                     eprintln!("Cursor tracking unavailable: {e:#}");
@@ -124,7 +124,6 @@ impl Host {
             hovered: false,
             window_hidden: false,
             drag: None,
-            panels: super::panels::PanelSnapshot::default(),
             position: (0.0, 0.0),
             drop_offset: 0.0,
             placed: false,
@@ -183,7 +182,7 @@ impl Host {
                 })
                 .map_err(|e| anyhow!("register deadline: {e}"))?;
         }
-        let interval = Duration::from_secs_f64(1.0 / 30.0);
+        let interval = Duration::from_secs_f64(1.0 / 60.0);
         events
             .handle()
             .insert_source(Timer::from_duration(Duration::ZERO), move |_, _, state| {
@@ -299,6 +298,11 @@ use super::behavior::{
     MotionInput, Placement, normalized_look_point, step_motion, sync_managed_playback,
 };
 const PRIMARY_BUTTON: u32 = 0x110;
+const MIDDLE_BUTTON: u32 = 0x112;
+
+fn is_snap_button(button: u32) -> bool {
+    button == PRIMARY_BUTTON || button == MIDDLE_BUTTON
+}
 
 struct Drag {
     grab_offset: (f64, f64),
@@ -324,7 +328,8 @@ impl ManagedSession {
         let lists = super::playlist::PlaybackLists::new(
             &settings.idle_playlist,
             &settings.walk_playlist,
-            &settings.taskbar_playlist,
+            &settings.sit_playlist,
+            &settings.lay_playlist,
             &store,
         );
         Self {
@@ -370,7 +375,6 @@ struct State {
     hovered: bool,
     window_hidden: bool,
     drag: Option<Drag>,
-    panels: super::panels::PanelSnapshot,
     position: (f32, f32),
     drop_offset: f32,
     placed: bool,
@@ -486,13 +490,15 @@ impl State {
         let old = &session.character.settings.shared;
         let idle = (new.idle_playlist != old.idle_playlist).then_some(&new.idle_playlist);
         let walk = (new.walk_playlist != old.walk_playlist).then_some(&new.walk_playlist);
-        let taskbar = (new.taskbar_playlist != old.taskbar_playlist).then_some(&new.taskbar_playlist);
+        let sit = (new.sit_playlist != old.sit_playlist).then_some(&new.sit_playlist);
+        let lay = (new.lay_playlist != old.lay_playlist).then_some(&new.lay_playlist);
         let status_changed = idle.is_some()
             || walk.is_some()
-            || taskbar.is_some()
+            || sit.is_some()
+            || lay.is_some()
             || character.identity.name != session.character.identity.name;
-        if idle.is_some() || walk.is_some() || taskbar.is_some() {
-            session.lists.replace(idle, walk, taskbar, &session.store);
+        if idle.is_some() || walk.is_some() || sit.is_some() || lay.is_some() {
+            session.lists.replace(idle, walk, sit, lay, &session.store);
         }
         let reset_position = character.position_revision != session.character.position_revision
             || character.settings.wander_area != session.character.settings.wander_area
@@ -761,6 +767,7 @@ impl State {
                 [0.0, 0.0, 1.0, 1.0],
                 false,
                 &[],
+                0.0,
                 || {
                     if let Some(region) = region.as_ref() {
                         layer
@@ -865,28 +872,29 @@ impl State {
         let dance_changed = self.last_dancing != dancing;
         self.last_dancing = dancing;
         let window_snapshot = self.cursor.as_ref().and_then(|cursor| cursor.windows());
-        let windows = window_snapshot.as_deref().unwrap_or_default();
+        let windows = window_snapshot.as_ref().map_or(&[][..], |snapshot| snapshot.windows.as_slice());
         let always_on_top = self.frame.as_ref().is_some_and(|frame| frame.always_on_top);
         if let Some(cursor) = &mut self.cursor {
             let _ = cursor.set_always_on_top(always_on_top);
         }
-        let hover_snap = self.drag.as_ref().filter(|drag| drag.button == PRIMARY_BUTTON)
+        let hover_snap = self.drag.as_ref().filter(|drag| is_snap_button(drag.button))
             .zip(self.pointer_position)
             .and_then(|(_, (x, y))| super::panels::snap_target(
                 (x as f32 + self.output_origin.0 as f32, y as f32 + self.output_origin.1 as f32),
-                self.output_origin, &placement, windows, &mut self.panels,
+                self.output_origin, &placement, windows,
             ));
         let saved_snap = self.managed.as_ref().and_then(|session| session.character.taskbar_placement.clone());
         let snap = hover_snap.as_ref().or(saved_snap.as_ref());
         let support = snap.and_then(|snap| super::panels::resolve(snap, windows, self.output_origin, width));
-        let window_attached = snap.is_some_and(|snap| snap.window.is_some());
+        let window_attached = snap.and_then(|snap| snap.surface_id()).is_some();
+        let attached_window_id = snap.and_then(|snap| snap.window.clone());
         self.window_hidden = snap
-            .and_then(|snap| snap.window.as_ref())
-            .and_then(|id| windows.iter().find(|window| &window.id == id))
-            .is_some_and(|window| !window.visible);
+            .and_then(|snap| snap.surface_id())
+            .and_then(|id| windows.iter().find(|window| window.id == id))
+            .map_or_else(|| snap.is_some_and(|snap| snap.panel.is_some()), |window| !window.visible);
         let support_edge = snap.is_some_and(|snap| snap.support_edge);
         let snap_kind = support.and(snap).map(|snap| snap.window.clone());
-        if saved_snap.is_some() && support.is_none()
+        if saved_snap.as_ref().is_some_and(|snap| snap.window.is_some()) && support.is_none()
             && window_snapshot.is_some()
             && let Some(session) = &mut self.managed
         {
@@ -940,9 +948,10 @@ impl State {
         self.position = (self.walk.x * pixels_per_meter, floor + self.drop_offset);
         let window_offset = self.managed.as_ref()
             .map(|session| &session.character.settings.shared)
-            .filter(|settings| settings.window_offset_enabled && snap.is_some_and(|snap| snap.window.is_some()))
+            .filter(|settings| settings.window_offset_enabled && snap.is_some())
             .map_or((0.0, 0.0), |settings| {
-                (settings.window_offset_y as f32, settings.window_offset_z as f32)
+                let scale = self.scale as f32;
+                (settings.window_offset_y as f32 * scale, 0.0)
             });
         self.renderer.set_camera_window_offset(window_offset.0, window_offset.1);
         let scale = self.scale as f32;
@@ -1123,18 +1132,27 @@ impl State {
         // Free-roaming avatars and screen-bottom attachments stay above normal
         // windows. The pane mask applies only while following a window.
         let occlusion = if window_attached && !always_on_top {
-            snap.and_then(|snap| snap.window.as_deref()).map_or_else(Vec::new, |window_id| {
+            snap.and_then(|snap| snap.surface_id()).map_or_else(Vec::new, |window_id| {
                 super::panels::occlusion_rects(windows, window_id, self.output_origin, (self.size.0 as f32, self.size.1 as f32))
             })
         } else {
             Vec::new()
         };
+        let foreground_fraction = self.managed.as_ref().map_or(0.0, |session| {
+            let settings = &session.character.settings.shared;
+            if window_attached && settings.window_offset_enabled {
+                (settings.window_offset_z as f32 / self.renderer.vertical.max(0.01)).clamp(0.0, 1.0)
+            } else { 0.0 }
+        });
+        let mut submitted_at = None;
         if presenter.draw(
             &self.renderer,
             viewport,
             self.frame.as_ref().is_none_or(|f| f.enabled) && !self.window_hidden,
             &occlusion,
+            foreground_fraction,
             || {
+                submitted_at = Some(Instant::now());
                 if let Some(region) = region.as_ref() {
                     layer
                         .wl_surface()
@@ -1148,6 +1166,13 @@ impl State {
                 self.refresh_pointer_cursor();
             }
             self.frame_ready = false;
+            if let Some(submitted_at) = submitted_at
+                && let Some(snapshot) = &window_snapshot
+                && let Some(window_id) = attached_window_id.as_deref()
+                && let Some(cursor) = &mut self.cursor
+            {
+                cursor.trace_window_submission(snapshot, window_id, submitted_at, Duration::ZERO, Duration::ZERO);
+            }
             self.frames += 1;
             if self.frames == 1 {
                 self.selection.activate();
@@ -1252,7 +1277,7 @@ impl PointerHandler for State {
                 }
                 PointerEventKind::Leave { .. } => self.clear_pointer(),
                 PointerEventKind::Press { button, .. }
-                    if self.hovered && button == PRIMARY_BUTTON =>
+                    if self.hovered && is_snap_button(button) =>
                 {
                     if let Some(session) = &mut self.managed
                         && session.character.taskbar_placement.take().is_some()
@@ -1284,10 +1309,10 @@ impl PointerHandler for State {
                     let drag = self.drag.take().expect("matching drag");
                     let placement = self.placement();
                     self.drop_offset = placement.put(&mut self.walk, drag.target);
-                    if button == PRIMARY_BUTTON {
+                    if is_snap_button(button) {
                         let pointer = (x as f32 + self.output_origin.0 as f32, y as f32 + self.output_origin.1 as f32);
-                        let windows = self.cursor.as_ref().and_then(|cursor| cursor.windows()).unwrap_or_default();
-                        if let Some(snap) = super::panels::snap_target(pointer, self.output_origin, &placement, &windows, &mut self.panels)
+                        let windows = self.cursor.as_ref().and_then(|cursor| cursor.windows()).map(|snapshot| snapshot.windows).unwrap_or_default();
+                        if let Some(snap) = super::panels::snap_target(pointer, self.output_origin, &placement, &windows)
                             && let Some(session) = &mut self.managed
                             && crate::app::management::set_taskbar_placement(&session.character.id, Some(snap.clone())).is_ok()
                         {
