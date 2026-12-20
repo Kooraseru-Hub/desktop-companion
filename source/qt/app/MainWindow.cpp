@@ -1113,7 +1113,8 @@ QWidget *MainWindow::buildCharacterDetailPage()
         followLayout->addWidget(m_charWindowReleaseBtn);
         windowForm->addRow(QStringLiteral("Window attachment:"), followRow);
 
-        m_charWindowOffsetCheck = new QCheckBox(QStringLiteral("Apply window offsets"), windowGroup);
+        m_charWindowOffsetCheck = new QCheckBox(QStringLiteral("Apply offsets while following a window"), windowGroup);
+        m_charWindowOffsetCheck->setToolTip(QStringLiteral("Offsets use the model-space units used by animation positioning. They affect Y (up/down) and Z (depth) only while attached to an application window."));
         connect(m_charWindowOffsetCheck, &QCheckBox::toggled, this, [this](bool enabled) {
             m_charWindowOffsetYSpin->setEnabled(enabled);
             m_charWindowOffsetZSpin->setEnabled(enabled);
@@ -1142,7 +1143,7 @@ QWidget *MainWindow::buildCharacterDetailPage()
         connect(m_charWindowOffsetZSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double value) {
             if (!m_updatingUi) applyCharacterOrDefaultPatch({{QStringLiteral("windowOffsetZ"), value}});
         });
-        windowForm->addRow(QStringLiteral("Window offset (world axes):"), offsetRow);
+        windowForm->addRow(QStringLiteral("Window offset (model units):"), offsetRow);
         behaviorLayout->addWidget(windowGroup);
         behaviorLayout->addStretch(1);
 

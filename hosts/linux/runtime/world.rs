@@ -623,12 +623,12 @@ impl WorldState {
             let model_y_offset = actor.handle.model_center.y * world_scale;
             let attached_window = snap.is_some_and(|snap| snap.window.is_some());
             let offset_y = if attached_window && shared.window_offset_enabled {
-                shared.window_offset_y as f32
+                shared.window_offset_y as f32 * world_scale
             } else {
                 0.0
             };
             let offset_z = if attached_window && shared.window_offset_enabled {
-                shared.window_offset_z as f32
+                shared.window_offset_z as f32 * world_scale
             } else {
                 0.0
             };
