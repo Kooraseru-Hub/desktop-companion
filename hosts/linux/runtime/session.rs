@@ -876,6 +876,7 @@ impl State {
         let saved_snap = self.managed.as_ref().and_then(|session| session.character.taskbar_placement.clone());
         let snap = hover_snap.as_ref().or(saved_snap.as_ref());
         let support = snap.and_then(|snap| super::panels::resolve(snap, windows, self.output_origin, width));
+        let window_attached = snap.is_some_and(|snap| snap.window.is_some());
         self.window_hidden = snap
             .and_then(|snap| snap.window.as_ref())
             .and_then(|id| windows.iter().find(|window| &window.id == id))
@@ -1116,10 +1117,12 @@ impl State {
             None
         };
         let presenter = self.presenter.as_mut().context("missing GPU presenter")?;
-        let occlusion = if always_on_top {
-            Vec::new()
-        } else {
+        // Free-roaming avatars and screen-bottom attachments stay above normal
+        // windows. The pane mask applies only while following a window.
+        let occlusion = if window_attached && !always_on_top {
             super::panels::occlusion_rects(windows, self.output_origin, (self.size.0 as f32, self.size.1 as f32))
+        } else {
+            Vec::new()
         };
         if presenter.draw(
             &self.renderer,

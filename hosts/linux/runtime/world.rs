@@ -430,6 +430,9 @@ impl WorldState {
         let cursor_point = self.cursor.as_ref().and_then(|c| c.point());
         let mut scene_lighting: Option<(LightingSettings, Option<BackdropSample>)> = None;
         let mut pending_looks: Vec<(usize, Option<[f32; 2]>, (f32, f32), f32)> = Vec::new();
+        // The shared renderer composites all characters into one image. Keep
+        // that image above windows whenever any actor is free-roaming.
+        let mut all_actors_window_attached = !self.actors.is_empty();
 
         for (idx, actor) in self.actors.iter_mut().enumerate() {
             let is_dragging = self
@@ -453,6 +456,7 @@ impl WorldState {
                 ));
             let saved_snap = actor.character.taskbar_placement.clone();
             let snap = hover_snap.as_ref().or(saved_snap.as_ref());
+            all_actors_window_attached &= snap.is_some_and(|snap| snap.window.is_some());
             let support = snap.and_then(|snap| super::panels::resolve(snap, windows, self.output_origin, width));
             actor.window_hidden = snap
                 .and_then(|snap| snap.window.as_ref())
@@ -736,10 +740,13 @@ impl WorldState {
         let region = self.build_input_region();
         let view = self.world_renderer.source_view();
         if let Some(presenter) = &mut self.presenter {
-            let occlusion = if always_on_top {
-                Vec::new()
-            } else {
+            // A shared surface cannot mask one actor independently. Clip it
+            // only when every visible actor is attached; free-roaming actors
+            // always remain above normal windows.
+            let occlusion = if all_actors_window_attached && !always_on_top {
                 super::panels::occlusion_rects(windows, self.output_origin, (out_w, out_h))
+            } else {
+                Vec::new()
             };
             let _ = presenter.draw_view(view, [0.0, 0.0, out_w, out_h], !self.actors.is_empty(), &occlusion, || {
                 if let (Some(layer), Some(reg)) = (&self.surface, &region) {
