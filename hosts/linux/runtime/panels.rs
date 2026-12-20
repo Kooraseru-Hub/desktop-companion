@@ -52,6 +52,7 @@ impl Default for WindowRect {
 
 pub(super) fn occlusion_rects(
     windows: &[WindowRect],
+    attached_window: &str,
     origin: (i32, i32),
     size: (f32, f32),
 ) -> Vec<[f32; 4]> {
@@ -59,7 +60,7 @@ pub(super) fn occlusion_rects(
     if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
         return Vec::new();
     }
-    windows.iter().filter(|window| window.visible).take(64).filter_map(|window| {
+    windows.iter().filter(|window| window.visible && window.id == attached_window).take(64).filter_map(|window| {
         let x0 = (window.x - origin.0 as f32).max(0.0);
         let y0 = (window.y - origin.1 as f32).max(0.0);
         let x1 = (window.x + window.width - origin.0 as f32).min(width);
@@ -305,6 +306,18 @@ mod tests {
             support_edge: true,
         };
         assert_eq!(resolve(&saved, std::slice::from_ref(&window), (0, 0), 200.0), Some((220.0, 200.0)));
-        assert!(occlusion_rects(std::slice::from_ref(&window), (0, 0), (1920.0, 1080.0)).is_empty());
+        assert!(occlusion_rects(std::slice::from_ref(&window), &window.id, (0, 0), (1920.0, 1080.0)).is_empty());
+    }
+
+    #[test]
+    fn window_pane_occludes_only_the_attached_window() {
+        let windows = [
+            WindowRect { id: "attached".into(), x: 20.0, y: 30.0, width: 200.0, height: 100.0, ..WindowRect::default() },
+            WindowRect { id: "other".into(), x: 300.0, y: 30.0, width: 200.0, height: 100.0, ..WindowRect::default() },
+        ];
+        assert_eq!(
+            occlusion_rects(&windows, "attached", (0, 0), (1920.0, 1080.0)),
+            vec![[20.0 / 1920.0, 30.0 / 1080.0, 200.0 / 1920.0, 100.0 / 1080.0]],
+        );
     }
 }

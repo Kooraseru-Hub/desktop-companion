@@ -1120,7 +1120,9 @@ impl State {
         // Free-roaming avatars and screen-bottom attachments stay above normal
         // windows. The pane mask applies only while following a window.
         let occlusion = if window_attached && !always_on_top {
-            super::panels::occlusion_rects(windows, self.output_origin, (self.size.0 as f32, self.size.1 as f32))
+            snap.and_then(|snap| snap.window.as_deref()).map_or_else(Vec::new, |window_id| {
+                super::panels::occlusion_rects(windows, window_id, self.output_origin, (self.size.0 as f32, self.size.1 as f32))
+            })
         } else {
             Vec::new()
         };

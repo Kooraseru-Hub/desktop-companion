@@ -433,6 +433,7 @@ impl WorldState {
         // The shared renderer composites all characters into one image. Keep
         // that image above windows whenever any actor is free-roaming.
         let mut all_actors_window_attached = !self.actors.is_empty();
+        let mut attached_window_ids = Vec::new();
 
         for (idx, actor) in self.actors.iter_mut().enumerate() {
             let is_dragging = self
@@ -457,6 +458,9 @@ impl WorldState {
             let saved_snap = actor.character.taskbar_placement.clone();
             let snap = hover_snap.as_ref().or(saved_snap.as_ref());
             all_actors_window_attached &= snap.is_some_and(|snap| snap.window.is_some());
+            if let Some(window_id) = snap.and_then(|snap| snap.window.as_deref()) {
+                attached_window_ids.push(window_id.to_owned());
+            }
             let support = snap.and_then(|snap| super::panels::resolve(snap, windows, self.output_origin, width));
             actor.window_hidden = snap
                 .and_then(|snap| snap.window.as_ref())
@@ -744,7 +748,9 @@ impl WorldState {
             // only when every visible actor is attached; free-roaming actors
             // always remain above normal windows.
             let occlusion = if all_actors_window_attached && !always_on_top {
-                super::panels::occlusion_rects(windows, self.output_origin, (out_w, out_h))
+                attached_window_ids.iter().flat_map(|window_id| {
+                    super::panels::occlusion_rects(windows, window_id, self.output_origin, (out_w, out_h))
+                }).collect()
             } else {
                 Vec::new()
             };
