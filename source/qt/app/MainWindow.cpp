@@ -1124,12 +1124,12 @@ QWidget *MainWindow::buildCharacterDetailPage()
         windowForm->addRow(QString(), m_charWindowOffsetCheck);
         m_charWindowOffsetYSpin = new QDoubleSpinBox(windowGroup);
         m_charWindowOffsetYSpin->setRange(-10.0, 10.0);
-        m_charWindowOffsetYSpin->setSingleStep(0.1);
+        m_charWindowOffsetYSpin->setSingleStep(0.01);
         m_charWindowOffsetYSpin->setDecimals(2);
         m_charWindowOffsetYSpin->setPrefix(QStringLiteral("Y "));
         m_charWindowOffsetZSpin = new QDoubleSpinBox(windowGroup);
         m_charWindowOffsetZSpin->setRange(-10.0, 10.0);
-        m_charWindowOffsetZSpin->setSingleStep(0.1);
+        m_charWindowOffsetZSpin->setSingleStep(0.01);
         m_charWindowOffsetZSpin->setDecimals(2);
         m_charWindowOffsetZSpin->setPrefix(QStringLiteral("Z "));
         auto *offsetRow = new QWidget(windowGroup);

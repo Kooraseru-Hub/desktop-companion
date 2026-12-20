@@ -2,7 +2,7 @@
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::{
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Write},
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -24,6 +24,8 @@ struct Sample {
 /// Owns the cursor helper process and the most recently received sample.
 pub struct Cursor {
     child: Child,
+    input: Option<std::process::ChildStdin>,
+    always_on_top: Option<bool>,
     latest: Arc<Mutex<Option<(Sample, Instant)>>>,
 }
 impl Cursor {
@@ -47,6 +49,7 @@ impl Cursor {
             .spawn()
             .context("starting KWin cursor bridge")?;
         let output = child.stdout.take().context("cursor pipe missing")?;
+        let input = child.stdin.take().context("cursor command pipe missing")?;
         let latest = Arc::new(Mutex::new(None));
         let shared = latest.clone();
         std::thread::Builder::new()
@@ -58,7 +61,23 @@ impl Cursor {
                     }
                 }
             })?;
-        Ok(Self { child, latest })
+        Ok(Self {
+            child,
+            input: Some(input),
+            always_on_top: None,
+            latest,
+        })
+    }
+    /// Applies KWin's Keep Above Others property to the renderer surface.
+    pub fn set_always_on_top(&mut self, enabled: bool) -> Result<()> {
+        if self.always_on_top == Some(enabled) {
+            return Ok(());
+        }
+        let input = self.input.as_mut().context("cursor command pipe closed")?;
+        writeln!(input, "{{\"alwaysOnTop\":{enabled}}}")?;
+        input.flush()?;
+        self.always_on_top = Some(enabled);
+        Ok(())
     }
     /// Returns the latest cursor sample only while it remains within the freshness deadline.
     pub fn point(&self) -> Option<Point> {
@@ -83,7 +102,7 @@ impl Cursor {
 }
 impl Drop for Cursor {
     fn drop(&mut self) {
-        self.child.stdin.take();
+        self.input.take();
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(1) {
             if self.child.try_wait().ok().flatten().is_some() {

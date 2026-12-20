@@ -60,7 +60,13 @@ pub(super) fn occlusion_rects(
     if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
         return Vec::new();
     }
-    windows.iter().filter(|window| window.visible && window.id == attached_window).take(64).filter_map(|window| {
+    let Some(attached_index) = windows.iter().position(|window| window.id == attached_window) else {
+        return Vec::new();
+    };
+    // KWin publishes stackingOrder from bottom to top. The overlay must hide
+    // behind the attached window and anything stacked above it, but stay above
+    // windows below the attachment target.
+    windows.iter().skip(attached_index).filter(|window| window.visible).take(64).filter_map(|window| {
         let x0 = (window.x - origin.0 as f32).max(0.0);
         let y0 = (window.y - origin.1 as f32).max(0.0);
         let x1 = (window.x + window.width - origin.0 as f32).min(width);
@@ -310,14 +316,18 @@ mod tests {
     }
 
     #[test]
-    fn window_pane_occludes_only_the_attached_window() {
+    fn window_pane_matches_the_attached_windows_stacking_level() {
         let windows = [
+            WindowRect { id: "below".into(), x: 0.0, y: 0.0, width: 10.0, height: 10.0, ..WindowRect::default() },
             WindowRect { id: "attached".into(), x: 20.0, y: 30.0, width: 200.0, height: 100.0, ..WindowRect::default() },
-            WindowRect { id: "other".into(), x: 300.0, y: 30.0, width: 200.0, height: 100.0, ..WindowRect::default() },
+            WindowRect { id: "above".into(), x: 300.0, y: 30.0, width: 200.0, height: 100.0, ..WindowRect::default() },
         ];
         assert_eq!(
             occlusion_rects(&windows, "attached", (0, 0), (1920.0, 1080.0)),
-            vec![[20.0 / 1920.0, 30.0 / 1080.0, 200.0 / 1920.0, 100.0 / 1080.0]],
+            vec![
+                [20.0 / 1920.0, 30.0 / 1080.0, 200.0 / 1920.0, 100.0 / 1080.0],
+                [300.0 / 1920.0, 30.0 / 1080.0, 200.0 / 1920.0, 100.0 / 1080.0],
+            ],
         );
     }
 }

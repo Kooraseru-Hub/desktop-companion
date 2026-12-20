@@ -427,6 +427,9 @@ impl WorldState {
         let always_on_top = crate::app::management::environment(&self.store)
             .map(|environment| environment.always_on_top)
             .unwrap_or(false);
+        if let Some(cursor) = &mut self.cursor {
+            let _ = cursor.set_always_on_top(always_on_top);
+        }
         let cursor_point = self.cursor.as_ref().and_then(|c| c.point());
         let mut scene_lighting: Option<(LightingSettings, Option<BackdropSample>)> = None;
         let mut pending_looks: Vec<(usize, Option<[f32; 2]>, (f32, f32), f32)> = Vec::new();
@@ -636,6 +639,18 @@ impl WorldState {
             } else {
                 0.0
             };
+            // The shared camera is orthographic, so raw Z translation is
+            // invisible. Reproduce perspective depth from the isolated
+            // renderer by scaling around its equivalent model-space camera
+            // distance. Positive Z moves toward the camera and enlarges.
+            let depth_scale = if attached_window && shared.window_offset_enabled {
+                let camera_distance = (actor.handle.vertical * 0.5)
+                    / (35.0_f32.to_radians() * 0.5).tan();
+                (camera_distance / (camera_distance - shared.window_offset_z as f32).max(camera_distance * 0.1))
+                    .clamp(0.1, 10.0)
+            } else {
+                1.0
+            };
 
             let settings = &actor.character.settings;
             let shared = &settings.shared;
@@ -671,7 +686,7 @@ impl WorldState {
                     world_y + offset_y - model_y_offset,
                     idx as f32 * 2.0 + offset_z,
                 );
-                tf.scale = bevy::prelude::Vec3::splat(world_scale);
+                tf.scale = bevy::prelude::Vec3::splat(world_scale * depth_scale);
             }
         }
 

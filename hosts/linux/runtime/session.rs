@@ -867,6 +867,9 @@ impl State {
         let window_snapshot = self.cursor.as_ref().and_then(|cursor| cursor.windows());
         let windows = window_snapshot.as_deref().unwrap_or_default();
         let always_on_top = self.frame.as_ref().is_some_and(|frame| frame.always_on_top);
+        if let Some(cursor) = &mut self.cursor {
+            let _ = cursor.set_always_on_top(always_on_top);
+        }
         let hover_snap = self.drag.as_ref().filter(|drag| drag.button == PRIMARY_BUTTON)
             .zip(self.pointer_position)
             .and_then(|(_, (x, y))| super::panels::snap_target(
