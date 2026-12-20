@@ -27,6 +27,7 @@ const sharedDefaults: SharedSettings = {
   wanderMode: "fullScreen",
   idlePlaylist: { clips: [bundledClips.idle.id], weights: [1] },
   walkPlaylist: { clips: [bundledClips.walk.id], weights: [1] },
+  taskbarPlaylist: empty,
   reactionPlaylist: empty,
   gesturePlaylist: empty,
   dancePlaylist: empty,

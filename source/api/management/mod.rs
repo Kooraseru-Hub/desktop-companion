@@ -251,6 +251,7 @@ shared_settings! {
     wander_mode: WanderMode = WanderMode::FullScreen,
     idle_playlist: Playlist = Playlist::bundled(BUNDLED_IDLE),
     walk_playlist: Playlist = Playlist::bundled(BUNDLED_WALK),
+    taskbar_playlist: Playlist = Playlist::default(),
     reaction_playlist: Playlist = Playlist::default(),
     gesture_playlist: Playlist = Playlist::default(),
     dance_playlist: Playlist = Playlist::default(),
@@ -531,6 +532,15 @@ pub struct Character {
     pub position_revision: u64,
     #[serde(default)]
     pub overrides: Option<Overrides>,
+    #[serde(default)]
+    pub taskbar_placement: Option<TaskbarPlacement>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskbarPlacement {
+    pub x: i32,
+    pub y: i32,
 }
 
 #[derive(Deserialize, PartialEq, Serialize)]

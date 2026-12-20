@@ -10,7 +10,7 @@ use companion_plugin_api::motion::{MotionEvaluator, MotionRig};
 use companion_plugin_api::{AnimationDecoder, DecodeLimits, MotionBuffer, SecondaryMotionPreset};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{collections::HashSet, path::Path};
+use std::{collections::HashSet, path::{Path, PathBuf}};
 use crate::management::{RigNodeSnapshot, RigSnapshot, SpringParameters};
 use virtual_character_asset as vca;
 
@@ -49,6 +49,52 @@ type LiveMotionFactory = fn(&Path, MotionRig) -> Result<Box<dyn MotionEvaluator>
 
 type AnimationSourceDecoder = fn(&[u8], DecodeLimits) -> Result<MotionBuffer>;
 type SpringPresetProvider = fn() -> &'static [SecondaryMotionPreset];
+
+/// Copies an imported model and its relative-file dependencies into durable user storage.
+/// Symlinks are rejected so imports cannot escape the selected model directory.
+pub(crate) fn retain_model_import(source: &Path) -> Result<PathBuf> {
+    let source = source.canonicalize().context("resolving selected model file")?;
+    ensure!(source.is_file(), "Selected model file is not a regular file");
+    let root = preferences::root()?.join("models");
+    if source.starts_with(&root) {
+        return Ok(source);
+    }
+    let source_dir = source.parent().context("selected model has no parent directory")?;
+    std::fs::create_dir_all(&root).context("creating durable model storage")?;
+    let destination = loop {
+        let name = format!("import-{}-{}", std::process::id(), unique_import_suffix());
+        let path = root.join(name);
+        match std::fs::create_dir(&path) {
+            Ok(()) => break path,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error).context("creating model import directory"),
+        }
+    };
+    copy_import_tree(source_dir, &destination)?;
+    Ok(destination.join(source.file_name().context("model file has no name")?))
+}
+
+fn unique_import_suffix() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    format!("{}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos(), NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+fn copy_import_tree(source: &Path, destination: &Path) -> Result<()> {
+    for entry in std::fs::read_dir(source).with_context(|| format!("reading model dependencies in {}", source.display()))? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let target = destination.join(entry.file_name());
+        ensure!(!kind.is_symlink(), "Model import contains a symlink: {}", entry.path().display());
+        if kind.is_dir() {
+            std::fs::create_dir(&target)?;
+            copy_import_tree(&entry.path(), &target)?;
+        } else if kind.is_file() {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
 
 struct Registration {
     descriptor: Descriptor,

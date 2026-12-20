@@ -3,7 +3,7 @@
 use crate::{
     app::{
         animation::{Clip, Playback, canonical::Motion},
-        content::providers,
+        content::{motions, providers},
         preferences::Store,
     },
     management::{BUNDLED_IDLE, BUNDLED_WALK, Playlist},
@@ -85,18 +85,25 @@ impl Cycle {
 pub(super) struct PlaybackLists {
     idle: Cycle,
     walk: Cycle,
+    taskbar: Cycle,
     idle_clip: Arc<Clip>,
     idle_time: f32,
+    taskbar_time: f32,
+    taskbar_clip: Arc<Clip>,
+    drag_clip: Option<Arc<Clip>>,
+    drag_time: f32,
+    drag_warning: Option<String>,
     was_walking: bool,
     dance_clip: Option<(String, Arc<Clip>)>,
     dance_facial: Option<Arc<Clip>>,
     pub(super) warning: Option<String>,
     idle_warnings: Vec<String>,
     walk_warnings: Vec<String>,
+    taskbar_warnings: Vec<String>,
 }
 
 impl PlaybackLists {
-    pub(super) fn new(idle: &Playlist, walk: &Playlist, store: &Store) -> Self {
+    pub(super) fn new(idle: &Playlist, walk: &Playlist, taskbar: &Playlist, store: &Store) -> Self {
         let mut idle_warnings = Vec::new();
         let mut walk_warnings = Vec::new();
         let mut idle = Cycle::load(
@@ -111,18 +118,42 @@ impl PlaybackLists {
             (BUNDLED_WALK, Playback::bundled_walk),
             &mut walk_warnings,
         );
+        let mut taskbar_warnings = Vec::new();
+        let mut taskbar = Cycle::load(taskbar, store, (BUNDLED_IDLE, bundled_idle), &mut taskbar_warnings);
+        let taskbar_clip = taskbar.next();
+        let drag_path = motions::root()
+            .ok()
+            .map(|root| root.join("MateEngine/PET_MISC/PET_DRAGGING.vrma"));
+        let (drag_clip, drag_warning) = match drag_path {
+            Some(path) if path.is_file() => match providers::motion_asset(&path, store) {
+                Ok(clip) => (Some(Arc::new(clip)), None),
+                Err(error) => (None, Some(format!("PET_DRAGGING.vrma: {error:#}"))),
+            },
+            Some(_) => (None, Some("PET_DRAGGING.vrma is not present in the MateEngine library".into())),
+            None => (None, Some("Could not locate the animation library".into())),
+        };
+        if let Some(warning) = &drag_warning {
+            eprintln!("Drag animation unavailable: {warning}");
+        }
         let idle_clip = idle.next();
         let mut lists = Self {
             idle,
             walk,
+            taskbar,
             idle_clip,
             idle_time: 0.0,
+            taskbar_time: 0.0,
+            taskbar_clip,
+            drag_clip,
+            drag_time: 0.0,
+            drag_warning,
             was_walking: false,
             dance_clip: None,
             dance_facial: None,
             warning: None,
             idle_warnings,
             walk_warnings,
+            taskbar_warnings,
         };
         lists.update_warning();
         lists
@@ -132,6 +163,7 @@ impl PlaybackLists {
         &mut self,
         idle: Option<&Playlist>,
         walk: Option<&Playlist>,
+        taskbar: Option<&Playlist>,
         store: &Store,
     ) {
         if let Some(idle) = idle {
@@ -152,7 +184,30 @@ impl PlaybackLists {
                 &mut self.walk_warnings,
             );
         }
+        if let Some(taskbar) = taskbar {
+            let mut warnings = Vec::new();
+            self.taskbar = Cycle::load(taskbar, store, (BUNDLED_IDLE, bundled_idle), &mut warnings);
+            self.taskbar_time = 0.0;
+            self.taskbar_clip = self.taskbar.next();
+            self.taskbar_warnings = warnings;
+        }
         self.update_warning();
+    }
+
+    pub(super) fn taskbar_pose(&mut self, dt: f32) -> (Arc<Clip>, f32) {
+        self.taskbar_time += dt.clamp(0.0, 0.1);
+        if self.taskbar_time >= self.taskbar_clip.duration {
+            self.taskbar_time -= self.taskbar_clip.duration;
+            self.taskbar_clip = self.taskbar.next();
+            self.taskbar_time %= self.taskbar_clip.duration.max(0.001);
+        }
+        (Arc::clone(&self.taskbar_clip), self.taskbar_time)
+    }
+
+    pub(super) fn drag_pose(&mut self, dt: f32) -> Option<(Arc<Clip>, f32)> {
+        let clip = Arc::clone(self.drag_clip.as_ref()?);
+        self.drag_time = (self.drag_time + dt.clamp(0.0, 0.1)).rem_euclid(clip.duration.max(0.001));
+        Some((clip, self.drag_time))
     }
 
     fn update_warning(&mut self) {
@@ -160,6 +215,8 @@ impl PlaybackLists {
             .idle_warnings
             .iter()
             .chain(&self.walk_warnings)
+            .chain(&self.taskbar_warnings)
+            .chain(self.drag_warning.iter())
             .next()
             .map(|warning| format!("Skipped animation {warning}"));
     }
@@ -185,6 +242,13 @@ impl PlaybackLists {
             }
         }
         playback.managed_idle = Some((Arc::clone(&self.idle_clip), self.idle_time));
+    }
+
+    pub(super) fn advance_taskbar(&mut self, playback: &mut Playback, dt: f32) {
+        playback.facial_overlay = None;
+        let (clip, time) = self.taskbar_pose(dt);
+        playback.managed_walk = None;
+        playback.managed_idle = Some((clip, time));
     }
 
     pub(super) fn play_dance(
@@ -255,7 +319,7 @@ mod tests {
     fn real_dance_loads_facial_companion_and_clears_it_after_dance() {
         let path = std::env::var("CODEX_REAL_DANCE").expect("set CODEX_REAL_DANCE");
         let store = Store::open(&std::env::temp_dir().join("codex-facial-probe/store.sqlite")).unwrap();
-        let mut lists = PlaybackLists::new(&Playlist::default(), &Playlist::default(), &store);
+        let mut lists = PlaybackLists::new(&Playlist::default(), &Playlist::default(), &Playlist::default(), &store);
         let mut playback = Playback::new(None, false);
         assert!(lists.play_dance(&mut playback, &path, 44.7, &store));
         let (facial, time) = playback.facial_overlay.as_ref().expect("facial sibling must load");
@@ -282,13 +346,32 @@ mod tests {
     }
 
     #[test]
+    fn drag_pose_uses_and_loops_its_authored_clip() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        let mut lists = PlaybackLists::new(
+            &Playlist::default(),
+            &Playlist::default(),
+            &Playlist::default(),
+            &store,
+        );
+        let clip = Arc::new(bundled_idle());
+        let duration = clip.duration;
+        lists.drag_clip = Some(Arc::clone(&clip));
+        lists.drag_time = duration - 0.05;
+
+        let (sampled, time) = lists.drag_pose(0.1).unwrap();
+        assert!(Arc::ptr_eq(&sampled, &clip));
+        assert!((time - 0.05).abs() < 0.001);
+    }
+
+    #[test]
     fn missing_clip_falls_back_and_idle_pauses_while_moving() {
         let store = Store::open(Path::new(":memory:")).unwrap();
         let missing = Playlist {
             clips: vec!["missing-companion-fixture.vrma".into()],
             ..Playlist::default()
         };
-        let mut lists = PlaybackLists::new(&missing, &Playlist::default(), &store);
+        let mut lists = PlaybackLists::new(&missing, &Playlist::default(), &Playlist::default(), &store);
         assert!(
             lists
                 .warning

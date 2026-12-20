@@ -1151,6 +1151,7 @@ pub(crate) const WORLD_PIXELS_PER_UNIT: f32 = 250.0;
 #[derive(Component)]
 pub(crate) struct WorldActorRoot;
 
+
 /// Native models without a humanoid anchor remain visible as static models.
 #[derive(Component)]
 struct StaticWorldActor;
@@ -1438,6 +1439,7 @@ impl SharedWorldRenderer {
     pub(crate) fn despawn_actor(&mut self, handle: WorldActorHandle) {
         self.app.world_mut().despawn(handle.root);
     }
+
 
     pub(crate) fn set_actor_lighting(
         &mut self,

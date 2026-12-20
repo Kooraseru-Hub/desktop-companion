@@ -3,7 +3,7 @@
 use super::{content::providers, preferences::Store};
 use crate::management::{
     BUNDLED_IDLE, BUNDLED_WALK, Character, CharacterSettings, DanceCommand, DancePlayback,
-    DragHitArea, Language, Overrides, Playlist, Request, SharedSettings, Snapshot, WanderArea,
+    DragHitArea, Language, Overrides, Playlist, Request, SharedSettings, Snapshot, TaskbarPlacement, WanderArea,
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -192,6 +192,19 @@ pub(crate) fn enabled_slot(store: &Store, id: &str) -> Result<Option<f32>> {
         .map(|index| (index + 1) as f32 / (enabled.len() + 1) as f32))
 }
 
+pub(crate) fn set_taskbar_placement(id: &str, placement: Option<TaskbarPlacement>) -> Result<()> {
+    let mut store = Store::user()?;
+    store.update::<Configuration>(STATE, |state| {
+        state.resolve();
+        let character = state.companions.iter_mut().find(|character| character.id == id)
+            .context("Character no longer exists")?;
+        character.taskbar_placement = placement;
+        character.position_revision = character.position_revision.wrapping_add(1);
+        Ok(())
+    })?;
+    Ok(())
+}
+
 pub(crate) fn character_key(key: &str, id: &str) -> String {
     format!("{key}.{id}")
 }
@@ -357,6 +370,7 @@ impl Configuration {
                 hover_behavior: None,
                 idle_playlist: legacy_playlist(settings.idle_clip.take()),
                 walk_playlist: legacy_playlist(settings.walk_clip.take()),
+                taskbar_playlist: None,
                 reaction_playlist: legacy_playlist(settings.reaction_clip.take()),
                 gesture_playlist: legacy_playlist(settings.gesture_clip.take()),
                 dance_playlist: legacy_playlist(settings.dance_clip.take()),
@@ -413,7 +427,7 @@ fn validate_shared(next: &SharedSettings, previous: &SharedSettings, store: &Sto
     );
     ensure!(
         !next.idle_playlist.clips.is_empty() && !next.walk_playlist.clips.is_empty(),
-        "Idle and Movement each need at least one animation"
+        "Idle and Walk each need at least one animation"
     );
     for (new, old, bundled) in [
         (
@@ -426,6 +440,7 @@ fn validate_shared(next: &SharedSettings, previous: &SharedSettings, store: &Sto
             &previous.walk_playlist,
             Some(BUNDLED_WALK),
         ),
+        (&next.taskbar_playlist, &previous.taskbar_playlist, None),
         (&next.reaction_playlist, &previous.reaction_playlist, None),
         (&next.gesture_playlist, &previous.gesture_playlist, None),
         (&next.dance_playlist, &previous.dance_playlist, None),
@@ -802,6 +817,14 @@ pub(crate) fn run() -> Result<()> {
             )?;
         }
     }
+    if let Request::Save { identity, id: _ } = &mut request {
+        let path = Path::new(&identity.model);
+        if path.is_file() {
+            identity.model = providers::retain_model_import(path)?
+                .to_string_lossy()
+                .into_owned();
+        }
+    }
     let dance = handle_dance_control(&store, &request)?;
     let state = if matches!(&request, Request::Snapshot | Request::RigTree { .. }) {
         configuration(&store)?
@@ -842,6 +865,7 @@ pub(crate) fn run() -> Result<()> {
                             settings: default_settings(),
                             position_revision: 0,
                             overrides: Some(Overrides::default()),
+                            taskbar_placement: None,
                         });
                     }
                 }
@@ -954,6 +978,7 @@ pub(crate) fn run() -> Result<()> {
                         item.enabled,
                         "Enable the companion before resetting its position"
                     );
+                    item.taskbar_placement = None;
                     item.position_revision = item.position_revision.wrapping_add(1);
                 }
                 Request::Remove { id } => state.companions.retain(|item| item.id != id),

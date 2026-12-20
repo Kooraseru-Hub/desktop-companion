@@ -3,7 +3,7 @@
 use super::{
     backdrop::BackdropSampler,
     behavior::{
-        DragDancePause, MotionInput, Placement, RadialProcess, locomotion_from_settings,
+        DragDancePause, MotionInput, Placement, locomotion_from_settings,
         normalized_look_point, step_motion, sync_drag_dance_pause, sync_managed_playback,
     },
     cursor::Cursor,
@@ -25,11 +25,10 @@ use crate::{
         },
     },
     management::{
-        Behavior, Character, DancePlayback, DragHitArea, LightingSettings, LightingTechnology,
+        Behavior, Character, DancePlayback, DragHitArea, LightingSettings, LightingTechnology, TaskbarPlacement,
     },
 };
 use anyhow::{Context, Result};
-use bevy::math::Vec2;
 use bevy::prelude::Transform;
 use calloop::{
     EventLoop, LoopSignal,
@@ -50,7 +49,7 @@ use smithay_client_toolkit::{
     registry_handlers,
     seat::{
         Capability, SeatHandler, SeatState,
-        pointer::{BTN_LEFT, BTN_RIGHT, PointerEvent, PointerEventKind, PointerHandler},
+        pointer::{BTN_LEFT, BTN_MIDDLE, PointerEvent, PointerEventKind, PointerHandler},
     },
     shell::{
         WaylandSurface,
@@ -119,10 +118,6 @@ impl WorldActor {
         (x + self.dance_offset_px.0, y + self.dance_offset_px.1, w, h)
     }
 
-    fn radial_center(&self) -> (i32, i32) {
-        let (x, y, w, h) = self.visual_rect();
-        RadialProcess::center_for((x, y), w, h)
-    }
 }
 
 struct DragState {
@@ -131,6 +126,7 @@ struct DragState {
     target: (f32, f32),
     last_target: (f32, f32),
 }
+struct SnapDrag { actor_id: String }
 
 struct WorldState {
     store: Store,
@@ -151,8 +147,9 @@ struct WorldState {
     paused: bool,
     pointer_pos: Option<(f64, f64)>,
     drag: Option<DragState>,
+    snap_drag: Option<SnapDrag>,
+    panels: super::panels::PanelSnapshot,
     drag_dance_pause: Option<DragDancePause>,
-    radial: Option<(String, RadialProcess)>,
     drag_hit_area: DragHitArea,
     silhouette: Option<Silhouette>,
     last_sync: Instant,
@@ -189,6 +186,7 @@ impl WorldState {
         let lists = PlaybackLists::new(
             &character.settings.shared.idle_playlist,
             &character.settings.shared.walk_playlist,
+            &character.settings.shared.taskbar_playlist,
             store,
         );
         let last_pos_rev = character.position_revision;
@@ -280,8 +278,10 @@ impl WorldState {
                     .then_some(&new_shared.idle_playlist);
                 let walk = (new_shared.walk_playlist != old_shared.walk_playlist)
                     .then_some(&new_shared.walk_playlist);
-                if idle.is_some() || walk.is_some() {
-                    existing.lists.replace(idle, walk, &self.store);
+                let taskbar = (new_shared.taskbar_playlist != old_shared.taskbar_playlist)
+                    .then_some(&new_shared.taskbar_playlist);
+                if idle.is_some() || walk.is_some() || taskbar.is_some() {
+                    existing.lists.replace(idle, walk, taskbar, &self.store);
                 }
                 let new_scale = (new_shared.size as f32 / 100.0).clamp(0.25, 2.0);
                 if (new_scale - existing.avatar_scale).abs() > f32::EPSILON {
@@ -301,6 +301,7 @@ impl WorldState {
                 if char_cfg.position_revision != existing.last_pos_rev
                     || old_shared.wander_mode != new_shared.wander_mode
                     || existing.character.settings.wander_area != char_cfg.settings.wander_area
+                    || existing.character.taskbar_placement != char_cfg.taskbar_placement
                 {
                     existing.last_pos_rev = char_cfg.position_revision;
                     existing.placed = false;
@@ -326,7 +327,7 @@ impl WorldState {
     fn build_input_region(&self) -> Option<Region> {
         let region = Region::new(&self.compositor).ok()?;
         if !self.paused {
-            if self.drag.is_some() {
+            if self.drag.is_some() || self.snap_drag.is_some() {
                 region.add(0, 0, self.output_size.0 as i32, self.output_size.1 as i32);
             } else if self.drag_hit_area == DragHitArea::Bounds || self.silhouette.is_none() {
                 for actor in &self.actors {
@@ -378,31 +379,6 @@ impl WorldState {
             }
         }
         false
-    }
-
-    fn toggle_radial(&mut self, actor_id: &str, cx: i32, cy: i32) {
-        if let Some((existing_id, mut proc)) = self.radial.take() {
-            proc.kill();
-            if existing_id == actor_id {
-                return;
-            }
-        }
-        let mut proc = RadialProcess::default();
-        proc.toggle(Some(actor_id), cx, cy);
-        self.radial = Some((actor_id.to_owned(), proc));
-    }
-
-    fn sync_radial(&mut self) {
-        let Some((actor_id, proc)) = &mut self.radial else {
-            return;
-        };
-        let Some(actor) = self.actors.iter().find(|a| a.character.id == *actor_id) else {
-            proc.kill();
-            self.radial = None;
-            return;
-        };
-        let (cx, cy) = actor.radial_center();
-        proc.sync(cx, cy);
     }
 
     fn tick(&mut self) {
@@ -459,6 +435,15 @@ impl WorldState {
             let needs_placement = !actor.placed;
 
             if needs_placement {
+                if let Some(snap) = actor.character.taskbar_placement {
+                    let x = snap.x as f32 - self.output_origin.0 as f32;
+                    let y = snap.y as f32 - self.output_origin.1 as f32;
+                    actor.walk.reposition(x / ppm, placement.horizontal_limits().0, placement.horizontal_limits().1);
+                    actor.drop_offset = (y - floor).clamp(placement.top_offset(), 0.0);
+                    actor.placed = true;
+                }
+            }
+            if needs_placement && actor.character.taskbar_placement.is_none() {
                 let (left, right, _, bottom) = bounds;
                 let wandering = actor.character.settings.shared.behavior == Behavior::Roam;
                 let visible_left = 0.0_f32;
@@ -480,12 +465,7 @@ impl WorldState {
                 actor.placed = true;
             }
 
-            let mut drag_delta = Vec2::ZERO;
             if is_dragging && let Some(drag) = &mut self.drag {
-                drag_delta = Vec2::new(
-                    (drag.target.0 - drag.last_target.0) / ppm.max(1.0),
-                    (drag.target.1 - drag.last_target.1) / ppm.max(1.0),
-                );
                 drag.last_target = drag.target;
                 actor.walk.yaw *= (-10.0 * dt).exp();
                 actor.drop_offset = placement.put(&mut actor.walk, drag.target);
@@ -499,7 +479,8 @@ impl WorldState {
 
             let settings = &actor.character.settings;
             let shared = &settings.shared;
-            let locomotion = locomotion_from_settings(settings);
+            let snapped = actor.character.taskbar_placement.is_some();
+            let locomotion = (!snapped).then(|| locomotion_from_settings(settings)).flatten();
             if let Some(behavior) = locomotion.clone() {
                 let _ = actor.walk.configure_behavior(behavior);
             }
@@ -519,9 +500,8 @@ impl WorldState {
 
                 let input = MotionInput {
                     dt,
-                    animated: true,
+                    animated: !snapped,
                     dragging: is_dragging,
-                    drag_delta,
                     drag_gravity: shared.drag_gravity as f32,
                     hovered: actor.hovered,
                     dancing,
@@ -563,6 +543,8 @@ impl WorldState {
                     dt,
                     actor.walk.walking(),
                     motion.traveling && actor.walk.blend > 0.0,
+                    actor.character.taskbar_placement.is_some(),
+                    is_dragging,
                 );
             }
 
@@ -705,7 +687,6 @@ impl WorldState {
                 }
             });
         }
-        self.sync_radial();
     }
 }
 
@@ -805,8 +786,14 @@ impl PointerHandler for WorldState {
                     {
                         let id = hit.character.id.clone();
                         let pos = hit.position;
-                        let (cx, cy) = hit.radial_center();
-                        if button == BTN_LEFT {
+                        if button == BTN_LEFT || button == BTN_MIDDLE {
+                            self.snap_drag = (button == BTN_MIDDLE)
+                                .then(|| SnapDrag { actor_id: id.clone() });
+                            if let Some(actor) = self.actors.iter_mut().find(|a| a.character.id == id)
+                                && actor.character.taskbar_placement.take().is_some()
+                            {
+                                let _ = crate::app::management::set_taskbar_placement(&id, None);
+                            }
                             self.drag = Some(DragState {
                                 actor_id: id.clone(),
                                 grab_offset: (
@@ -819,12 +806,33 @@ impl PointerHandler for WorldState {
                             if let Some(actor) = self.actors.iter_mut().find(|a| a.character.id == id) {
                                 actor.walk.interrupt_for_drag();
                             }
-                        } else if button == BTN_RIGHT {
-                            self.toggle_radial(&id, cx, cy);
                         }
                     }
                 }
                 PointerEventKind::Release { button, .. } => {
+                    if button == BTN_MIDDLE && let Some(snap) = self.snap_drag.take() {
+                        let drag = self.drag.take();
+                        let global = (ev.position.0 as f32 + self.output_origin.0 as f32,
+                            ev.position.1 as f32 + self.output_origin.1 as f32);
+                        if let Some((panel, contact)) = self.panels.nearest(global)
+                            && let Some(actor) = self.actors.iter().find(|actor| actor.character.id == snap.actor_id)
+                            && super::panels::close_enough(panel, global, actor.placement(self.output_size).height)
+                        {
+                            let placement = actor.placement(self.output_size);
+                            let target = panel.avatar_position(contact, (placement.width, placement.height));
+                            let taskbar = TaskbarPlacement { x: target.0.round() as i32, y: target.1.round() as i32 };
+                            if crate::app::management::set_taskbar_placement(&snap.actor_id, Some(taskbar)).is_ok()
+                                && let Some(actor) = self.actors.iter_mut().find(|actor| actor.character.id == snap.actor_id)
+                            {
+                                actor.character.taskbar_placement = Some(taskbar);
+                                if let Some(drag) = drag {
+                                    actor.drop_offset = placement.put(&mut actor.walk, drag.target);
+                                }
+                                actor.walk.interrupt_for_drag();
+                                actor.placed = false;
+                            }
+                        }
+                    }
                     if button == BTN_LEFT
                         && let Some(drag) = self.drag.take()
                         && let Some(actor) =
@@ -919,8 +927,9 @@ pub(crate) fn run() -> Result<()> {
         paused: false,
         pointer_pos: None,
         drag: None,
+        snap_drag: None,
+        panels: super::panels::PanelSnapshot::default(),
         drag_dance_pause: None,
-        radial: None,
         drag_hit_area,
         silhouette: None,
         last_sync: Instant::now() - Duration::from_secs(1),
@@ -949,9 +958,6 @@ pub(crate) fn run() -> Result<()> {
 
     while !state.exit {
         event_loop.dispatch(Some(Duration::from_millis(50)), &mut state)?;
-    }
-    if let Some((_, mut proc)) = state.radial.take() {
-        proc.kill();
     }
     Ok(())
 }

@@ -1,6 +1,8 @@
 #include "RuntimeBridge.h"
 
 #include <QCoreApplication>
+#include <QGuiApplication>
+#include <QPalette>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -153,6 +155,7 @@ QVariantMap RuntimeBridge::defaultSettingsMap() const
         {QStringLiteral("debugGaze"), false},
         {QStringLiteral("idlePlaylist"), QVariantMap{{QStringLiteral("clips"), QStringList{QStringLiteral("bundled:idle")}}}},
         {QStringLiteral("walkPlaylist"), QVariantMap{{QStringLiteral("clips"), QStringList{QStringLiteral("bundled:walk")}}}},
+        {QStringLiteral("taskbarPlaylist"), QVariantMap{{QStringLiteral("clips"), QStringList{}}}},
         {QStringLiteral("reactionPlaylist"), QVariantMap{{QStringLiteral("clips"), QStringList{}}}},
         {QStringLiteral("gesturePlaylist"), QVariantMap{{QStringLiteral("clips"), QStringList{}}}},
         {QStringLiteral("dancePlaylist"), QVariantMap{{QStringLiteral("clips"), QStringList{}}}},
@@ -257,6 +260,7 @@ void RuntimeBridge::startNextRuntimeRequest()
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     if (!m_dataPath.isEmpty()) env.insert(QStringLiteral("DESKTOP_COMPANION_DATA"), m_dataPath);
     env.insert(QStringLiteral("DESKTOP_COMPANION_MANAGE_RENDERER"), QStringLiteral("1"));
+    env.insert(QStringLiteral("DESKTOP_COMPANION_ACCENT"), QGuiApplication::palette().color(QPalette::Highlight).name());
     env.insert(QStringLiteral("DESKTOP_COMPANION_OWNER_PID"), QString::number(QCoreApplication::applicationPid()));
     process->setProcessEnvironment(env);
     const auto completed = std::make_shared<bool>(false);
@@ -692,7 +696,7 @@ void RuntimeBridge::updateCharacterSettings(const QString &id, const QVariantMap
         QStringLiteral("roamingSpeed"), QStringLiteral("footIk"), QStringLiteral("dragGravity"),
         QStringLiteral("hoverBehavior"), QStringLiteral("followCursor"), QStringLiteral("lookTransition"),
         QStringLiteral("lightingTechnology"), QStringLiteral("lightingSettings"),
-        QStringLiteral("idlePlaylist"), QStringLiteral("walkPlaylist"), QStringLiteral("reactionPlaylist"),
+        QStringLiteral("idlePlaylist"), QStringLiteral("walkPlaylist"), QStringLiteral("taskbarPlaylist"), QStringLiteral("reactionPlaylist"),
         QStringLiteral("gesturePlaylist"), QStringLiteral("dancePlaylist"),
     };
 

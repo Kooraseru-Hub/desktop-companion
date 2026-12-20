@@ -174,6 +174,7 @@ pub(crate) struct Playback {
     pub(crate) managed_idle: Option<(std::sync::Arc<Clip>, f32)>,
     pub(crate) managed_walk: Option<std::sync::Arc<Clip>>,
     pub(crate) facial_overlay: Option<(std::sync::Arc<Clip>, f32)>,
+    pub(crate) dragging: bool,
     contacts: Option<plant::WalkContacts>,
     plants: [plant::FootPlant; 2],
     last_foot_ik: bool,
@@ -296,6 +297,7 @@ impl Playback {
             managed_idle: None,
             managed_walk: None,
             facial_overlay: None,
+            dragging: false,
             contacts: None,
             plants: Default::default(),
             last_foot_ik: foot_ik,
@@ -691,6 +693,10 @@ pub(crate) fn animate_playback(
         }
         let dt = (playback.seconds - playback.last).clamp(0.0, 0.1);
         playback.last = playback.seconds;
+        if playback.dragging {
+            playback.ik_weight = 0.0;
+            playback.ik_velocity = 0.0;
+        }
         // Fade correction strength with continuous velocity when IK is toggled.
         let goal = if playback.foot_ik && !playback.ragdoll.is_active() && !playback.dancing {
             1.0
@@ -708,6 +714,7 @@ pub(crate) fn animate_playback(
         let live = playback.live.is_some();
         let dancing = playback.dancing;
         let dance_locks = playback.dance_locks;
+        let dragging = playback.dragging;
         let pixel_scale = playback.plant_pixels_per_meter;
         playback.dance_root_offset = Vec3::ZERO;
         let Playback {
@@ -716,7 +723,6 @@ pub(crate) fn animate_playback(
             contacts,
             plants,
             plant_metrics,
-            ragdoll,
             spring_groups,
             bone_grouping,
             motion_owners,
@@ -738,10 +744,13 @@ pub(crate) fn animate_playback(
             let b = walking.get(bone).unwrap_or(&joint.rest);
             if let Some(mut local) = world.get_mut::<Transform>(joint.entity) {
                 *local = joint.rest;
-                let target =
+                let mut target =
                     Transform::from_translation(a.translation.lerp(b.translation, travel.blend))
                         .with_rotation(a.rotation.slerp(b.rotation, travel.blend))
                         .with_scale(joint.rest.scale);
+                if dragging && *bone == Bone::Hips {
+                    target.translation = joint.rest.translation;
+                }
                 *local = if dancing {
                     // Dance clips are already time-interpolated. Filtering each
                     // sampled pose adds a second spring to authored root and
@@ -963,7 +972,6 @@ pub(crate) fn animate_playback(
                 rig.max_error = rig.max_error.max(max_error);
             }
         }
-        ragdoll::apply(ragdoll, world, rig, facing);
         playback.legs = debug_legs;
 }
 

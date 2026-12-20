@@ -90,6 +90,7 @@ class StoragePathsPage : public QWizardPage {
 
 public:
     explicit StoragePathsPage(QWidget *parent = nullptr);
+    void initializePage() override;
     bool isComplete() const override;
     int nextId() const override;
 

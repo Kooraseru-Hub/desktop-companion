@@ -48,6 +48,7 @@ export interface SharedSettings {
   wanderMode: WanderMode;
   idlePlaylist: Playlist;
   walkPlaylist: Playlist;
+  taskbarPlaylist: Playlist;
   reactionPlaylist: Playlist;
   gesturePlaylist: Playlist;
   dancePlaylist: Playlist;
@@ -57,7 +58,7 @@ export type Overrides = Partial<SharedSettings>;
 
 export const sharedKeys = [
   "size", "behaviorProfile", "behavior", "roamingSpeed", "followCursor", "lookTransition", "lightingTechnology", "footIk", "dragGravity", "hoverBehavior",
-  "idlePlaylist", "walkPlaylist", "reactionPlaylist", "gesturePlaylist", "dancePlaylist",
+  "idlePlaylist", "walkPlaylist", "taskbarPlaylist", "reactionPlaylist", "gesturePlaylist", "dancePlaylist",
 ] as const satisfies readonly (keyof SharedSettings)[];
 
 export interface CharacterSettings extends SharedSettings {
@@ -89,6 +90,7 @@ export interface ManagedCharacter extends CharacterIdentity {
   enabled: boolean;
   settings: CharacterSettings;
   overrides: Overrides;
+  taskbarPlacement?: { x: number; y: number } | null;
 }
 
 export interface BuiltInPlugin {

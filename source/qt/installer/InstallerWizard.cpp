@@ -63,6 +63,23 @@ QString defaultUserInstallDir()
         + QStringLiteral("/desktop-companion/installation"));
 }
 
+QJsonObject installedManifest()
+{
+    const QStringList candidates = {
+        QDir(defaultUserInstallDir()).filePath(QStringLiteral("install-manifest.json")),
+        QStringLiteral("/opt/desktop-companion/install-manifest.json"),
+    };
+    for (const QString &path : candidates) {
+        QFile file(path);
+        if (file.open(QIODevice::ReadOnly)) {
+            const QJsonDocument document = QJsonDocument::fromJson(file.readAll());
+            if (document.isObject())
+                return document.object();
+        }
+    }
+    return {};
+}
+
 QPixmap makeWatermarkPixmap(const QPalette &pal, const QPixmap &icon)
 {
     QPixmap pm(164, 380);
@@ -338,6 +355,11 @@ InstallPathPage::InstallPathPage(QWidget *parent)
 void InstallPathPage::initializePage()
 {
     if (!m_userEdited) {
+        const QString installedPath = installedManifest().value(QStringLiteral("installPath")).toString();
+        if (!installedPath.isEmpty() && QFileInfo::exists(installedPath)) {
+            m_installPathEdit->setText(installedPath);
+            return;
+        }
         const bool systemScope = field(QStringLiteral("scopeSystem")).toBool();
         m_installPathEdit->setText(systemScope ? defaultSystemInstallPath() : defaultUserInstallPath());
     }
@@ -424,6 +446,22 @@ StoragePathsPage::StoragePathsPage(QWidget *parent)
 
     registerField(QStringLiteral("storagePath"), m_storagePathEdit);
     registerField(QStringLiteral("cachePath"), m_cachePathEdit);
+}
+
+void StoragePathsPage::initializePage()
+{
+    const QJsonObject manifest = installedManifest();
+    const QString storage = manifest.value(QStringLiteral("storagePath")).toString();
+    const QString cache = manifest.value(QStringLiteral("cachePath")).toString();
+    if (!storage.isEmpty())
+        m_storagePathEdit->setText(storage);
+    if (!cache.isEmpty()) {
+        const QString relative = QDir(m_storagePathEdit->text()).relativeFilePath(cache);
+        const bool inside = !relative.startsWith(QStringLiteral("..")) && !QDir::isAbsolutePath(relative);
+        m_cacheInsideStorage->setChecked(inside);
+        if (!inside)
+            m_cachePathEdit->setText(cache);
+    }
 }
 
 bool StoragePathsPage::isComplete() const
@@ -766,13 +804,19 @@ void ProgressPage::advanceStep()
     const QString storagePath = QDir::cleanPath(field(QStringLiteral("storagePath")).toString());
     const QString cachePath = QDir::cleanPath(field(QStringLiteral("cachePath")).toString());
     const QString payloadDir = wiz->payloadDir();
-    constexpr int totalSteps = 6;
-
     auto failInstall = [this](const QString &reason) {
         m_timer.stop();
         m_statusLabel->setText(QStringLiteral("Installation failed."));
         m_logView->appendPlainText(QStringLiteral("[error] %1").arg(reason));
     };
+    const QString storageRelative = QDir(installPath).relativeFilePath(storagePath);
+    const QString cacheRelative = QDir(installPath).relativeFilePath(cachePath);
+    if ((!storageRelative.startsWith(QStringLiteral("..")) && !QDir::isAbsolutePath(storageRelative))
+        || (!cacheRelative.startsWith(QStringLiteral("..")) && !QDir::isAbsolutePath(cacheRelative))) {
+        failInstall(QStringLiteral("Storage and motion cache paths cannot be inside the replaceable install directory. Choose separate paths so updates preserve your data."));
+        return;
+    }
+    constexpr int totalSteps = 6;
 
     switch (m_step) {
     case 0: {

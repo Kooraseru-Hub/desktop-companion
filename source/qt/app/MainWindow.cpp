@@ -812,8 +812,8 @@ QWidget *MainWindow::buildEnvironmentPage()
     layout->setContentsMargins(16, 16, 16, 16);
     layout->setSpacing(14);
 
-    // Wander Area
-    auto *wanderGroup = new QGroupBox(QStringLiteral("Wander Area"), content);
+    // Screen Area
+    auto *wanderGroup = new QGroupBox(QStringLiteral("Screen Area"), content);
     auto *wanderForm = new QFormLayout(wanderGroup);
     m_wanderModeCombo = new QComboBox(wanderGroup);
     m_wanderModeCombo->addItem(QStringLiteral("Selected area"), QStringLiteral("inArea"));
@@ -824,7 +824,10 @@ QWidget *MainWindow::buildEnvironmentPage()
         m_bridge->updateEnvironment({{QStringLiteral("wanderMode"), m_wanderModeCombo->itemData(idx)}});
     });
 
-    auto *regionRow = new QHBoxLayout();
+    auto *regionContainer = new QWidget(wanderGroup);
+    m_wanderRegionRow = regionContainer;
+    auto *regionRow = new QHBoxLayout(regionContainer);
+    regionRow->setContentsMargins(0, 0, 0, 0);
     m_wanderRegionLabel = new ElidedLabel(QString(), Qt::ElideRight, wanderGroup);
     auto *selectAreaBtn = new QPushButton(QStringLiteral("Select Area…"), wanderGroup);
     connect(selectAreaBtn, &QPushButton::clicked, this, [this] {
@@ -837,7 +840,7 @@ QWidget *MainWindow::buildEnvironmentPage()
     regionRow->addWidget(selectAreaBtn);
 
     wanderForm->addRow(QStringLiteral("Area boundary:"), m_wanderModeCombo);
-    wanderForm->addRow(QStringLiteral("Active region:"), regionRow);
+    wanderForm->addRow(QStringLiteral("Active region:"), regionContainer);
     layout->addWidget(wanderGroup);
 
     // Collision Surfaces
@@ -1098,10 +1101,8 @@ QWidget *MainWindow::buildCharacterDetailPage()
 
         m_charAnimCategoryCombo = new QComboBox(w);
         m_charAnimCategoryCombo->addItem(QStringLiteral("Idle"), QStringLiteral("idlePlaylist"));
-        m_charAnimCategoryCombo->addItem(QStringLiteral("Movement"), QStringLiteral("walkPlaylist"));
-        m_charAnimCategoryCombo->addItem(QStringLiteral("Reactions"), QStringLiteral("reactionPlaylist"));
-        m_charAnimCategoryCombo->addItem(QStringLiteral("Gestures"), QStringLiteral("gesturePlaylist"));
-        m_charAnimCategoryCombo->addItem(QStringLiteral("Dance"), QStringLiteral("dancePlaylist"));
+        m_charAnimCategoryCombo->addItem(QStringLiteral("Walk"), QStringLiteral("walkPlaylist"));
+        m_charAnimCategoryCombo->addItem(QStringLiteral("Taskbar"), QStringLiteral("taskbarPlaylist"));
         connect(m_charAnimCategoryCombo, &QComboBox::activated, this, &MainWindow::syncCharacterDetailFromBridge);
 
         m_charAnimList = new QListWidget(w);
@@ -1130,7 +1131,7 @@ QWidget *MainWindow::buildCharacterDetailPage()
             m_removeAnimBtn->setEnabled(canRemove);
             m_removeAnimBtn->setToolTip(canRemove
                 ? QStringLiteral("Remove selected animation")
-                : QStringLiteral("Idle and Movement must each keep at least one animation"));
+                : QStringLiteral("Idle and Walk must each keep at least one animation"));
         });
         connect(m_charAnimWeightSpin, &QSpinBox::editingFinished, this, [this] {
             if (m_updatingUi || m_charAnimList->currentRow() < 0)
@@ -1893,20 +1894,21 @@ QWidget *MainWindow::buildCharacterDetailPage()
 
         auto *modelRow = new QHBoxLayout();
         m_charModelPathLabel = new ElidedLabel(QString(), Qt::ElideMiddle, w);
-        auto *changeModelBtn = new QPushButton(QStringLiteral("Browse…"), w);
-        connect(changeModelBtn, &QPushButton::clicked, this, [this] {
+        m_charChangeModelBtn = new QPushButton(QStringLiteral("Browse…"), w);
+        connect(m_charChangeModelBtn, &QPushButton::clicked, this, [this] {
             const QVariantMap c = currentCharacter();
             const QString currentModel = c.value(QStringLiteral("model")).toString();
-            const QString startDir = currentModel.isEmpty() ? QString() : QFileInfo(currentModel).absolutePath();
+            const bool missing = !QFileInfo(currentModel).isFile();
+            const QString startDir = QFileInfo(currentModel).absolutePath();
             const QString filter = buildCombinedFilter(
                 QStringLiteral("Supported Models"), m_bridge->modelProviders(), QStringLiteral("*.vrm *.pmx"));
             const QString file = QFileDialog::getOpenFileName(
-                this, QStringLiteral("Select Model File"), startDir, filter);
+                this, missing ? QStringLiteral("Locate Missing Model") : QStringLiteral("Select Model File"), startDir, filter);
             if (!file.isEmpty() && !m_selectedCharacterId.isEmpty())
                 m_bridge->setCharacterModel(m_selectedCharacterId, file);
         });
         modelRow->addWidget(m_charModelPathLabel, 1);
-        modelRow->addWidget(changeModelBtn);
+        modelRow->addWidget(m_charChangeModelBtn);
 
         auto *actionsRow = new QHBoxLayout();
         auto *resetBtn = new QPushButton(LucideIcon::icon(QStringLiteral("person-ellipse"), palette(), 16),
@@ -2844,6 +2846,13 @@ void MainWindow::syncCharacterDetailFromBridge()
         const QString modelPath = c.value(QStringLiteral("model")).toString();
         m_charModelPathLabel->setText(QFileInfo(modelPath).fileName().isEmpty() ? modelPath : QFileInfo(modelPath).fileName());
         m_charModelPathLabel->setToolTip(modelPath);
+        if (m_charChangeModelBtn) {
+            const bool missing = !QFileInfo(modelPath).isFile();
+            m_charChangeModelBtn->setText(missing ? QStringLiteral("Locate Model…") : QStringLiteral("Browse…"));
+            m_charChangeModelBtn->setToolTip(missing
+                ? QStringLiteral("The model file is missing. Locate it to restore this character.")
+                : QStringLiteral("Choose a different model file"));
+        }
         if (m_characterSyncStatus) {
             const bool synced = c.value(QStringLiteral("overrides")).toMap().isEmpty();
             m_characterSyncButton->setEnabled(!synced && !m_bridge->busy() && m_bridge->runtimeAvailable());
@@ -3409,6 +3418,8 @@ void MainWindow::syncEnvironmentFromBridge()
 
     const int modeIdx = m_wanderModeCombo->findData(env.value(QStringLiteral("wanderMode")).toString());
     if (modeIdx >= 0) m_wanderModeCombo->setCurrentIndex(modeIdx);
+    if (m_wanderRegionRow)
+        m_wanderRegionRow->setVisible(m_wanderModeCombo->currentData().toString() == QStringLiteral("inArea"));
 
     const QVariantMap area = env.value(QStringLiteral("wanderArea")).toMap();
     m_wanderRegionLabel->setText(area.isEmpty() ? QStringLiteral("No area selected") :

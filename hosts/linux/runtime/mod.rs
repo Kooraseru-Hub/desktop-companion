@@ -10,6 +10,7 @@ pub(crate) use managed::{
     run_managed, run_shared_world, start_managed, start_shared_world, stop_managed,
 };
 mod playlist;
+pub(crate) mod panels;
 pub(crate) mod present;
 mod session;
 mod world;

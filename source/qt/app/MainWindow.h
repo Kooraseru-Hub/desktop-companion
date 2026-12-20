@@ -106,6 +106,7 @@ private:
 
     // Environment
     QComboBox *m_wanderModeCombo = nullptr;
+    QWidget *m_wanderRegionRow = nullptr;
     QLabel *m_wanderRegionLabel = nullptr;
     QCheckBox *m_collisionCheck = nullptr;
     QCheckBox *m_collideWindowsCheck = nullptr;
@@ -181,6 +182,7 @@ private:
     QLineEdit *m_charRenameEdit = nullptr;
     QLabel *m_charModelPathLabel = nullptr;
     QLabel *m_characterSyncStatus = nullptr;
+    QPushButton *m_charChangeModelBtn = nullptr;
 
     // Settings
     void refreshActiveApps();

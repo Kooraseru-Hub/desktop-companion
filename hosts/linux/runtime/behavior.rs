@@ -1,10 +1,6 @@
-//! Rendering-agnostic character behavior, placement, locomotion, emote sync, and radial lifecycle.
+//! Rendering-agnostic character behavior, placement, locomotion, and emote sync.
 
-use std::io::Write;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
-
-use bevy::math::Vec2;
 
 use crate::app::animation::{Playback, Travel};
 use crate::app::navigation::{Behavior as Locomotion, Walk};
@@ -184,92 +180,6 @@ impl Placement {
     }
 }
 
-/// Manages the external Qt radial menu child process and its screen-space anchor.
-#[derive(Default)]
-pub(super) struct RadialProcess {
-    child: Option<Child>,
-    last_pos: Option<(i32, i32)>,
-}
-
-impl RadialProcess {
-    pub(super) fn center_for(position: (f32, f32), width: f32, height: f32) -> (i32, i32) {
-        (
-            (position.0 + width * 0.5) as i32,
-            (position.1 + height * 0.45) as i32,
-        )
-    }
-
-    pub(super) fn toggle(&mut self, character_id: Option<&str>, cx: i32, cy: i32) {
-        if let Some(mut existing) = self.child.take() {
-            let still_running = matches!(existing.try_wait(), Ok(None));
-            let _ = existing.kill();
-            let _ = existing.wait();
-            self.last_pos = None;
-            if still_running {
-                return;
-            }
-        }
-        let Ok(exe) = std::env::current_exe() else {
-            return;
-        };
-        let radial = exe.with_file_name("desktop-companion-radial");
-        if !radial.is_file() {
-            return;
-        }
-        let mut cmd = Command::new(radial);
-        if let Some(id) = character_id {
-            cmd.arg("--character").arg(id);
-        }
-        cmd.arg("--x")
-            .arg(cx.to_string())
-            .arg("--y")
-            .arg(cy.to_string())
-            .arg("--follow-stdin")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        if let Ok(child) = cmd.spawn() {
-            self.child = Some(child);
-            self.last_pos = Some((cx, cy));
-        }
-    }
-
-    pub(super) fn sync(&mut self, cx: i32, cy: i32) {
-        let Some(child) = self.child.as_mut() else {
-            return;
-        };
-        if !matches!(child.try_wait(), Ok(None)) {
-            self.child = None;
-            self.last_pos = None;
-            return;
-        }
-        if self.last_pos == Some((cx, cy)) {
-            return;
-        }
-        self.last_pos = Some((cx, cy));
-        if let Some(stdin) = child.stdin.as_mut() {
-            if writeln!(stdin, "{cx} {cy}").is_err() || stdin.flush().is_err() {
-                self.child = None;
-                self.last_pos = None;
-            }
-        }
-    }
-
-    pub(super) fn kill(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        self.last_pos = None;
-    }
-}
-
-impl Drop for RadialProcess {
-    fn drop(&mut self) {
-        self.kill();
-    }
-}
-
 /// Computes normalized [-1, 1] cursor coordinates relative to a character's logical frame.
 pub(super) fn normalized_look_point(
     cursor: Option<Point>,
@@ -291,7 +201,6 @@ pub(super) struct MotionInput<'a> {
     pub(super) dt: f32,
     pub(super) animated: bool,
     pub(super) dragging: bool,
-    pub(super) drag_delta: Vec2,
     pub(super) drag_gravity: f32,
     pub(super) hovered: bool,
     pub(super) dancing: bool,
@@ -320,7 +229,6 @@ pub(super) fn step_motion(
     let ragdoll_active = {
         playback.ragdoll.step(
             input.dragging,
-            input.drag_delta,
             input.dt,
             drop_offset,
             placement.ppm,
@@ -415,9 +323,12 @@ pub(super) fn sync_managed_playback(
     dt: f32,
     walking: bool,
     moving_pose: bool,
+    taskbar_snapped: bool,
+    dragging: bool,
 ) {
     let dancing = active_dance.is_some();
-    playback.dancing = dancing;
+    playback.dragging = dragging;
+    playback.dancing = dancing && !dragging;
     playback.debug_skeleton = settings.debug_skeleton;
     playback.debug_bone_names = settings.rig.show_bone_names;
     playback.selected_nodes = settings.rig.selected_nodes.clone().unwrap_or_else(|| settings.rig.selected_node.iter().cloned().collect());
@@ -433,6 +344,20 @@ pub(super) fn sync_managed_playback(
     playback.plant_pixels_per_meter = pixels_per_meter;
     if reset_plants || dancing {
         playback.clear_foot_plants();
+    }
+
+    if dragging {
+        if let Some((clip, time)) = lists.drag_pose(dt) {
+            playback.dancing = false;
+            playback.managed_walk = None;
+            playback.managed_idle = Some((clip, time));
+            playback.facial_overlay = None;
+            lists.clear_dance();
+            if let Some(player) = audio.as_mut() {
+                player.stop();
+            }
+            return;
+        }
     }
 
     if let Some(dance) = active_dance {
@@ -485,7 +410,8 @@ pub(super) fn sync_managed_playback(
                 player.stop();
             }
             lists.clear_dance();
-            lists.advance(playback, dt, walking, moving_pose);
+            if taskbar_snapped { lists.advance_taskbar(playback, dt); }
+            else { lists.advance(playback, dt, walking, moving_pose); }
         } else {
             lists.play_dance(playback, assigned_clip, dance_time as f32, store);
         }
@@ -494,6 +420,7 @@ pub(super) fn sync_managed_playback(
             player.stop();
         }
         lists.clear_dance();
-        lists.advance(playback, dt, walking, moving_pose);
+        if taskbar_snapped { lists.advance_taskbar(playback, dt); }
+        else { lists.advance(playback, dt, walking, moving_pose); }
     }
 }

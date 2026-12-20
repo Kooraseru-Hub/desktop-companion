@@ -2,7 +2,7 @@ use super::behavior::{DragDancePause, sync_drag_dance_pause};
 use super::frame::Frame;
 use super::hit_area::{Rect, Silhouette};
 use super::present::Presenter;
-use crate::app::rendering::{HEIGHT, MAX_TARGET_DIMENSION, Renderer, WIDTH};
+use crate::app::rendering::{HEIGHT, MAX_TARGET_DIMENSION, Renderer};
 use crate::app::{
     management::{
         FOOT_PLANT_STATUS, OVERLAY_PAUSED, RENDERER_STATUS, active_character, character_key,
@@ -10,7 +10,7 @@ use crate::app::{
     navigation::Walk,
     preferences::Store,
 };
-use crate::management::{Behavior, Character, DragHitArea, WanderArea};
+use crate::management::{Behavior, Character, DragHitArea, TaskbarPlacement, WanderArea};
 use anyhow::{Context, Result, anyhow, ensure};
 use calloop::{
     EventLoop,
@@ -119,11 +119,12 @@ impl Host {
             pointer_position: None,
             cursor_icon: None,
             hit_area: DragHitArea::default(),
-            radial: RadialProcess::default(),
             silhouette: Silhouette::default(),
             input: Vec::new(),
             hovered: false,
             drag: None,
+            snap_drag: false,
+            panels: super::panels::PanelSnapshot::default(),
             position: (0.0, 0.0),
             drop_offset: 0.0,
             placed: false,
@@ -295,7 +296,7 @@ pub(crate) fn validate_wander_area(area: WanderArea) -> Result<()> {
 }
 
 use super::behavior::{
-    MotionInput, Placement, RadialProcess, normalized_look_point, step_motion, sync_managed_playback,
+    MotionInput, Placement, normalized_look_point, step_motion, sync_managed_playback,
 };
 struct Drag {
     grab_offset: (f64, f64),
@@ -321,6 +322,7 @@ impl ManagedSession {
         let lists = super::playlist::PlaybackLists::new(
             &settings.idle_playlist,
             &settings.walk_playlist,
+            &settings.taskbar_playlist,
             &store,
         );
         Self {
@@ -361,11 +363,12 @@ struct State {
     pointer_position: Option<(f64, f64)>,
     cursor_icon: Option<CursorIcon>,
     hit_area: DragHitArea,
-    radial: RadialProcess,
     silhouette: Silhouette,
     input: Vec<Rect>,
     hovered: bool,
     drag: Option<Drag>,
+    snap_drag: bool,
+    panels: super::panels::PanelSnapshot,
     position: (f32, f32),
     drop_offset: f32,
     placed: bool,
@@ -479,11 +482,13 @@ impl State {
         let old = &session.character.settings.shared;
         let idle = (new.idle_playlist != old.idle_playlist).then_some(&new.idle_playlist);
         let walk = (new.walk_playlist != old.walk_playlist).then_some(&new.walk_playlist);
+        let taskbar = (new.taskbar_playlist != old.taskbar_playlist).then_some(&new.taskbar_playlist);
         let status_changed = idle.is_some()
             || walk.is_some()
+            || taskbar.is_some()
             || character.identity.name != session.character.identity.name;
-        if idle.is_some() || walk.is_some() {
-            session.lists.replace(idle, walk, &session.store);
+        if idle.is_some() || walk.is_some() || taskbar.is_some() {
+            session.lists.replace(idle, walk, taskbar, &session.store);
         }
         let reset_position = character.position_revision != session.character.position_revision
             || character.settings.wander_area != session.character.settings.wander_area
@@ -640,10 +645,6 @@ impl State {
     }
     fn accepts_pointer(&self) -> bool {
         self.managed.is_some()
-    }
-
-    fn character_size(&self) -> (f32, f32) {
-        (WIDTH as f32 * self.avatar_scale, HEIGHT as f32 * self.avatar_scale)
     }
 
     fn clear_pointer(&mut self) {
@@ -807,6 +808,14 @@ impl State {
             && !self.placed
         {
             let session = self.managed.as_ref().expect("managed placement");
+            if let Some(snap) = session.character.taskbar_placement {
+                let x = snap.x as f32 - self.output_origin.0 as f32;
+                let y = snap.y as f32 - self.output_origin.1 as f32;
+                self.walk.reposition(x / pixels_per_meter, drag_bounds.0, drag_bounds.1);
+                self.drop_offset = (y - floor).clamp(placement.top_offset(), 0.0);
+                self.placed = true;
+            }
+            if self.placed { /* restored taskbar placement */ } else {
             let wandering = session.character.settings.shared.behavior == Behavior::Roam;
             let visible_left = 0.0_f32;
             let visible_right = ((self.size.0 as f32 - width) / pixels_per_meter).max(visible_left);
@@ -822,6 +831,7 @@ impl State {
             );
             self.drop_offset = bottom;
             self.placed = true;
+            }
         }
         if !accepts_pointer && self.drag.take().is_some() {
             self.refresh_pointer_cursor();
@@ -837,12 +847,7 @@ impl State {
                 &session.store,
             );
         }
-        let mut drag_delta = bevy::math::Vec2::ZERO;
         if let Some(drag) = &mut self.drag {
-            drag_delta = bevy::math::Vec2::new(
-                (drag.target.0 - drag.last_target.0) / pixels_per_meter.max(1.0),
-                (drag.target.1 - drag.last_target.1) / pixels_per_meter.max(1.0),
-            );
             drag.last_target = drag.target;
             self.walk.yaw *= (-10.0 * dt).exp();
             self.drop_offset = placement.put(&mut self.walk, drag.target);
@@ -865,6 +870,7 @@ impl State {
         let dancing = active_dance.is_some();
         let dance_changed = self.last_dancing != dancing;
         self.last_dancing = dancing;
+        let snapped = self.managed.as_ref().is_some_and(|session| session.character.taskbar_placement.is_some());
         let motion = {
             let mut playback = self
                 .renderer
@@ -873,15 +879,14 @@ impl State {
                 .resource_mut::<crate::app::animation::Playback>();
             let input = MotionInput {
                 dt: if self.frames > 0 { dt } else { 0.0 },
-                animated: self.renderer.animated,
+                animated: self.renderer.animated && !snapped,
                 dragging: self.drag.is_some(),
-                drag_delta,
                 drag_gravity,
                 hovered: self.hovered,
                 dancing,
                 has_frame: self.frame.is_some(),
                 managed_settings: self.managed.as_ref().map(|s| &s.character.settings),
-                locomotion: self.frame.as_ref().and_then(|f| f.locomotion.as_ref()),
+                locomotion: if snapped { None } else { self.frame.as_ref().and_then(|f| f.locomotion.as_ref()) },
                 bounds,
                 legacy_span,
             };
@@ -960,6 +965,8 @@ impl State {
                 if self.frames > 0 { dt } else { 0.0 },
                 self.walk.walking(),
                 traveling && self.walk.blend > 0.0,
+                session.character.taskbar_placement.is_some(),
+                self.drag.is_some(),
             );
         }
         self.renderer.look_at(point);
@@ -996,8 +1003,6 @@ impl State {
             self.position.0 + dance_offset.x * pixels_per_meter,
             self.position.1 - dance_offset.y * pixels_per_meter,
         );
-        let (cx, cy) = RadialProcess::center_for(visual_position, width, height);
-        self.radial.sync(cx, cy);
         if self.managed.is_some() {
             let (image, failed) = self.renderer.take_hit_capture();
             if !sample_silhouette || failed {
@@ -1045,7 +1050,9 @@ impl State {
         if !self.renderer.ready() {
             return Ok(());
         }
-        let hit_rects = if !accepts_pointer || self.pointer.is_none() {
+        let hit_rects = if self.snap_drag && accepts_pointer {
+            vec![Rect { x: 0, y: 0, width: self.size.0 as i32, height: self.size.1 as i32 }]
+        } else if !accepts_pointer || self.pointer.is_none() {
             Vec::new()
         } else if self.hit_area == DragHitArea::Silhouette {
             self.silhouette
@@ -1178,7 +1185,7 @@ impl PointerHandler for State {
         events: &[PointerEvent],
     ) {
         const PRIMARY_BUTTON: u32 = 0x110;
-        const SECONDARY_BUTTON: u32 = 0x111;
+        const MIDDLE_BUTTON: u32 = 0x112;
         for event in events {
             if !self
                 .layer
@@ -1199,6 +1206,12 @@ impl PointerHandler for State {
                     button: PRIMARY_BUTTON,
                     ..
                 } if self.hovered => {
+                    self.snap_drag = false;
+                    if let Some(session) = &mut self.managed
+                        && session.character.taskbar_placement.take().is_some()
+                    {
+                        let _ = crate::app::management::set_taskbar_placement(&session.character.id, None);
+                    }
                     self.walk.interrupt_for_drag();
                     self.drag = Some(Drag {
                         grab_offset: (
@@ -1210,17 +1223,23 @@ impl PointerHandler for State {
                     });
                     self.refresh_pointer_cursor();
                 }
-                PointerEventKind::Press {
-                    button: SECONDARY_BUTTON,
-                    ..
-                } if self.hovered => {
-                    let (w, h) = self.character_size();
-                    let (cx, cy) = RadialProcess::center_for(self.position, w, h);
-                    self.radial.toggle(
-                        self.managed.as_ref().map(|m| m.character.id.as_str()),
-                        cx,
-                        cy,
-                    );
+                PointerEventKind::Press { button: MIDDLE_BUTTON, .. } if self.hovered => {
+                    self.snap_drag = true;
+                    if let Some(session) = &mut self.managed
+                        && session.character.taskbar_placement.take().is_some()
+                    {
+                        let _ = crate::app::management::set_taskbar_placement(&session.character.id, None);
+                    }
+                    self.walk.interrupt_for_drag();
+                    self.drag = Some(Drag {
+                        grab_offset: (
+                            x - f64::from(self.position.0),
+                            y - f64::from(self.position.1),
+                        ),
+                        target: self.position,
+                        last_target: self.position,
+                    });
+                    self.refresh_pointer_cursor();
                 }
                 PointerEventKind::Motion { .. } => {
                     self.pointer_position = Some(event.position);
@@ -1241,6 +1260,28 @@ impl PointerHandler for State {
                         self.pointer_position = Some(event.position);
                         self.refresh_pointer_cursor();
                     }
+                }
+                PointerEventKind::Release { button: MIDDLE_BUTTON, .. } => {
+                    self.snap_drag = false;
+                    if let Some(drag) = self.drag.take() {
+                        self.drop_offset = self.placement().put(&mut self.walk, drag.target);
+                    }
+                    let global = (x as f32 + self.output_origin.0 as f32, y as f32 + self.output_origin.1 as f32);
+                    let placement = self.placement();
+                    if let Some((panel, contact)) = self.panels.nearest(global)
+                        && super::panels::close_enough(panel, global, placement.height)
+                        && let Some(session) = &mut self.managed
+                    {
+                        let target = panel.avatar_position(contact, (placement.width, placement.height));
+                        let snapped = TaskbarPlacement { x: target.0.round() as i32, y: target.1.round() as i32 };
+                        if crate::app::management::set_taskbar_placement(&session.character.id, Some(snapped)).is_ok() {
+                            session.character.taskbar_placement = Some(snapped);
+                            self.position = (snapped.x as f32 - self.output_origin.0 as f32, snapped.y as f32 - self.output_origin.1 as f32);
+                            self.placed = false;
+                        }
+                    }
+                    self.pointer_position = Some(event.position);
+                    self.refresh_pointer_cursor();
                 }
                 _ => {}
             }
