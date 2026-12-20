@@ -249,6 +249,16 @@ impl Motion {
         Ok(motion)
     }
 
+    pub(crate) fn offset_joint_rotation(&mut self, joint: Bone, offset: Quat) {
+        for track in &mut self.tracks {
+            if let SampledTrack::Rotation { bone, rotations } = track && *bone == joint {
+                for rotation in rotations {
+                    *rotation = (offset * Quat::from_array(*rotation)).normalize().to_array();
+                }
+            }
+        }
+    }
+
     pub(crate) fn into_clip(self) -> Clip {
         let mut clip = Clip::from_sampled_tracks(self.duration, self.times.clone(), self.tracks);
         clip.authored_face_bones = self.authored_face_bones;

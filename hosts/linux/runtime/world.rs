@@ -25,7 +25,7 @@ use crate::{
         },
     },
     management::{
-        Behavior, Character, DancePlayback, DragHitArea, LightingSettings, LightingTechnology, TaskbarPlacement,
+        Behavior, Character, DancePlayback, DragHitArea, LightingSettings, LightingTechnology,
     },
 };
 use anyhow::{Context, Result};
@@ -124,9 +124,8 @@ struct DragState {
     actor_id: String,
     grab_offset: (f64, f64),
     target: (f32, f32),
-    last_target: (f32, f32),
+    button: u32,
 }
-struct SnapDrag { actor_id: String }
 
 struct WorldState {
     store: Store,
@@ -147,7 +146,6 @@ struct WorldState {
     paused: bool,
     pointer_pos: Option<(f64, f64)>,
     drag: Option<DragState>,
-    snap_drag: Option<SnapDrag>,
     panels: super::panels::PanelSnapshot,
     drag_dance_pause: Option<DragDancePause>,
     drag_hit_area: DragHitArea,
@@ -304,7 +302,9 @@ impl WorldState {
                     || existing.character.taskbar_placement != char_cfg.taskbar_placement
                 {
                     existing.last_pos_rev = char_cfg.position_revision;
-                    existing.placed = false;
+                    if self.drag.as_ref().is_none_or(|drag| drag.actor_id != existing.character.id) {
+                        existing.placed = false;
+                    }
                 }
                 existing.character = char_cfg;
             } else {
@@ -327,7 +327,7 @@ impl WorldState {
     fn build_input_region(&self) -> Option<Region> {
         let region = Region::new(&self.compositor).ok()?;
         if !self.paused {
-            if self.drag.is_some() || self.snap_drag.is_some() {
+            if self.drag.is_some() {
                 region.add(0, 0, self.output_size.0 as i32, self.output_size.1 as i32);
             } else if self.drag_hit_area == DragHitArea::Bounds || self.silhouette.is_none() {
                 for actor in &self.actors {
@@ -417,6 +417,8 @@ impl WorldState {
             .ok()
             .flatten();
 
+        let window_snapshot = self.cursor.as_ref().and_then(|cursor| cursor.windows());
+        let windows = window_snapshot.as_deref().unwrap_or_default();
         let cursor_point = self.cursor.as_ref().and_then(|c| c.point());
         let mut scene_lighting: Option<(LightingSettings, Option<BackdropSample>)> = None;
         let mut pending_looks: Vec<(usize, Option<[f32; 2]>, (f32, f32), f32)> = Vec::new();
@@ -434,16 +436,25 @@ impl WorldState {
             let bounds = placement.wander_bounds(&actor.character.settings, self.output_origin);
             let needs_placement = !actor.placed;
 
-            if needs_placement {
-                if let Some(snap) = actor.character.taskbar_placement {
-                    let x = snap.x as f32 - self.output_origin.0 as f32;
-                    let y = snap.y as f32 - self.output_origin.1 as f32;
-                    actor.walk.reposition(x / ppm, placement.horizontal_limits().0, placement.horizontal_limits().1);
-                    actor.drop_offset = (y - floor).clamp(placement.top_offset(), 0.0);
-                    actor.placed = true;
-                }
+            let hover_snap = self.drag.as_ref()
+                .filter(|drag| drag.actor_id == actor.character.id && drag.button == BTN_MIDDLE)
+                .zip(self.pointer_pos)
+                .and_then(|(_, (x, y))| super::panels::snap_target(
+                    (x as f32 + self.output_origin.0 as f32, y as f32 + self.output_origin.1 as f32),
+                    self.output_origin, &placement, windows, &mut self.panels,
+                ));
+            let saved_snap = actor.character.taskbar_placement.as_ref();
+            let snap = hover_snap.as_ref().or(saved_snap);
+            let support = snap.and_then(|snap| super::panels::resolve(snap, windows, self.output_origin, width));
+            let support_edge = snap.is_some_and(|snap| snap.support_edge);
+            let snap_kind = support.and(snap).map(|snap| snap.window.clone());
+            if saved_snap.is_some() && support.is_none() && window_snapshot.is_some() {
+                let _ = crate::app::management::set_taskbar_placement(&actor.character.id, None);
+                actor.character.taskbar_placement = None;
             }
-            if needs_placement && actor.character.taskbar_placement.is_none() {
+            if support.is_some() {
+                actor.placed = true;
+            } else if needs_placement {
                 let (left, right, _, bottom) = bounds;
                 let wandering = actor.character.settings.shared.behavior == Behavior::Roam;
                 let visible_left = 0.0_f32;
@@ -465,8 +476,7 @@ impl WorldState {
                 actor.placed = true;
             }
 
-            if is_dragging && let Some(drag) = &mut self.drag {
-                drag.last_target = drag.target;
+            if is_dragging && let Some(drag) = &self.drag {
                 actor.walk.yaw *= (-10.0 * dt).exp();
                 actor.drop_offset = placement.put(&mut actor.walk, drag.target);
             }
@@ -479,7 +489,7 @@ impl WorldState {
 
             let settings = &actor.character.settings;
             let shared = &settings.shared;
-            let snapped = actor.character.taskbar_placement.is_some();
+            let snapped = support.is_some();
             let locomotion = (!snapped).then(|| locomotion_from_settings(settings)).flatten();
             if let Some(behavior) = locomotion.clone() {
                 let _ = actor.walk.configure_behavior(behavior);
@@ -502,7 +512,7 @@ impl WorldState {
                     dt,
                     animated: !snapped,
                     dragging: is_dragging,
-                    drag_gravity: shared.drag_gravity as f32,
+                    drag_gravity: if snapped { 0.0 } else { shared.drag_gravity as f32 },
                     hovered: actor.hovered,
                     dancing,
                     has_frame: true,
@@ -543,13 +553,25 @@ impl WorldState {
                     dt,
                     actor.walk.walking(),
                     motion.traveling && actor.walk.blend > 0.0,
-                    actor.character.taskbar_placement.is_some(),
+                    snap_kind.as_ref().map(|id| id.as_deref()),
                     is_dragging,
                 );
             }
 
             // The sampled skeleton carries dance translation. Keep the actor
             // anchored at its desktop position through animation and rendering.
+            if let Some((x, y)) = support {
+                let seat_height = self.world_renderer.app.world().get::<ActorPlayback>(root)
+                    .and_then(|playback| playback.seat_height);
+                let seat = if support_edge {
+                    placement.support_offset(seat_height, WORLD_PIXELS_PER_UNIT)
+                } else {
+                    0.0
+                };
+                let (left, right) = placement.horizontal_limits();
+                actor.walk.reposition(x / ppm, left, right);
+                actor.drop_offset = y - seat - floor;
+            }
             actor.position = (actor.walk.x * ppm, floor + actor.drop_offset);
 
             // Capture lighting from the primary active character for the shared scene.
@@ -587,7 +609,7 @@ impl WorldState {
             {
                 look.0.debug = settings.debug_gaze;
                 look.0.track_while_moving = true;
-                look.0.enabled = shared.follow_cursor && !is_dragging && !dancing;
+                look.0.enabled = shared.follow_cursor && !is_dragging && !dancing && !snapped;
                 look.0.transition_seconds = shared.look_transition as f32;
             }
             let look_point = normalized_look_point(
@@ -752,6 +774,7 @@ impl SeatHandler for WorldState {
             && let Some(p) = self.pointer.take()
         {
             p.release();
+            self.drag = None;
         }
     }
     fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
@@ -787,8 +810,9 @@ impl PointerHandler for WorldState {
                         let id = hit.character.id.clone();
                         let pos = hit.position;
                         if button == BTN_LEFT || button == BTN_MIDDLE {
-                            self.snap_drag = (button == BTN_MIDDLE)
-                                .then(|| SnapDrag { actor_id: id.clone() });
+                            if self.drag.is_some() && button != BTN_LEFT {
+                                continue;
+                            }
                             if let Some(actor) = self.actors.iter_mut().find(|a| a.character.id == id)
                                 && actor.character.taskbar_placement.take().is_some()
                             {
@@ -801,7 +825,7 @@ impl PointerHandler for WorldState {
                                     ev.position.1 - f64::from(pos.1),
                                 ),
                                 target: pos,
-                                last_target: pos,
+                                button,
                             });
                             if let Some(actor) = self.actors.iter_mut().find(|a| a.character.id == id) {
                                 actor.walk.interrupt_for_drag();
@@ -810,36 +834,22 @@ impl PointerHandler for WorldState {
                     }
                 }
                 PointerEventKind::Release { button, .. } => {
-                    if button == BTN_MIDDLE && let Some(snap) = self.snap_drag.take() {
-                        let drag = self.drag.take();
-                        let global = (ev.position.0 as f32 + self.output_origin.0 as f32,
-                            ev.position.1 as f32 + self.output_origin.1 as f32);
-                        if let Some((panel, contact)) = self.panels.nearest(global)
-                            && let Some(actor) = self.actors.iter().find(|actor| actor.character.id == snap.actor_id)
-                            && super::panels::close_enough(panel, global, actor.placement(self.output_size).height)
-                        {
-                            let placement = actor.placement(self.output_size);
-                            let target = panel.avatar_position(contact, (placement.width, placement.height));
-                            let taskbar = TaskbarPlacement { x: target.0.round() as i32, y: target.1.round() as i32 };
-                            if crate::app::management::set_taskbar_placement(&snap.actor_id, Some(taskbar)).is_ok()
-                                && let Some(actor) = self.actors.iter_mut().find(|actor| actor.character.id == snap.actor_id)
-                            {
-                                actor.character.taskbar_placement = Some(taskbar);
-                                if let Some(drag) = drag {
-                                    actor.drop_offset = placement.put(&mut actor.walk, drag.target);
-                                }
-                                actor.walk.interrupt_for_drag();
-                                actor.placed = false;
-                            }
-                        }
+                    if self.drag.as_ref().is_none_or(|drag| drag.button != button) {
+                        continue;
                     }
-                    if button == BTN_LEFT
-                        && let Some(drag) = self.drag.take()
-                        && let Some(actor) =
-                            self.actors.iter_mut().find(|a| a.character.id == drag.actor_id)
-                    {
+                    let drag = self.drag.take().expect("matching drag");
+                    if let Some(actor) = self.actors.iter_mut().find(|a| a.character.id == drag.actor_id) {
                         let placement = actor.placement(self.output_size);
                         actor.drop_offset = placement.put(&mut actor.walk, drag.target);
+                        if button == BTN_MIDDLE {
+                            let pointer = (px + self.output_origin.0 as f32, py + self.output_origin.1 as f32);
+                            let windows = self.cursor.as_ref().and_then(|cursor| cursor.windows()).unwrap_or_default();
+                            if let Some(snap) = super::panels::snap_target(pointer, self.output_origin, &placement, &windows, &mut self.panels)
+                                && crate::app::management::set_taskbar_placement(&drag.actor_id, Some(snap.clone())).is_ok()
+                            {
+                                actor.character.taskbar_placement = Some(snap);
+                            }
+                        }
                     }
                 }
                 _ => {}
@@ -927,7 +937,6 @@ pub(crate) fn run() -> Result<()> {
         paused: false,
         pointer_pos: None,
         drag: None,
-        snap_drag: None,
         panels: super::panels::PanelSnapshot::default(),
         drag_dance_pause: None,
         drag_hit_area,

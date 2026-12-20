@@ -175,6 +175,8 @@ pub(crate) struct Playback {
     pub(crate) managed_walk: Option<std::sync::Arc<Clip>>,
     pub(crate) facial_overlay: Option<(std::sync::Arc<Clip>, f32)>,
     pub(crate) dragging: bool,
+    pub(crate) snapping: bool,
+    pub(crate) seat_height: Option<f32>,
     contacts: Option<plant::WalkContacts>,
     plants: [plant::FootPlant; 2],
     last_foot_ik: bool,
@@ -298,6 +300,8 @@ impl Playback {
             managed_walk: None,
             facial_overlay: None,
             dragging: false,
+            snapping: false,
+            seat_height: None,
             contacts: None,
             plants: Default::default(),
             last_foot_ik: foot_ik,
@@ -693,12 +697,13 @@ pub(crate) fn animate_playback(
         }
         let dt = (playback.seconds - playback.last).clamp(0.0, 0.1);
         playback.last = playback.seconds;
-        if playback.dragging {
+        if playback.dragging || playback.snapping {
             playback.ik_weight = 0.0;
             playback.ik_velocity = 0.0;
         }
         // Fade correction strength with continuous velocity when IK is toggled.
-        let goal = if playback.foot_ik && !playback.ragdoll.is_active() && !playback.dancing {
+        let goal = if playback.foot_ik && !playback.dragging && !playback.snapping
+            && !playback.ragdoll.is_active() && !playback.dancing {
             1.0
         } else {
             0.0
@@ -715,6 +720,8 @@ pub(crate) fn animate_playback(
         let dancing = playback.dancing;
         let dance_locks = playback.dance_locks;
         let dragging = playback.dragging;
+        let snapping = playback.snapping;
+        let authored = dragging || snapping;
         let pixel_scale = playback.plant_pixels_per_meter;
         playback.dance_root_offset = Vec3::ZERO;
         let Playback {
@@ -728,6 +735,7 @@ pub(crate) fn animate_playback(
             motion_owners,
             collision_filter,
             spring_tails,
+            seat_height,
             dance_root_offset,
             ..
         } = &mut *playback;
@@ -748,10 +756,10 @@ pub(crate) fn animate_playback(
                     Transform::from_translation(a.translation.lerp(b.translation, travel.blend))
                         .with_rotation(a.rotation.slerp(b.rotation, travel.blend))
                         .with_scale(joint.rest.scale);
-                if dragging && *bone == Bone::Hips {
+                if dragging && !snapping && *bone == Bone::Hips {
                     target.translation = joint.rest.translation;
                 }
-                *local = if dancing {
+                *local = if dancing || authored {
                     // Dance clips are already time-interpolated. Filtering each
                     // sampled pose adds a second spring to authored root and
                     // limb motion, causing visible drift after the source stops.
@@ -782,7 +790,7 @@ pub(crate) fn animate_playback(
                 let target = Transform::from_translation(joint.rest.translation + a_position.lerp(b_position, travel.blend))
                     .with_rotation((joint.rest.rotation * a_rotation.slerp(b_rotation, travel.blend)).normalize())
                     .with_scale(joint.rest.scale);
-                *local = if dancing {
+                *local = if dancing || authored {
                     joint.dynamics = PoseDynamics::new(target);
                     target
                 } else {
@@ -792,7 +800,7 @@ pub(crate) fn animate_playback(
         }
         // Live providers blend authored directional clips, including heading.
         // Native forward-facing VRMA tracks still need the controller's turn.
-        let facing = if live || dancing {
+        let facing = if live || dancing || authored {
             Quat::IDENTITY
         } else {
             Quat::from_rotation_y(travel.yaw)
@@ -810,7 +818,7 @@ pub(crate) fn animate_playback(
                 }).fold((f32::INFINITY, f32::INFINITY), |(rest_lowest, lowest), (rest, current)| {
                     (rest_lowest.min(rest), lowest.min(current))
                 });
-            if !native_reference && !live && !dancing && lowest.is_finite() {
+            if !native_reference && !live && !dancing && !authored && lowest.is_finite() {
                 position.y += rest_lowest - lowest;
             }
             if dancing {
@@ -835,7 +843,19 @@ pub(crate) fn animate_playback(
                 local.rotation = (parent_rotation.inverse() * facing * rotation).normalize();
             }
         }
-        apply_secondary_motion(world, rig, spring_groups, bone_grouping.as_ref(), motion_owners, collision_filter.as_ref(), spring_tails, dt);
+        *seat_height = if snapping {
+            rig.joints.get(&Bone::Hips).map(|hips| {
+                let floor = rig.current_feet(world).iter().map(|foot| foot.y).fold(f32::INFINITY, f32::min);
+                position(world, hips.entity).y - floor - rig.hips_height * 0.12
+            })
+        } else {
+            None
+        };
+        apply_secondary_motion(world, rig, spring_groups, bone_grouping.as_ref(), motion_owners, collision_filter.as_ref(), spring_tails, dt, authored);
+        if authored {
+            playback.legs.clear();
+            return;
+        }
         // IK is a correction of the already-sampled pose, never a gait source.
         // Ground correction keeps authored X/Z and lifted feet. Rest-pose foot
         // locks would force every idle gesture into the same stance.
@@ -1131,6 +1151,7 @@ fn apply_secondary_motion(
     collision_filter: Option<&crate::management::CollisionFilter>,
     tails: &mut HashMap<(String, String), SpringTail>,
     dt: f32,
+    preserve_humanoid: bool,
 ) {
     let legacy_collision_filter = grouping.map(crate::management::BoneGrouping::collision_filter);
     let collision_rules = collision_filter.or(legacy_collision_filter.as_ref())
@@ -1291,6 +1312,10 @@ fn apply_secondary_motion(
         let (Some(bone), Some(tail_id)) = (rig.nodes.get(&node_id), config.tail_id.as_deref()) else {
             continue;
         };
+        if preserve_humanoid && rig.joints.values().any(|joint| joint.entity == bone.entity) {
+            tails.remove(&(group_id, node_id));
+            continue;
+        }
         let Some(tail) = rig.nodes.get(tail_id) else {
             continue;
         };
@@ -1520,7 +1545,7 @@ mod tests {
         for _ in 0..60 {
             *world.get_mut::<Transform>(bone).unwrap() = Transform::IDENTITY;
             *world.get_mut::<Transform>(tail).unwrap() = Transform::from_translation(Vec3::X);
-            apply_secondary_motion(&mut world, &rig, &groups, None, &Default::default(), None, &mut tails, 1.0 / 60.0);
+            apply_secondary_motion(&mut world, &rig, &groups, None, &Default::default(), None, &mut tails, 1.0 / 60.0, false);
         }
 
         let rotation = world.get::<Transform>(bone).unwrap().rotation;
@@ -1558,10 +1583,10 @@ mod tests {
             }
         }
         let mut tails = HashMap::new();
-            apply_secondary_motion(&mut world, &rig, &groups, Some(&grouping), &Default::default(), None, &mut tails, 1.0 / 60.0);
+            apply_secondary_motion(&mut world, &rig, &groups, Some(&grouping), &Default::default(), None, &mut tails, 1.0 / 60.0, false);
         assert!(tails.contains_key(&("cape".into(), "n:0".into())));
         grouping.primary.insert("n:0".into(), "hair".into());
-            apply_secondary_motion(&mut world, &rig, &groups, Some(&grouping), &Default::default(), None, &mut tails, 1.0 / 60.0);
+            apply_secondary_motion(&mut world, &rig, &groups, Some(&grouping), &Default::default(), None, &mut tails, 1.0 / 60.0, false);
         assert!(tails.is_empty(), "disabled primary group must remove the old spring");
     }
 
@@ -1590,10 +1615,10 @@ mod tests {
             collisions: Vec::new(),
         };
         let mut tails = HashMap::new();
-            apply_secondary_motion(&mut world, &rig, &groups, Some(&grouping), &Default::default(), None, &mut tails, 1.0 / 60.0);
+            apply_secondary_motion(&mut world, &rig, &groups, Some(&grouping), &Default::default(), None, &mut tails, 1.0 / 60.0, false);
         assert!(world.get::<Transform>(spring).unwrap().rotation.angle_between(Quat::IDENTITY) < 1.0e-5);
         grouping.collisions.push(BoneGroupCollision { first: "cloth".into(), second: "obstacle".into() });
-            apply_secondary_motion(&mut world, &rig, &groups, Some(&grouping), &Default::default(), None, &mut tails, 1.0 / 60.0);
+            apply_secondary_motion(&mut world, &rig, &groups, Some(&grouping), &Default::default(), None, &mut tails, 1.0 / 60.0, false);
         assert!(world.get::<Transform>(spring).unwrap().rotation.angle_between(Quat::IDENTITY) > 0.01);
     }
 

@@ -117,6 +117,12 @@ impl Placement {
         }
     }
 
+    pub(super) fn support_offset(&self, seat_height: Option<f32>, pixels_per_meter: f32) -> f32 {
+        let floor_in_avatar = self.screen.1 as f32 - self.floor;
+        let seat = seat_height.map_or(self.height * 0.34, |height| height * pixels_per_meter);
+        (floor_in_avatar - seat).clamp(0.0, self.height)
+    }
+
     pub(super) fn horizontal_limits(&self) -> (f32, f32) {
         (
             -self.width * 0.75 / self.ppm,
@@ -323,12 +329,20 @@ pub(super) fn sync_managed_playback(
     dt: f32,
     walking: bool,
     moving_pose: bool,
-    taskbar_snapped: bool,
+    snap: Option<Option<&str>>,
     dragging: bool,
 ) {
     let dancing = active_dance.is_some();
+    let was_dragging = playback.dragging;
     playback.dragging = dragging;
-    playback.dancing = dancing && !dragging;
+    playback.snapping = snap.is_some();
+    if dragging && !was_dragging {
+        lists.reset_drag();
+    }
+    if snap.is_none() {
+        lists.clear_snap();
+    }
+    playback.dancing = dancing && !dragging && snap.is_none();
     playback.debug_skeleton = settings.debug_skeleton;
     playback.debug_bone_names = settings.rig.show_bone_names;
     playback.selected_nodes = settings.rig.selected_nodes.clone().unwrap_or_else(|| settings.rig.selected_node.iter().cloned().collect());
@@ -346,18 +360,18 @@ pub(super) fn sync_managed_playback(
         playback.clear_foot_plants();
     }
 
-    if dragging {
-        if let Some((clip, time)) = lists.drag_pose(dt) {
-            playback.dancing = false;
-            playback.managed_walk = None;
-            playback.managed_idle = Some((clip, time));
-            playback.facial_overlay = None;
-            lists.clear_dance();
-            if let Some(player) = audio.as_mut() {
-                player.stop();
-            }
-            return;
+    if let Some(window) = snap {
+        if let Some(player) = audio.as_mut() {
+            player.stop();
         }
+        lists.advance_taskbar(playback, dt, window);
+        return;
+    }
+    if dragging && let Some((clip, time)) = lists.drag_pose(dt) {
+        playback.managed_walk = None;
+        playback.managed_idle = Some((clip, time));
+        playback.facial_overlay = None;
+        return;
     }
 
     if let Some(dance) = active_dance {
@@ -410,8 +424,7 @@ pub(super) fn sync_managed_playback(
                 player.stop();
             }
             lists.clear_dance();
-            if taskbar_snapped { lists.advance_taskbar(playback, dt); }
-            else { lists.advance(playback, dt, walking, moving_pose); }
+            lists.advance(playback, dt, walking, moving_pose);
         } else {
             lists.play_dance(playback, assigned_clip, dance_time as f32, store);
         }
@@ -420,7 +433,6 @@ pub(super) fn sync_managed_playback(
             player.stop();
         }
         lists.clear_dance();
-        if taskbar_snapped { lists.advance_taskbar(playback, dt); }
-        else { lists.advance(playback, dt, walking, moving_pose); }
+        lists.advance(playback, dt, walking, moving_pose);
     }
 }

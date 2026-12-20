@@ -86,6 +86,8 @@ pub(super) struct PlaybackLists {
     idle: Cycle,
     walk: Cycle,
     taskbar: Cycle,
+    window_lay: Cycle,
+    snap_key: Option<Option<String>>,
     idle_clip: Arc<Clip>,
     idle_time: f32,
     taskbar_time: f32,
@@ -119,14 +121,16 @@ impl PlaybackLists {
             &mut walk_warnings,
         );
         let mut taskbar_warnings = Vec::new();
-        let mut taskbar = Cycle::load(taskbar, store, (BUNDLED_IDLE, bundled_idle), &mut taskbar_warnings);
+        let floor_list = if taskbar.clips.is_empty() { mate_seating(false) } else { taskbar.clone() };
+        let mut taskbar = Cycle::load(&floor_list, store, (BUNDLED_IDLE, bundled_idle), &mut taskbar_warnings);
+        let window_lay = Cycle::load(&mate_seating(true), store, (BUNDLED_IDLE, bundled_idle), &mut taskbar_warnings);
         let taskbar_clip = taskbar.next();
         let drag_path = motions::root()
             .ok()
             .map(|root| root.join("MateEngine/PET_MISC/PET_DRAGGING.vrma"));
         let (drag_clip, drag_warning) = match drag_path {
             Some(path) if path.is_file() => match providers::motion_asset(&path, store) {
-                Ok(clip) => (Some(Arc::new(clip)), None),
+                Ok(clip) => (Some(Arc::new(repair_drag_export(clip))), None),
                 Err(error) => (None, Some(format!("PET_DRAGGING.vrma: {error:#}"))),
             },
             Some(_) => (None, Some("PET_DRAGGING.vrma is not present in the MateEngine library".into())),
@@ -140,6 +144,8 @@ impl PlaybackLists {
             idle,
             walk,
             taskbar,
+            window_lay,
+            snap_key: None,
             idle_clip,
             idle_time: 0.0,
             taskbar_time: 0.0,
@@ -186,7 +192,8 @@ impl PlaybackLists {
         }
         if let Some(taskbar) = taskbar {
             let mut warnings = Vec::new();
-            self.taskbar = Cycle::load(taskbar, store, (BUNDLED_IDLE, bundled_idle), &mut warnings);
+            let list = if taskbar.clips.is_empty() { mate_seating(false) } else { taskbar.clone() };
+            self.taskbar = Cycle::load(&list, store, (BUNDLED_IDLE, bundled_idle), &mut warnings);
             self.taskbar_time = 0.0;
             self.taskbar_clip = self.taskbar.next();
             self.taskbar_warnings = warnings;
@@ -194,14 +201,12 @@ impl PlaybackLists {
         self.update_warning();
     }
 
-    pub(super) fn taskbar_pose(&mut self, dt: f32) -> (Arc<Clip>, f32) {
-        self.taskbar_time += dt.clamp(0.0, 0.1);
-        if self.taskbar_time >= self.taskbar_clip.duration {
-            self.taskbar_time -= self.taskbar_clip.duration;
-            self.taskbar_clip = self.taskbar.next();
-            self.taskbar_time %= self.taskbar_clip.duration.max(0.001);
-        }
-        (Arc::clone(&self.taskbar_clip), self.taskbar_time)
+    pub(super) fn reset_drag(&mut self) {
+        self.drag_time = 0.0;
+    }
+
+    pub(super) fn clear_snap(&mut self) {
+        self.snap_key = None;
     }
 
     pub(super) fn drag_pose(&mut self, dt: f32) -> Option<(Arc<Clip>, f32)> {
@@ -244,11 +249,17 @@ impl PlaybackLists {
         playback.managed_idle = Some((Arc::clone(&self.idle_clip), self.idle_time));
     }
 
-    pub(super) fn advance_taskbar(&mut self, playback: &mut Playback, dt: f32) {
+    pub(super) fn advance_taskbar(&mut self, playback: &mut Playback, dt: f32, window: Option<&str>) {
         playback.facial_overlay = None;
-        let (clip, time) = self.taskbar_pose(dt);
+        if self.snap_key.as_ref().map(|key| key.as_deref()) != Some(window) {
+            self.snap_key = Some(window.map(str::to_owned));
+            self.taskbar_clip = if window.is_some() { self.window_lay.next() } else { self.taskbar.next() };
+            self.taskbar_time = 0.0;
+        }
         playback.managed_walk = None;
-        playback.managed_idle = Some((clip, time));
+        playback.managed_idle = Some((Arc::clone(&self.taskbar_clip), self.taskbar_time));
+        self.taskbar_time = (self.taskbar_time + dt.clamp(0.0, 0.1))
+            .rem_euclid(self.taskbar_clip.duration.max(0.001));
     }
 
     pub(super) fn play_dance(
@@ -300,6 +311,66 @@ impl PlaybackLists {
     }
 }
 
+fn mate_seating(window: bool) -> Playlist {
+    fn visit(root: &Path, window: bool, clips: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(root) else { return; };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else { continue; };
+            if kind.is_dir() {
+                visit(&path, window, clips);
+            } else if kind.is_file() && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("vrma"))
+                && let Some(name) = path.file_stem().and_then(|stem| stem.to_str())
+            {
+                let name = name.to_ascii_uppercase();
+                if (window && name.contains("LAY")) || (!window && name.contains("SIT")) {
+                    clips.push(path.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+
+    let mut clips = Vec::new();
+    if let Ok(root) = motions::root() {
+        let mate = root.join("MateEngine");
+        visit(&mate.join("PET_SITTING"), window, &mut clips);
+        if !window {
+            visit(&mate.join("PET_IDLE/ME_02/HUSBANDO"), false, &mut clips);
+        }
+    }
+    clips.sort();
+    Playlist { weights: vec![1; clips.len()], clips }
+}
+
+fn repair_drag_export(clip: Clip) -> Clip {
+    use crate::app::clip::PoseValue;
+    use bevy::math::Quat;
+    use serde_vrm::vrm1::vrmc_vrm::humanoid::HumanBoneName as Bone;
+
+    let first_rotation = |bone| clip.tracks.iter().find_map(|track| {
+        if track.bone == bone && let PoseValue::Rotation(rotation) = track.sample(0.0) {
+            Some(rotation)
+        } else {
+            None
+        }
+    });
+    let (Some(left), Some(right)) = (first_rotation(Bone::LeftLowerLeg), first_rotation(Bone::RightLowerLeg)) else {
+        return clip;
+    };
+    // This MateEngine VRMA export has a baked left-shin offset. The original
+    // Unity clip gives both knees the same stretch curve. Match its neutral
+    // bend using the intact side, preserving the exported left track's motion.
+    let exported_left = Quat::from_xyzw(0.441843, -0.465461, 0.515785, 0.567527).normalize();
+    if (clip.duration - 12.783334).abs() > 0.001 || left.dot(exported_left).abs() < 0.99999 {
+        return clip;
+    }
+    let [x, y, z, w] = right.to_array();
+    let correction = Quat::from_xyzw(x, -y, -z, w) * left.inverse();
+    let Ok(mut motion) = Motion::compile("PET_DRAGGING".into(), &clip, None) else { return clip; };
+    motion.offset_joint_rotation(Bone::LeftLowerLeg, correction);
+    motion.into_clip()
+}
+
 fn canonical_bundle((name, load): (&str, fn() -> Clip)) -> Clip {
     Motion::compile(name.into(), &load(), None)
         .expect("bundled clip fits the canonical format")
@@ -343,6 +414,54 @@ mod tests {
             .filter(|_| Arc::ptr_eq(&cycle.next(), &heavy))
             .count();
         assert!((750..850).contains(&draws));
+    }
+
+    #[test]
+    #[ignore = "requires a GPU, CODEX_VISUAL_MODEL, and the local MateEngine animation library"]
+    fn mate_drag_renders_with_zero_ik_and_corrected_shin() {
+        use crate::app::{animation::debug_snapshot, clip::PoseValue, rendering::{Renderer, native_model}};
+        use serde_vrm::vrm1::vrmc_vrm::humanoid::HumanBoneName as Bone;
+
+        let file = std::env::var("CODEX_VISUAL_MODEL").unwrap();
+        let model = native_model::inspect(Path::new(&file)).unwrap();
+        let file = motions::root().unwrap().join("MateEngine/PET_MISC/PET_DRAGGING.vrma");
+        let original = Clip::from_bytes(&std::fs::read(file).unwrap()).unwrap();
+        let corrected = repair_drag_export(Clip::from_bytes(&std::fs::read(
+            motions::root().unwrap().join("MateEngine/PET_MISC/PET_DRAGGING.vrma"),
+        ).unwrap()).unwrap());
+        let rotation = |clip: &Clip, bone, time| clip.tracks.iter().find_map(|track| {
+            if track.bone == bone && let PoseValue::Rotation(q) = track.sample(time) { Some(q) } else { None }
+        }).unwrap();
+        assert!(rotation(&original, Bone::LeftLowerLeg, 0.0).angle_between(bevy::math::Quat::IDENTITY) > 1.8);
+        assert!(rotation(&corrected, Bone::LeftLowerLeg, 0.0).angle_between(bevy::math::Quat::IDENTITY) < 0.25);
+        for bone in [Bone::Spine, Bone::LeftUpperArm, Bone::RightLowerLeg] {
+            assert!(rotation(&original, bone, 0.0).angle_between(rotation(&corrected, bone, 0.0)).abs() < 0.002);
+        }
+        let mut renderer = Renderer::with_lighting(model, None, true, None, crate::management::LightingTechnology::Auto).unwrap();
+        {
+            let mut playback = renderer.app.world_mut().resource_mut::<Playback>();
+            playback.dragging = true;
+            playback.debug_ik = true;
+            playback.managed_idle = Some((Arc::new(corrected), 0.0));
+        }
+        renderer.request_capture();
+        let started = std::time::Instant::now();
+        let image = loop {
+            renderer.update(0.25).unwrap();
+            if let Some(image) = renderer.take_capture() { break image.unwrap(); }
+            assert!(started.elapsed().as_secs() < 45, "drag capture timed out");
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        };
+        assert!(image.pixels().any(|pixel| pixel[3] > 200), "avatar must be visible");
+        let world = renderer.app.world_mut();
+        let hips = world.query::<(bevy::prelude::Entity, &Bone)>().iter(world)
+            .find(|(_, bone)| **bone == Bone::Hips).unwrap().0;
+        let debug = debug_snapshot(world, world.resource::<Playback>(), hips);
+        assert!(debug.contains("foot_ik=true ik_weight=0.000"));
+        assert!(debug.contains("debug_legs=0"));
+        if let Some(path) = std::env::var_os("CODEX_DRAG_CAPTURE") {
+            image.save(path).unwrap();
+        }
     }
 
     #[test]

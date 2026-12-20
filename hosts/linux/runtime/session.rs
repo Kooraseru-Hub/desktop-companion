@@ -10,7 +10,7 @@ use crate::app::{
     navigation::Walk,
     preferences::Store,
 };
-use crate::management::{Behavior, Character, DragHitArea, TaskbarPlacement, WanderArea};
+use crate::management::{Behavior, Character, DragHitArea, WanderArea};
 use anyhow::{Context, Result, anyhow, ensure};
 use calloop::{
     EventLoop,
@@ -123,7 +123,6 @@ impl Host {
             input: Vec::new(),
             hovered: false,
             drag: None,
-            snap_drag: false,
             panels: super::panels::PanelSnapshot::default(),
             position: (0.0, 0.0),
             drop_offset: 0.0,
@@ -298,10 +297,13 @@ pub(crate) fn validate_wander_area(area: WanderArea) -> Result<()> {
 use super::behavior::{
     MotionInput, Placement, normalized_look_point, step_motion, sync_managed_playback,
 };
+const PRIMARY_BUTTON: u32 = 0x110;
+const MIDDLE_BUTTON: u32 = 0x112;
+
 struct Drag {
     grab_offset: (f64, f64),
     target: (f32, f32),
-    last_target: (f32, f32),
+    button: u32,
 }
 
 struct ManagedSession {
@@ -367,7 +369,6 @@ struct State {
     input: Vec<Rect>,
     hovered: bool,
     drag: Option<Drag>,
-    snap_drag: bool,
     panels: super::panels::PanelSnapshot,
     position: (f32, f32),
     drop_offset: f32,
@@ -497,9 +498,8 @@ impl State {
         if self.frames > 0 && status_changed {
             session.publish_status()?;
         }
-        if reset_position {
+        if reset_position && self.drag.is_none() {
             self.placed = false;
-            self.drag = None;
             self.refresh_pointer_cursor();
         }
         if self.frame.as_ref() != Some(&frame) {
@@ -808,14 +808,6 @@ impl State {
             && !self.placed
         {
             let session = self.managed.as_ref().expect("managed placement");
-            if let Some(snap) = session.character.taskbar_placement {
-                let x = snap.x as f32 - self.output_origin.0 as f32;
-                let y = snap.y as f32 - self.output_origin.1 as f32;
-                self.walk.reposition(x / pixels_per_meter, drag_bounds.0, drag_bounds.1);
-                self.drop_offset = (y - floor).clamp(placement.top_offset(), 0.0);
-                self.placed = true;
-            }
-            if self.placed { /* restored taskbar placement */ } else {
             let wandering = session.character.settings.shared.behavior == Behavior::Roam;
             let visible_left = 0.0_f32;
             let visible_right = ((self.size.0 as f32 - width) / pixels_per_meter).max(visible_left);
@@ -831,7 +823,6 @@ impl State {
             );
             self.drop_offset = bottom;
             self.placed = true;
-            }
         }
         if !accepts_pointer && self.drag.take().is_some() {
             self.refresh_pointer_cursor();
@@ -847,8 +838,7 @@ impl State {
                 &session.store,
             );
         }
-        if let Some(drag) = &mut self.drag {
-            drag.last_target = drag.target;
+        if let Some(drag) = &self.drag {
             self.walk.yaw *= (-10.0 * dt).exp();
             self.drop_offset = placement.put(&mut self.walk, drag.target);
         }
@@ -870,7 +860,28 @@ impl State {
         let dancing = active_dance.is_some();
         let dance_changed = self.last_dancing != dancing;
         self.last_dancing = dancing;
-        let snapped = self.managed.as_ref().is_some_and(|session| session.character.taskbar_placement.is_some());
+        let window_snapshot = self.cursor.as_ref().and_then(|cursor| cursor.windows());
+        let windows = window_snapshot.as_deref().unwrap_or_default();
+        let hover_snap = self.drag.as_ref().filter(|drag| drag.button == MIDDLE_BUTTON)
+            .zip(self.pointer_position)
+            .and_then(|(_, (x, y))| super::panels::snap_target(
+                (x as f32 + self.output_origin.0 as f32, y as f32 + self.output_origin.1 as f32),
+                self.output_origin, &placement, windows, &mut self.panels,
+            ));
+        let saved_snap = self.managed.as_ref().and_then(|session| session.character.taskbar_placement.as_ref());
+        let snap = hover_snap.as_ref().or(saved_snap);
+        let support = snap.and_then(|snap| super::panels::resolve(snap, windows, self.output_origin, width));
+        let support_edge = snap.is_some_and(|snap| snap.support_edge);
+        let snap_kind = support.and(snap).map(|snap| snap.window.clone());
+        if saved_snap.is_some() && support.is_none()
+            && window_snapshot.is_some()
+            && let Some(session) = &mut self.managed
+        {
+            let _ = crate::app::management::set_taskbar_placement(&session.character.id, None);
+            session.character.taskbar_placement = None;
+        }
+        let snapped = support.is_some();
+        let drag_gravity = if snapped { 0.0 } else { drag_gravity };
         let motion = {
             let mut playback = self
                 .renderer
@@ -902,6 +913,16 @@ impl State {
         let traveling = motion.traveling;
         if let Some(travel) = motion.travel {
             self.renderer.locomotion(travel);
+        }
+        if let Some((x, y)) = support {
+            self.walk.reposition(x / pixels_per_meter, drag_bounds.0, drag_bounds.1);
+            let seat_height = self.renderer.app.world().resource::<crate::app::animation::Playback>().seat_height;
+            let inset = if support_edge {
+                placement.support_offset(seat_height, pixels_per_meter)
+            } else {
+                0.0
+            };
+            self.drop_offset = y - inset - floor;
         }
         self.position = (self.walk.x * pixels_per_meter, floor + self.drop_offset);
         let scale = self.scale as f32;
@@ -942,7 +963,7 @@ impl State {
                 .resource_mut::<crate::app::animation::look::Look>();
             look.debug = frame.debug_gaze;
             look.track_while_moving = self.managed.is_some();
-            look.enabled = frame.mouse_tracking.unwrap_or(true) && self.drag.is_none() && !dancing;
+            look.enabled = frame.mouse_tracking.unwrap_or(true) && self.drag.is_none() && !dancing && !snapped;
             look.transition_seconds = frame.look_transition.unwrap_or(0.65);
         }
         if let Some(session) = &mut self.managed {
@@ -965,7 +986,7 @@ impl State {
                 if self.frames > 0 { dt } else { 0.0 },
                 self.walk.walking(),
                 traveling && self.walk.blend > 0.0,
-                session.character.taskbar_placement.is_some(),
+                snap_kind.as_ref().map(|id| id.as_deref()),
                 self.drag.is_some(),
             );
         }
@@ -1050,7 +1071,7 @@ impl State {
         if !self.renderer.ready() {
             return Ok(());
         }
-        let hit_rects = if self.snap_drag && accepts_pointer {
+        let hit_rects = if self.drag.is_some() && accepts_pointer {
             vec![Rect { x: 0, y: 0, width: self.size.0 as i32, height: self.size.1 as i32 }]
         } else if !accepts_pointer || self.pointer.is_none() {
             Vec::new()
@@ -1184,8 +1205,6 @@ impl PointerHandler for State {
         _: &wl_pointer::WlPointer,
         events: &[PointerEvent],
     ) {
-        const PRIMARY_BUTTON: u32 = 0x110;
-        const MIDDLE_BUTTON: u32 = 0x112;
         for event in events {
             if !self
                 .layer
@@ -1202,42 +1221,23 @@ impl PointerHandler for State {
                     self.refresh_pointer_cursor();
                 }
                 PointerEventKind::Leave { .. } => self.clear_pointer(),
-                PointerEventKind::Press {
-                    button: PRIMARY_BUTTON,
-                    ..
-                } if self.hovered => {
-                    self.snap_drag = false;
+                PointerEventKind::Press { button, .. }
+                    if self.hovered && (button == PRIMARY_BUTTON || button == MIDDLE_BUTTON) =>
+                {
+                    if self.drag.is_some() && button != PRIMARY_BUTTON {
+                        continue;
+                    }
                     if let Some(session) = &mut self.managed
                         && session.character.taskbar_placement.take().is_some()
                     {
                         let _ = crate::app::management::set_taskbar_placement(&session.character.id, None);
                     }
+                    self.pointer_position = Some(event.position);
                     self.walk.interrupt_for_drag();
                     self.drag = Some(Drag {
-                        grab_offset: (
-                            x - f64::from(self.position.0),
-                            y - f64::from(self.position.1),
-                        ),
+                        grab_offset: (x - f64::from(self.position.0), y - f64::from(self.position.1)),
                         target: self.position,
-                        last_target: self.position,
-                    });
-                    self.refresh_pointer_cursor();
-                }
-                PointerEventKind::Press { button: MIDDLE_BUTTON, .. } if self.hovered => {
-                    self.snap_drag = true;
-                    if let Some(session) = &mut self.managed
-                        && session.character.taskbar_placement.take().is_some()
-                    {
-                        let _ = crate::app::management::set_taskbar_placement(&session.character.id, None);
-                    }
-                    self.walk.interrupt_for_drag();
-                    self.drag = Some(Drag {
-                        grab_offset: (
-                            x - f64::from(self.position.0),
-                            y - f64::from(self.position.1),
-                        ),
-                        target: self.position,
-                        last_target: self.position,
+                        button,
                     });
                     self.refresh_pointer_cursor();
                 }
@@ -1251,33 +1251,20 @@ impl PointerHandler for State {
                     }
                     self.refresh_pointer_cursor();
                 }
-                PointerEventKind::Release {
-                    button: PRIMARY_BUTTON,
-                    ..
-                } => {
-                    if let Some(drag) = self.drag.take() {
-                        self.drop_offset = self.placement().put(&mut self.walk, drag.target);
-                        self.pointer_position = Some(event.position);
-                        self.refresh_pointer_cursor();
-                    }
-                }
-                PointerEventKind::Release { button: MIDDLE_BUTTON, .. } => {
-                    self.snap_drag = false;
-                    if let Some(drag) = self.drag.take() {
-                        self.drop_offset = self.placement().put(&mut self.walk, drag.target);
-                    }
-                    let global = (x as f32 + self.output_origin.0 as f32, y as f32 + self.output_origin.1 as f32);
+                PointerEventKind::Release { button, .. }
+                    if self.drag.as_ref().is_some_and(|drag| drag.button == button) =>
+                {
+                    let drag = self.drag.take().expect("matching drag");
                     let placement = self.placement();
-                    if let Some((panel, contact)) = self.panels.nearest(global)
-                        && super::panels::close_enough(panel, global, placement.height)
-                        && let Some(session) = &mut self.managed
-                    {
-                        let target = panel.avatar_position(contact, (placement.width, placement.height));
-                        let snapped = TaskbarPlacement { x: target.0.round() as i32, y: target.1.round() as i32 };
-                        if crate::app::management::set_taskbar_placement(&session.character.id, Some(snapped)).is_ok() {
-                            session.character.taskbar_placement = Some(snapped);
-                            self.position = (snapped.x as f32 - self.output_origin.0 as f32, snapped.y as f32 - self.output_origin.1 as f32);
-                            self.placed = false;
+                    self.drop_offset = placement.put(&mut self.walk, drag.target);
+                    if button == MIDDLE_BUTTON {
+                        let pointer = (x as f32 + self.output_origin.0 as f32, y as f32 + self.output_origin.1 as f32);
+                        let windows = self.cursor.as_ref().and_then(|cursor| cursor.windows()).unwrap_or_default();
+                        if let Some(snap) = super::panels::snap_target(pointer, self.output_origin, &placement, &windows, &mut self.panels)
+                            && let Some(session) = &mut self.managed
+                            && crate::app::management::set_taskbar_placement(&session.character.id, Some(snap.clone())).is_ok()
+                        {
+                            session.character.taskbar_placement = Some(snap);
                         }
                     }
                     self.pointer_position = Some(event.position);

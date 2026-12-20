@@ -13,10 +13,18 @@ pub struct Point {
     pub x: f32,
     pub y: f32,
 }
+#[derive(Deserialize)]
+struct Sample {
+    x: Option<f32>,
+    y: Option<f32>,
+    #[serde(default)]
+    windows: Option<Vec<super::panels::WindowRect>>,
+}
+
 /// Owns the cursor helper process and the most recently received sample.
 pub struct Cursor {
     child: Child,
-    latest: Arc<Mutex<Option<(Point, Instant)>>>,
+    latest: Arc<Mutex<Option<(Sample, Instant)>>>,
 }
 impl Cursor {
     /// Starts the installed cursor helper without giving the avatar pointer focus.
@@ -45,11 +53,8 @@ impl Cursor {
             .name("cursor-input".into())
             .spawn(move || {
                 for line in BufReader::new(output).lines().map_while(Result::ok) {
-                    if let Ok(point) = serde_json::from_str::<Point>(&line)
-                        && point.x.is_finite()
-                        && point.y.is_finite()
-                    {
-                        *shared.lock().unwrap() = Some((point, Instant::now()));
+                    if let Ok(sample) = serde_json::from_str::<Sample>(&line) {
+                        *shared.lock().unwrap() = Some((sample, Instant::now()));
                     }
                 }
             })?;
@@ -60,8 +65,20 @@ impl Cursor {
         self.latest
             .lock()
             .unwrap()
+            .as_ref()
             .filter(|(_, at)| at.elapsed() < Duration::from_secs(2))
-            .map(|(p, _)| p)
+            .and_then(|(sample, _)| {
+                let (x, y) = (sample.x?, sample.y?);
+                (x.is_finite() && y.is_finite()).then_some(Point { x, y })
+            })
+    }
+    pub(super) fn windows(&self) -> Option<Vec<super::panels::WindowRect>> {
+        self.latest
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|(_, at)| at.elapsed() < Duration::from_secs(2))
+            .and_then(|(sample, _)| sample.windows.clone())
     }
 }
 impl Drop for Cursor {

@@ -24,30 +24,94 @@ pub(super) enum PanelEdge {
     Right,
 }
 
-impl PanelRect {
-    pub(super) fn closest_point(self, point: (f32, f32)) -> (f32, f32) {
-        (
-            point.0.clamp(self.x, self.x + self.width),
-            point.1.clamp(self.y, self.y + self.height),
-        )
-    }
+#[derive(Clone, Debug, Deserialize)]
+pub(super) struct WindowRect {
+    pub id: String,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
 
-    pub(super) fn distance_to(self, point: (f32, f32)) -> f32 {
-        let (x, y) = self.closest_point(point);
-        (x - point.0).hypot(y - point.1)
-    }
+use super::behavior::Placement;
+use crate::management::TaskbarPlacement;
 
-    pub(super) fn avatar_position(self, contact: (f32, f32), size: (f32, f32)) -> (f32, f32) {
-        match self.edge {
-            PanelEdge::Top => (
-                contact.0 - size.0 * 0.5,
-                self.y + self.height - size.1 * 0.2,
-            ),
-            PanelEdge::Left => (self.x + self.width - size.0 * 0.2, contact.1 - size.1 * 0.5),
-            PanelEdge::Right => (self.x - size.0 * 0.8, contact.1 - size.1 * 0.5),
-            PanelEdge::Bottom => (contact.0 - size.0 * 0.5, self.y - size.1 * 0.8),
-        }
+pub(super) fn snap_target(
+    pointer: (f32, f32),
+    origin: (i32, i32),
+    placement: &Placement,
+    windows: &[WindowRect],
+    panels: &mut PanelSnapshot,
+) -> Option<TaskbarPlacement> {
+    let (x, y) = pointer;
+    let origin = (origin.0 as f32, origin.1 as f32);
+    let bottom = origin.1 + placement.screen.1 as f32;
+    let right = origin.0 + placement.screen.0 as f32;
+    let range = (placement.height * 0.22).clamp(30.0, 105.0);
+    if !(origin.0..=right).contains(&x) {
+        return None;
     }
+    let screen_edge = panels.bottom_edge(x, bottom).unwrap_or(bottom);
+    let screen_distance = (screen_edge - y).abs();
+    let window = windows
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, w)| {
+            w.y >= origin.1
+                && w.y < bottom
+                && w.width.is_finite()
+                && w.height > 0.0
+                && x >= w.x
+                && x <= w.x + w.width
+        })
+        .filter(|(i, w)| {
+            !windows[i + 1..].iter().any(|above| {
+                x >= above.x
+                    && x <= above.x + above.width
+                    && w.y >= above.y
+                    && w.y < above.y + above.height
+            })
+        })
+        .map(|(_, w)| (w, (w.y - y).abs()))
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((window, distance)) = window
+        && distance <= range
+        && (screen_distance > range || distance <= screen_distance)
+    {
+        return Some(TaskbarPlacement {
+            x: (x - placement.width * 0.5).round() as i32,
+            y: window.y.round() as i32,
+            window: Some(window.id.clone()),
+            window_offset: Some((x - window.x).round() as i32),
+            support_edge: true,
+        });
+    }
+    (screen_distance <= range).then(|| TaskbarPlacement {
+        x: (x - placement.width * 0.5).round() as i32,
+        y: screen_edge.round() as i32,
+        window: None,
+        window_offset: None,
+        support_edge: true,
+    })
+}
+
+/// Returns the avatar origin and the support edge in output coordinates.
+pub(super) fn resolve(
+    snap: &TaskbarPlacement,
+    windows: &[WindowRect],
+    origin: (i32, i32),
+    width: f32,
+) -> Option<(f32, f32)> {
+    let (x, y) = if let Some(id) = &snap.window {
+        let window = windows.iter().find(|w| &w.id == id)?;
+        let offset =
+            (snap.window_offset.unwrap_or_default() as f32).clamp(0.0, window.width.max(0.0));
+        (window.x + offset - width * 0.5, window.y)
+    } else {
+        (snap.x as f32, snap.y as f32)
+    };
+    Some((x - origin.0 as f32, y - origin.1 as f32))
 }
 
 /// Queries Plasma scripting outside the frame loop and caches a short-lived panel snapshot.
@@ -66,20 +130,24 @@ impl Default for PanelSnapshot {
 }
 
 impl PanelSnapshot {
-    pub(super) fn nearest(&mut self, point: (f32, f32)) -> Option<(PanelRect, (f32, f32))> {
+    fn bottom_edge(&mut self, x: f32, bottom: f32) -> Option<f32> {
         if self.refreshed.elapsed() >= Duration::from_secs(1) {
             self.refresh();
         }
         self.panels
             .iter()
-            .copied()
-            .map(|panel| (panel, panel.closest_point(point)))
-            .min_by(|a, b| a.0.distance_to(point).total_cmp(&b.0.distance_to(point)))
+            .filter(|p| {
+                p.edge == PanelEdge::Bottom
+                    && (p.y + p.height - bottom).abs() <= 2.0
+                    && (p.x..=p.x + p.width).contains(&x)
+            })
+            .map(|p| p.y)
+            .min_by(f32::total_cmp)
     }
 
     fn refresh(&mut self) {
         self.refreshed = Instant::now();
-        let script = r#"JSON.stringify(panelIds.map(id => panelById(id)).filter(p => p && p.screen >= 0 && p.location !== 'floating').map(p => { const s=screenGeometry(p.screen), right=s.x+s.width, bottom=s.y+s.height, vertical=p.formFactor === 'vertical', len=p.length, thick=p.height, align=p.alignment, off=p.offset; if (!vertical) { const x=align==='center' ? s.x+(s.width-len)/2+off : align==='right' ? right-len-off : s.x+off; const y=p.location==='top' ? s.y : bottom-thick; return {x,y,width:len,height:thick,edge:p.location}; } const y=align==='center' ? s.y+(s.height-len)/2+off : align==='left' ? bottom-len-off : s.y+off; const x=p.location==='left' ? s.x : right-thick; return {x,y,width:thick,height:len,edge:p.location}; }))"#;
+        let script = r#"print(JSON.stringify(panelIds.map(id => panelById(id)).filter(p => p && p.screen >= 0 && p.location !== 'floating').map(p => { const s=screenGeometry(p.screen), right=s.x+s.width, bottom=s.y+s.height, vertical=p.formFactor === 'vertical', len=p.length, thick=p.height, align=p.alignment, off=p.offset; if (!vertical) { const x=align==='center' ? s.x+(s.width-len)/2+off : align==='right' ? right-len-off : s.x+off; const y=p.location==='top' ? s.y : bottom-thick; return {x,y,width:len,height:thick,edge:p.location}; } const y=align==='center' ? s.y+(s.height-len)/2+off : align==='left' ? bottom-len-off : s.y+off; const x=p.location==='left' ? s.x : right-thick; return {x,y,width:thick,height:len,edge:p.location}; })))"#;
         let Ok(output) = Command::new("busctl")
             .args([
                 "--user",
@@ -124,54 +192,53 @@ impl PanelSnapshot {
     }
 }
 
-pub(super) fn close_enough(panel: PanelRect, pointer: (f32, f32), avatar_height: f32) -> bool {
-    panel.distance_to(pointer) <= avatar_height.max(1.0)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{PanelEdge, PanelRect, close_enough};
+    use super::*;
 
     #[test]
-    fn panel_distance_uses_nearest_edge_and_avatar_height_threshold() {
-        let panel = PanelRect {
-            x: 0.0,
-            y: 100.0,
+    fn snap_prefers_visible_window_edges_and_tracks_window_movement() {
+        let mut panels = PanelSnapshot {
+            panels: Vec::new(),
+            refreshed: Instant::now(),
+        };
+        let placement = Placement {
             width: 200.0,
-            height: 20.0,
-            edge: super::PanelEdge::Bottom,
+            height: 400.0,
+            ppm: 250.0,
+            floor: 700.0,
+            top: 20.0,
+            screen: (1920, 1080),
         };
-        assert_eq!(panel.closest_point((50.0, 80.0)), (50.0, 100.0));
-        assert!(close_enough(panel, (50.0, 80.0), 100.0));
-        assert!(!close_enough(panel, (50.0, -1.0), 100.0));
-    }
-
-    #[test]
-    fn avatar_position_respects_each_panel_edge() {
-        let size = (100.0, 200.0);
-        let contact = (300.0, 400.0);
-        let make = |edge| PanelRect {
-            x: 10.0,
-            y: 20.0,
-            width: 40.0,
-            height: 30.0,
-            edge,
-        };
+        let mut windows = vec![
+            WindowRect {
+                id: "under".into(),
+                x: 100.0,
+                y: 400.0,
+                width: 500.0,
+                height: 300.0,
+            },
+            WindowRect {
+                id: "above".into(),
+                x: 130.0,
+                y: 395.0,
+                width: 500.0,
+                height: 300.0,
+            },
+        ];
+        let snap = snap_target((250.0, 400.0), (0, 0), &placement, &windows, &mut panels).unwrap();
+        assert_eq!(snap.window.as_deref(), Some("above"));
+        windows[1].x += 50.0;
+        windows[1].y += 20.0;
         assert_eq!(
-            make(PanelEdge::Top).avatar_position(contact, size),
-            (250.0, 10.0)
+            resolve(&snap, &windows, (0, 0), 200.0),
+            Some((200.0, 415.0))
         );
-        assert_eq!(
-            make(PanelEdge::Bottom).avatar_position(contact, size),
-            (250.0, -140.0)
-        );
-        assert_eq!(
-            make(PanelEdge::Left).avatar_position(contact, size),
-            (30.0, 300.0)
-        );
-        assert_eq!(
-            make(PanelEdge::Right).avatar_position(contact, size),
-            (-70.0, 300.0)
-        );
+        windows.pop();
+        assert_eq!(resolve(&snap, &windows, (0, 0), 200.0), None);
+        let floor =
+            snap_target((250.0, 1070.0), (0, 0), &placement, &windows, &mut panels).unwrap();
+        assert_eq!((floor.window, floor.y), (None, 1080));
+        assert!(snap_target((250.0, 800.0), (0, 0), &placement, &windows, &mut panels).is_none());
     }
 }

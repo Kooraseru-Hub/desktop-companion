@@ -90,7 +90,7 @@ export interface ManagedCharacter extends CharacterIdentity {
   enabled: boolean;
   settings: CharacterSettings;
   overrides: Overrides;
-  taskbarPlacement?: { x: number; y: number } | null;
+  taskbarPlacement?: { x: number; y: number; window?: string; windowOffset?: number; supportEdge?: boolean } | null;
 }
 
 export interface BuiltInPlugin {

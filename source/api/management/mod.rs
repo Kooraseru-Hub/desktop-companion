@@ -536,11 +536,17 @@ pub struct Character {
     pub taskbar_placement: Option<TaskbarPlacement>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskbarPlacement {
     pub x: i32,
     pub y: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_offset: Option<i32>,
+    #[serde(default)]
+    pub support_edge: bool,
 }
 
 #[derive(Deserialize, PartialEq, Serialize)]
