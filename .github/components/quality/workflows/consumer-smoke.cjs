@@ -54,6 +54,35 @@ function relocateConfiguration(){
   write(ref,JSON.stringify(value));
  }
 }
+function legacyConfiguration(){
+ const current=path.join(fixture,".github/config");
+ const old=path.join(fixture,"config");
+ if(fs.existsSync(old)||!fs.existsSync(current))return;
+ fs.renameSync(current,old);
+ const owners={
+  pages:"pages/main",
+  navigation:"pages/navigation",
+  roblox:"roblox/roblox",
+  devforum:"devforum/schemas/devforum",
+  "devforum-seed":"devforum/schemas/devforum-seed",
+ };
+ for(const [kind,newName] of Object.entries(owners)){
+  const from=path.join(old,"publishing/"+newName+".schema.json");
+  const to="schemas/publishing/"+kind+".schema.json";
+  if(fs.existsSync(from))write(to,fs.readFileSync(from));
+ }
+ for(const [category,file,kind] of [
+  ["pages","main.json","pages"],["pages","navigation.json","navigation"],
+  ["roblox","example.json","roblox"],["devforum","main.json","devforum"],
+ ]){
+  const ref="config/publishing/"+category+"/"+file;
+  if(!fs.existsSync(path.join(fixture,ref)))continue;
+  const value=read(ref);
+  value.$schema=path.posix.relative(path.posix.dirname(ref),"schemas/publishing/"+kind+".schema.json");
+  if(kind==="pages")value.navigation="config/publishing/pages/navigation.json";
+  write(ref,JSON.stringify(value));
+ }
+}
 function capabilities(targets, enabled) {
  const selected={tests:false,documentation:false,releases:false,branches:false,...enabled};
  const lines=["[github.source_publication]", "targets = "+JSON.stringify(targets),
@@ -85,6 +114,7 @@ function completion(selected, override={}) {
 try{
  git(root,["worktree","add","--detach",fixture,"HEAD"]);
  if(relocated)relocateConfiguration();
+ else legacyConfiguration();
  // Replace only the disposable checkout's authored inputs; never the real project.
  for(const p of ["source",configPath("branches"),configPath("publishing/packages"),"releases","content/docs/repository","content/images/badges"])reset(p);
  write("source/Library.luau","--!strict\nreturn table.freeze({ value = 42 })\n");
