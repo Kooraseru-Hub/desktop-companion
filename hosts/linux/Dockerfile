@@ -4,6 +4,18 @@ RUN dnf install -y gcc gcc-c++ clang lld make cmake ninja-build pkgconf-pkg-conf
     curl ca-certificates git wayland-devel libxkbcommon-devel systemd-devel \
     alsa-lib-devel mesa-libEGL-devel qt6-qtbase-devel qt6-qtdeclarative-devel \
     && dnf clean all
+FROM environment AS toolchain
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
+ENV PATH="/opt/cargo/bin:${PATH}"
+RUN dnf install -y qt6-qtsvg-devel yaml-cpp-devel extra-cmake-modules kwin-devel layer-shell-qt-devel kdecoration-devel libepoxy-devel libdrm-devel vulkan-loader-devel kf6-kconfig-devel kf6-ki18n-devel kf6-kcolorscheme-devel kf6-kwindowsystem-devel \
+    && dnf clean all \
+    && curl --fail --location --retry 3 https://sh.rustup.rs -o /tmp/rustup-init.sh \
+    && sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain 1.98.0 \
+    && rustup component add rustfmt clippy \
+    && rustup toolchain install 1.99.0 --profile minimal \
+    && rm /tmp/rustup-init.sh
+WORKDIR /workspace
+
 FROM environment AS rust-source
 ARG TARGETARCH
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo

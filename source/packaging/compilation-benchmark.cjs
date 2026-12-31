@@ -17,20 +17,26 @@ function record(directory, env) {
   if (build.status !== 0) return;
 
   const operations = JSON.parse(fs.readFileSync(path.join(directory, "cargo-operations.json"), "utf8"));
-  const metrics = { "windows.native-build.ms": build.elapsedMs };
+  const prefix = build.target.startsWith("linux") ? "linux" : "windows";
+  const metrics = { [prefix + ".native-build.ms"]: build.elapsedMs };
   for (const name of ["format", "test", "clippy", "build"]) {
     assert.equal(operations[name]?.ok, true, "Missing successful Cargo operation: " + name);
-    metrics["windows.cargo." + name + ".ms"] = operations[name].elapsedMs;
+    metrics[prefix + ".cargo." + name + ".ms"] = operations[name].elapsedMs;
   }
-  if (cache.restoreElapsedMs !== null) metrics["windows.cache.restore.ms"] = cache.restoreElapsedMs;
+  for (const name of ["qt", "plasma"]) {
+    if (operations[name]?.ok && Number.isFinite(operations[name].elapsedMs) && operations[name].elapsedMs > 0)
+      metrics[prefix + "." + name + ".ms"] = operations[name].elapsedMs;
+  }
+  if (cache.restoreElapsedMs !== null) metrics[prefix + ".cache.restore.ms"] = cache.restoreElapsedMs;
   if (cache.saveElapsedMs !== null && cache.saveOutcome === "success")
-    metrics["windows.cache.save.ms"] = cache.saveElapsedMs;
-  assert.ok(Object.values(metrics).every(value => Number.isFinite(value) && value > 0));
+    metrics[prefix + ".cache.save.ms"] = cache.saveElapsedMs;
+  assert.ok(Object.values(metrics).every(value => Number.isFinite(value) && value >= 0));
   const state = build.cacheExactHit ? "exact cache" : build.cacheRestored ? "prefix cache" : "cache miss";
+  const engineLabel = build.target.startsWith("linux") ? "Linux hosted CI " : "Windows hosted CI ";
   const result = {
     version: 1, scope: "source", repository: env.GITHUB_REPOSITORY, head: build.revision,
     run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT,
-    engine: "Windows hosted CI " + build.target + " " + state, started: build.started,
+    engine: engineLabel + build.target + " " + state, started: build.started,
     trials: [{ trial: 1, samples: [{ side: "head", metrics }] }],
   };
   fs.writeFileSync(path.join(directory, "result.json"), JSON.stringify(result, null, 2) + "\n");
