@@ -1,4 +1,5 @@
 "use strict";
+const {configEntry}=require("../setup/config-path.cjs");
 
 // Template distribution versions are independent of the consuming application's
 // version and of the CI Engine release. No automatic writes or merges.
@@ -6,7 +7,6 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "../../../..");
-const CONFIG = path.join(ROOT, "config/template.json");
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?$/;
 const RELEASE_TAG = /^template\/v(.+)$/;
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -43,7 +43,7 @@ function compareVersion(left, right) {
   return 0;
 }
 
-function configFromFile(file = CONFIG) {
+function configFromFile(file = configEntry(ROOT, "template.json")) {
   const source = JSON.parse(fs.readFileSync(file, "utf8"));
   if (source.schema !== 1 || !REPOSITORY.test(source.upstream) ||
     !parseVersion(source.installed) || !["stable", "prerelease"].includes(source.channel) ||
@@ -116,7 +116,7 @@ function describe(result) {
   return lines.join("\n") + "\n";
 }
 
-async function check({ file = CONFIG, fetcher = globalThis.fetch } = {}) {
+async function check({ file = configEntry(ROOT, "template.json"), fetcher = globalThis.fetch } = {}) {
   const config = configFromFile(file);
   try {
     const latest = latestRelease(await listReleases(config, fetcher), config.channel);

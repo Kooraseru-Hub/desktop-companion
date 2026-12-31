@@ -1,4 +1,6 @@
 "use strict";
+const {configEntry,entry}=require("../../quality/setup/config-path.cjs");
+const {validate,recordNames}=require("../../quality/setup/publicationConfig.cjs");
 const fs=require("node:fs"),path=require("node:path");
 const {createHash}=require("node:crypto");
 const {execFileSync}=require("node:child_process");
@@ -11,10 +13,10 @@ const root=path.resolve(__dirname,"../../../..");
 function select(target,requested,workspace=root){
  check(["roblox","devforum"].includes(target),"Unknown external target");
  check(!requested||id.test(requested),"Expected a publication record basename");
- const directory=path.join(workspace,"config/publishing",target);
- const names=fs.readdirSync(directory).filter(n=>/^[a-z][a-z0-9_-]*\.json$/.test(n)).sort();
+ const directory=configEntry(workspace,"publishing/"+target,"directory");
+ const names=recordNames(directory).filter(name=>!name.endsWith(".seed.json"));
  const records=names.map(file=>{
-  const location=path.join(directory,file);
+  const location=entry(workspace,path.relative(workspace,path.join(directory,file)).split(path.sep).join("/"),"file");
   check(fs.lstatSync(location).isFile(),"Expected a regular publication record: "+file);
   return {name:file.slice(0,-5),config:JSON.parse(fs.readFileSync(location,"utf8"))};
  });
@@ -56,6 +58,7 @@ async function updateModel(journal,publisher,bytes,config,context,key){
  return {outcome:"verified",receipt:verified};
 }
 async function main(env=process.env){
+ validate(root,false);
  const target=env.EXTERNAL_TARGET,mode=env.EXTERNAL_MODE,record=select(target,env.EXTERNAL_RECORD);
  check(["rehearse","publish"].includes(mode),"Invalid publication mode");
  if(mode==="publish")current(env);

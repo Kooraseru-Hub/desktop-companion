@@ -3,6 +3,9 @@
 const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
 const assert=require("node:assert/strict"),{execFileSync}=require("node:child_process");
 const root=path.resolve(__dirname,"../../../..");
+const relocated=process.argv.includes("--relocated");
+const configRoot=relocated?".github/config":"config";
+const configPath=relative=>configRoot+"/"+relative;
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),"template-consumer-"));
 const fixture=path.join(temp,"workspace");
 const {repositoryIdentity}=require("../../governance/branches/build/readmeInventory.cjs");
@@ -22,12 +25,40 @@ function commit(message) {
  git(fixture,["add","-A"]);
  git(fixture,["-c","user.name=CI fixture","-c","user.email=fixture@example.invalid","-c","commit.gpgsign=false","commit","--no-verify","-m",message]);
 }
+function relocateConfiguration(){
+ const old=path.join(fixture,"config");
+ const current=path.join(fixture,configRoot);
+ fs.renameSync(old,current);
+ const owners={
+  pages:"pages/main",
+  navigation:"pages/navigation",
+  roblox:"roblox/roblox",
+  devforum:"devforum/schemas/devforum",
+  "devforum-seed":"devforum/schemas/devforum-seed",
+ };
+ for(const [kind,newName] of Object.entries(owners)){
+  const to=configPath("publishing/"+newName+".schema.json");
+  write(to,fs.readFileSync(path.join(fixture,"schemas/publishing",kind+".schema.json")));
+ }
+ for(const [category,file,kind] of [
+  ["pages","main.json","pages"],["pages","navigation.json","navigation"],
+  ["roblox","example.json","roblox"],["devforum","main.json","devforum"],
+ ]){
+  const ref=configPath("publishing/"+category+"/"+file);
+  if(!fs.existsSync(path.join(fixture,ref)))continue;
+  const value=read(ref);
+  const schema=configPath("publishing/"+owners[kind]+".schema.json");
+  value.$schema=path.posix.relative(path.posix.dirname(ref),schema);
+  if(kind==="pages")value.navigation=configPath("publishing/pages/navigation.json");
+  write(ref,JSON.stringify(value));
+ }
+}
 function capabilities(targets, enabled) {
  const selected={tests:false,documentation:false,releases:false,branches:false,...enabled};
  const lines=["[github.source_publication]", "targets = "+JSON.stringify(targets),
   "[github.previews]","enabled = false","[ci.capabilities]",
   ...Object.entries(selected).map(([name,value])=>name+" = "+value)];
- write("config/targets.toml",lines.join("\n")+"\n");
+ write(configPath("targets.toml"),lines.join("\n")+"\n");
  const output=path.join(temp,"outputs");
  fs.writeFileSync(output,"");
  execFileSync("python3",[".github/components/distribution/source-targets.py"],{cwd:fixture,env:{...env,GITHUB_OUTPUT:output}});
@@ -52,11 +83,12 @@ function completion(selected, override={}) {
 }
 try{
  git(root,["worktree","add","--detach",fixture,"HEAD"]);
+ if(relocated)relocateConfiguration();
  // Replace only the disposable checkout's authored inputs; never the real project.
- for(const p of ["source","config/branches","config/publishing/packages","releases","content/docs/repository","content/images/badges"])reset(p);
+ for(const p of ["source",configPath("branches"),configPath("publishing/packages"),"releases","content/docs/repository","content/images/badges"])reset(p);
  write("source/Library.luau","--!strict\nreturn table.freeze({ value = 42 })\n");
- write("config/branches/main.toml",'[branch]\nsource = ["source/**"]\n');
- write("config/publishing/releases/settings.json",JSON.stringify({release:{on_existing:"skip",source:"HEAD",assets:["source/Library.luau"],format:"semver",prerelease_identifier:"pre",allow_build_metadata:false}}));
+ write(configPath("branches/main.toml"),'[branch]\nsource = ["source/**"]\n');
+ write(configPath("publishing/releases/settings.json"),JSON.stringify({release:{on_existing:"skip",source:"HEAD",assets:["source/Library.luau"],format:"semver",prerelease_identifier:"pre",allow_build_metadata:false}}));
  write("releases/0.1.0/release.json",JSON.stringify({version:"0.1.0",sequence:1,prerelease:false,previous_tag:"beginning",notes:"notes.md"}));
  write("releases/0.1.0/notes.md","Initial fixture release.\n");
  write("content/docs/repository/README.md",'<h1>{{project.name}}</h1>\n<a href="https://github.com/{{project.repository}}/stargazers"><img alt="Stars" src="{{readme.image.stars}}"></a>\n');
@@ -65,7 +97,7 @@ try{
  commit("Independent release-only consumer");
  const sha=git(fixture,["rev-parse","HEAD"]).trim();
  assert.deepEqual(JSON.parse(run(process.execPath,[".github/components/quality/workflows/native-contract.cjs"])),[]);
- run(process.execPath,["dependencies/packages/core/dependencyLoader/index.ts","--only","luau.lute,tools.ciPackages"]);
+ run(process.execPath,["dependencies/packages/core/dependencyLoader/index.ts","--only","luau.lute,tools.ciPackages,workspace.npm"]);
  const lute=path.join(fixture,"dependencies/managed/bin/lute",process.platform==="win32"?"lute.exe":"lute");
  for(const p of ["distribution/packages/build","distribution/releases/build"]){
   process.stdout.write(run(lute,["run",".github/components/"+p+"/run.luau"]));
@@ -98,9 +130,11 @@ try{
  reset("build/github");
  reset("releases");
  const docs=capabilities(["pages"],{documentation:true});
- const config=read("config/publishing/pages/main.json");
- write("config/publishing/pages/main.json",JSON.stringify({...config,locales:["en"],autoTranslate:false}));
+ const config=read(configPath("publishing/pages/main.json"));
+ write(configPath("publishing/pages/main.json"),JSON.stringify({...config,locales:["en"],autoTranslate:false}));
+ run(process.execPath,[".github/components/quality/setup/publicationConfig.cjs"]);
  run(process.execPath,[".github/components/documentation/pages/build/run.cjs"]);
+ run(process.execPath,["--test",".github/components/documentation/pages/build/routes.test.cjs"]);
  assert.ok(fs.statSync(path.join(fixture,"build/github/pages/index.html")).size>0);
  assert.equal(fs.existsSync(path.join(fixture,"build/github/releases")),false);
  assert.match(completion(docs),/true/);
@@ -109,7 +143,7 @@ try{
  const none=capabilities([],{});
  assert.match(completion(none),/true/);
  assert.equal(fs.existsSync(path.join(fixture,"build/github")),false);
- console.log("Consumer matrix passed release-only, non-Roblox branch, docs-only and publication-disabled configurations");
+ console.log(configRoot+": consumer matrix passed release-only, non-Roblox branch, docs-only and publication-disabled configurations");
 }finally{
  if(fs.existsSync(fixture))git(root,["worktree","remove","--force",fixture]);
  fs.rmSync(temp,{recursive:true,force:true});

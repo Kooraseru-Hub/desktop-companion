@@ -12,6 +12,28 @@ if not selected or not selected:match("^[%w_-]+$") then
 	error("usage: lute run dependencies/packages/core/hostRunner/run.luau <host-name>", 0)
 end
 
+const layout = Process.run({ "node", "dependencies/packages/core/hostRunner/layout.cjs" })
+if not layout.ok then error(layout.stderr, 0) end
+if layout.stdout:match("^canonical") then
+	const result = Process.run({ "node", "source/packaging/targets.cjs", "matrix" })
+	if not result.ok then error(result.stderr, 0) end
+	const rows = Json.decode(result.stdout)
+	if type(rows) ~= "table" then error("Invalid product target matrix", 0) end
+
+	for _, value in rows do
+		const row = Json.record(value)
+		if row.id ~= selected and row.target ~= selected then continue end
+		const artifact = row.artifact
+		if type(artifact) ~= "string" or not Fs.exists(artifact) or Fs.metadata(artifact).type ~= "file" then
+			error(`Missing declared artifact for {selected}; build it with source/packaging/targets.cjs run first`, 0)
+		end
+		print(artifact)
+		return
+	end
+
+	error(`Unknown native shipping target {selected}`, 0)
+end
+
 const contractPath = `source/hosts/{selected}/host.toml`
 if not Fs.exists(contractPath) or Fs.metadata(contractPath).type ~= "file" then
 	error(`unknown host {selected}; no contract at {contractPath}`, 0)
@@ -36,7 +58,7 @@ end
 for _, artifact in artifacts do
 	if not Fs.exists(artifact) or Fs.metadata(artifact).type ~= "file" then
 		error(
-			`missing {artifact}; build first with node dependencies/packages/core/dependencyLoader/index.ts --exec luau.lute run .github/components/source/build/run.luau`,
+			`missing {artifact}; build first with node dependencies/packages/core/dependencyLoader/index.ts --exec luau.lute run dependencies/packages/core/hostRunner/build-all.luau`,
 			0
 		)
 	end

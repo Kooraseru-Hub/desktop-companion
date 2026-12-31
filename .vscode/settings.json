@@ -75,6 +75,12 @@
 		},
 		{
 			"fileMatch": [
+				".github/config/projects/**/project.json"
+			],
+			"url": "./.github/config/projects/project.schema.json"
+		},
+		{
+			"fileMatch": [
 				"config/projects/**/project.json"
 			],
 			"url": "./config/projects/project.schema.json"

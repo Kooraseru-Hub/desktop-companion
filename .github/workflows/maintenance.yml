@@ -91,5 +91,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPORT_RESULTS: ${{ toJSON(needs) }}
-          REPORT_CONFIG: config/reports/maintenance.json
-        run: node .github/components/quality/reporting/execution.cjs
+        run: |
+          REPORT_CONFIG="$(node .github/components/quality/setup/config-path.cjs reports/maintenance.json)"
+          export REPORT_CONFIG
+          node .github/components/quality/reporting/execution.cjs

@@ -52,7 +52,7 @@ jobs:
             echo "::error::Publication authorization is stale. Review the current source and dispatch again."
             exit 1
           fi
-      - uses: Kooraseru-Hub/CI-Packages/packages/releases/publish@732a8a3732fb1489add2818f8dd72fa80207e888
+      - uses: Kooraseru-Hub/CI-Packages/packages/releases/publish@e551b9a62548b174ea6662ba19b8c2ac1fc1afb3
         with:
           index: build/github/releases/index.json
           repository: ${{ github.repository }}
@@ -89,7 +89,7 @@ jobs:
             echo "::error::Publication authorization is stale. Review the current source and dispatch again."
             exit 1
           fi
-      - uses: Kooraseru-Hub/CI-Packages/packages/repository/branches@732a8a3732fb1489add2818f8dd72fa80207e888
+      - uses: Kooraseru-Hub/CI-Packages/packages/repository/branches@e551b9a62548b174ea6662ba19b8c2ac1fc1afb3
         with:
           directory: build/github/branches
           repository: ${{ github.repository }}

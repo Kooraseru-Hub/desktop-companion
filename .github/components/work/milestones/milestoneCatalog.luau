@@ -1,6 +1,8 @@
 -- .github/components/work/milestones/milestoneCatalog.luau
 --!strict
 
+const ConfigPath = require("../../quality/setup/configPath")
+
 const Fs = require("@std/fs")
 const Json = require("@formats/json")
 const Glob = require("@formats/glob")
@@ -15,7 +17,7 @@ export type Milestone = {
 	description: string?,
 }
 
-const CONFIG_PATH = "config/issues/milestones/records"
+const CONFIG_PATH = ConfigPath.Resolve("issues/milestones/records", "directory", true)
 
 --- Check the configured UTC timestamp format.
 local function validDueDate(value: string): boolean
@@ -27,7 +29,8 @@ function MilestoneCatalog.Read(): { Milestone }
 	local result: { Milestone } = {}
 	local versions: { [string]: boolean } = {}
 	-- Read only regular milestone records and reject duplicate versions.
-	for _, path in Glob.Find(`{CONFIG_PATH}/*.json`) do
+	local files = if CONFIG_PATH then Glob.Find(`{CONFIG_PATH}/*.json`) else {}
+	for _, path in files do
 		if not Fs.exists(path) or Fs.type(path) ~= "file" then
 			continue
 		end

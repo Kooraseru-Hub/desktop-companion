@@ -33,7 +33,8 @@ jobs:
       - id: hosts
         run: |
           set -euo pipefail
-          if compgen -G 'source/hosts/*/ci.json' > /dev/null; then
+          layout="$(node dependencies/packages/core/hostRunner/layout.cjs)"
+          if [[ "$layout" == legacy-native || "$layout" == canonical ]]; then
             node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages >&2
           fi
           hosts="$(node .github/components/quality/workflows/native-contract.cjs)"
@@ -214,12 +215,18 @@ jobs:
           name: documentation
           path: build/github/pages
           if-no-files-found: error
-      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@732a8a3732fb1489add2818f8dd72fa80207e888
+      - name: Resolve repository targets
+        id: repository_targets
+        run: |
+          set -e
+          target="$(node .github/components/quality/setup/config-path.cjs targets.toml)"
+          printf 'path=%s\n' "$target" >> "$GITHUB_OUTPUT"
+      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@e551b9a62548b174ea6662ba19b8c2ac1fc1afb3
         id: preview
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         with:
           mode: build-settings
-          config: config/targets.toml
+          config: ${{ steps.repository_targets.outputs.path }}
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
       - name: build pr preview
@@ -230,10 +237,10 @@ jobs:
         run: |
           node .github/components/documentation/pages/build/run.cjs
           mv build/github/pages build/github/preview
-      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@732a8a3732fb1489add2818f8dd72fa80207e888
+      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@e551b9a62548b174ea6662ba19b8c2ac1fc1afb3
         if: steps.preview.outputs.enabled == 'true'
         with:
-          config: config/targets.toml
+          config: ${{ steps.repository_targets.outputs.path }}
           directory: build/github/preview
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: steps.preview.outputs.enabled == 'true'
@@ -271,10 +278,10 @@ jobs:
           name: packages
           path: build/github/packages
           if-no-files-found: error
-      - uses: Kooraseru-Hub/CI-Packages/packages/releases/verify@732a8a3732fb1489add2818f8dd72fa80207e888
+      - uses: Kooraseru-Hub/CI-Packages/packages/releases/verify@e551b9a62548b174ea6662ba19b8c2ac1fc1afb3
         with:
           index: build/github/releases/index.json
-      - uses: Kooraseru-Hub/CI-Packages/packages/releases/publish@732a8a3732fb1489add2818f8dd72fa80207e888
+      - uses: Kooraseru-Hub/CI-Packages/packages/releases/publish@e551b9a62548b174ea6662ba19b8c2ac1fc1afb3
         with:
           index: build/github/releases/index.json
           repository: ${{ github.repository }}
@@ -299,7 +306,7 @@ jobs:
       - run: node dependencies/packages/core/dependencyLoader/index.ts --only luau.lute --exec luau.lute --version
       - run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages
       - run: dependencies/managed/bin/lute/lute run .github/components/governance/branches/build/run.luau
-      - uses: Kooraseru-Hub/CI-Packages/packages/repository/branches@732a8a3732fb1489add2818f8dd72fa80207e888
+      - uses: Kooraseru-Hub/CI-Packages/packages/repository/branches@e551b9a62548b174ea6662ba19b8c2ac1fc1afb3
         with:
           directory: build/github/branches
           repository: ${{ github.repository }}
@@ -326,7 +333,7 @@ jobs:
         with:
           node-version: '24'
       - name: load shared CI packages
-        run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages
+        run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages,workspace.npm
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         if: needs.matrix.outputs.documentation == 'true'
         with:

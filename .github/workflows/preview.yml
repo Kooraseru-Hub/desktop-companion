@@ -41,11 +41,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@732a8a3732fb1489add2818f8dd72fa80207e888
+      - name: Resolve repository targets
+        id: repository_targets
+        run: |
+          set -e
+          target="$(node .github/components/quality/setup/config-path.cjs targets.toml)"
+          printf 'path=%s\n' "$target" >> "$GITHUB_OUTPUT"
+      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@e551b9a62548b174ea6662ba19b8c2ac1fc1afb3
         id: target
         with:
           mode: manual-resolve
-          config: config/targets.toml
+          config: ${{ steps.repository_targets.outputs.path }}
         env:
           GH_TOKEN: ${{ github.token }}
           CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -111,10 +117,16 @@ jobs:
           client-id: ${{ vars.APP_CLIENT_ID || vars.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
           permission-pull-requests: write
-      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@732a8a3732fb1489add2818f8dd72fa80207e888
+      - name: Resolve repository targets
+        id: repository_targets
+        run: |
+          set -e
+          target="$(node .github/components/quality/setup/config-path.cjs targets.toml)"
+          printf 'path=%s\n' "$target" >> "$GITHUB_OUTPUT"
+      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@e551b9a62548b174ea6662ba19b8c2ac1fc1afb3
         with:
           mode: manual
-          config: config/targets.toml
+          config: ${{ steps.repository_targets.outputs.path }}
           directory: build/preview-candidate
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
@@ -150,5 +162,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPORT_RESULTS: ${{ toJSON(needs) }}
-          REPORT_CONFIG: config/reports/preview.json
-        run: node .github/components/quality/reporting/execution.cjs
+        run: |
+          REPORT_CONFIG="$(node .github/components/quality/setup/config-path.cjs reports/preview.json)"
+          export REPORT_CONFIG
+          node .github/components/quality/reporting/execution.cjs

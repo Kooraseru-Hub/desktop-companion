@@ -7,6 +7,7 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { performance } = require("node:perf_hooks");
 const { matrix } = require("./native-contract.cjs");
+const { loader }=require("../../../../dependencies/packages/core/hostRunner/layout.cjs");
 
 function run(operation, root = path.resolve(__dirname, "../../../.."), environment = process.env) {
   assert.ok(["prepare", "build", "test"].includes(operation), "unknown native operation");
@@ -27,7 +28,9 @@ function run(operation, root = path.resolve(__dirname, "../../../.."), environme
   }
   if (operation === "build" && host.diagnostics)
     fs.rmSync(path.join(root, host.diagnostics), { recursive: true, force: true });
-  const [program, ...arguments_] = host[operation];
+  const [program, ...arguments_] = host.contract === "canonical"
+    ? [process.execPath, loader, "run", "--target", host.target, operation]
+    : host[operation];
   const started = new Date().toISOString();
   const start = performance.now();
   const result = spawnSync(program, arguments_, { cwd: root, env, stdio: "inherit", shell: false });

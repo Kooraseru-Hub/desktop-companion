@@ -92,6 +92,8 @@ jobs:
       - name: render execution report
         env:
           REPORT_RESULTS: ${{ toJSON(needs) }}
-          REPORT_CONFIG: config/reports/ci.json
           GH_TOKEN: ${{ github.token }}
-        run: node .github/components/quality/reporting/execution.cjs
+        run: |
+          REPORT_CONFIG="$(node .github/components/quality/setup/config-path.cjs reports/ci.json)"
+          export REPORT_CONFIG
+          node .github/components/quality/reporting/execution.cjs

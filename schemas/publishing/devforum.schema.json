@@ -107,21 +107,42 @@
       }
     },
     "delivery": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "receiptBranch": {
-          "type": "string",
-          "minLength": 1
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "receiptBranch": {
+              "type": "string",
+              "minLength": 1
+            },
+            "receiptDirectory": {
+              "type": "string",
+              "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\)[A-Za-z0-9_. /-]+$"
+            }
+          },
+          "required": [
+            "receiptBranch",
+            "receiptDirectory"
+          ]
         },
-        "receiptDirectory": {
-          "type": "string",
-          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\)[A-Za-z0-9_. /-]+$"
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "backend": {
+              "const": "storage"
+            },
+            "receiptDirectory": {
+              "type": "string",
+              "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\)[A-Za-z0-9_. /-]+$"
+            }
+          },
+          "required": [
+            "backend",
+            "receiptDirectory"
+          ]
         }
-      },
-      "required": [
-        "receiptBranch",
-        "receiptDirectory"
       ]
     },
     "announcementFiles": {

@@ -1,4 +1,6 @@
 "use strict";
+const {configEntry,entry}=require("../setup/config-path.cjs");
+const {validate,recordNames}=require("../setup/publicationConfig.cjs");
 const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict");
 const {execFileSync}=require("node:child_process");
 const packages=path.resolve("dependencies/managed/packages/ci-packages");
@@ -10,11 +12,12 @@ if(process.env.CI_RELEASES!=="false")
  console.log(run(path.join(packages,"releases/publish.mjs"),["--index","build/github/releases/index.json","--repository",process.env.GITHUB_REPOSITORY]));
 if(process.env.CI_BRANCHES!=="false")
  console.log(run(path.join(packages,"repository/branches.mjs"),["--directory","build/github/branches","--repository",process.env.GITHUB_REPOSITORY,"--default-branch",process.env.GITHUB_BASE_REF||"source"]));
+validate(process.cwd(),false);
 for(const target of ["roblox","devforum"]){
- const directory="config/publishing/"+target;
- if(!fs.existsSync(directory))continue;
- for(const name of fs.readdirSync(directory).filter(n=>/^[a-z][a-z0-9_-]*\.json$/.test(n))){
-  const config=JSON.parse(fs.readFileSync(path.join(directory,name),"utf8"));
+ const directory=configEntry(process.cwd(),"publishing/"+target,"directory",true);
+ if(!directory)continue;
+ for(const name of recordNames(directory).filter(name=>!name.endsWith(".seed.json"))){
+  const config=JSON.parse(fs.readFileSync(entry(process.cwd(),path.relative(process.cwd(),path.join(directory,name)).split(path.sep).join("/"),"file"),"utf8"));
   if(!config.enabled)continue;
   if(target==="roblox"){
    const {readTree,encode}=require(path.join(packages,"roblox/model.cjs"));

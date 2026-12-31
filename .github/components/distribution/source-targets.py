@@ -2,6 +2,7 @@
 import json
 import os
 import tomllib
+import subprocess
 from pathlib import Path
 
 
@@ -35,7 +36,9 @@ def capabilities(config):
 
 
 if __name__ == "__main__":
-    config = tomllib.loads(Path("config/targets.toml").read_text(encoding="utf-8"))
+    resolver = Path(__file__).resolve().parents[1] / "quality/setup/config-path.cjs"
+    record = subprocess.check_output(["node", str(resolver), "targets.toml"], text=True).strip()
+    config = tomllib.loads(Path(record).read_text(encoding="utf-8"))
     targets = resolve(config)
     enabled = capabilities(config)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:

@@ -1,6 +1,8 @@
 -- .github/components/work/labels/sync/labelCatalog.luau
 --!strict
 
+const ConfigPath = require("../../../quality/setup/configPath")
+
 const Fs = require("@std/fs")
 const Toml = require("@formats/toml")
 const Yaml = require("@formats/yaml")
@@ -10,7 +12,7 @@ const Publication = require("@formats/github")
 local LabelCatalog = {}
 export type Label = { name: string, color: string, description: string }
 
-const CONFIG_PATH = "config/issues/labels.toml"
+const CONFIG_PATH = ConfigPath.Required("issues/labels.toml")
 const FORM_PATTERN = ".github/ISSUE_TEMPLATE/*"
 
 --- Validate the label catalog and normalize colors and ordering.

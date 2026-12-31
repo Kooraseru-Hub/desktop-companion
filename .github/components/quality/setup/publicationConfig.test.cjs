@@ -16,6 +16,41 @@ function fixture(t){
 }
 const roblox={$schema:"../../../schemas/publishing/roblox.schema.json",enabled:true,mode:"rehearse",type:"Model",name:"Example",source:"source/Example.luau",assetId:null};
 const devforum={$schema:"../../../schemas/publishing/devforum.schema.json",enabled:false,content:"content/devforum/main",destination:null};
-test("valid local targets do not require a remote resource",t=>{const f=fixture(t);f.write("roblox","example",roblox);f.write("devforum","main",devforum);assert.doesNotThrow(()=>validate(f.dir));});
-test("reject invalid live destination, unknown properties and duplicate assets",t=>{const f=fixture(t);f.write("roblox","example",{...roblox,mode:"publish"});assert.throws(()=>validate(f.dir),/assetId/);f.write("roblox","example",{...roblox,secret:"no"});assert.throws(()=>validate(f.dir),/additional properties/);f.write("roblox","example",{...roblox,mode:"publish",assetId:"123"});f.write("roblox","other",{...roblox,mode:"publish",assetId:"123"});assert.throws(()=>validate(f.dir),/duplicate asset/);});
+test("valid local targets do not require a remote resource",t=>{const f=fixture(t);f.write("roblox","example",roblox);f.write("devforum","main",devforum);assert.doesNotThrow(()=>validate(f.dir,false));});
+test("reject invalid live destination, unknown properties and duplicate assets",t=>{const f=fixture(t);f.write("roblox","example",{...roblox,mode:"publish"});assert.throws(()=>validate(f.dir,false),/assetId/);f.write("roblox","example",{...roblox,secret:"no"});assert.throws(()=>validate(f.dir,false),/additional properties/);f.write("roblox","example",{...roblox,mode:"publish",assetId:"123"});f.write("roblox","other",{...roblox,mode:"publish",assetId:"123"});assert.throws(()=>validate(f.dir,false),/duplicate asset/);});
 test("actual repository configurations satisfy their contracts",()=>assert.doesNotThrow(()=>validate()));
+
+
+test("new layout resolves colocated schemas and fails on missing or unsafe inputs",t=>{
+ const f=fixture(t);
+ const directory=path.join(f.dir,".github/config/publishing");
+ fs.mkdirSync(path.dirname(directory),{recursive:true});
+ fs.renameSync(path.join(f.dir,"config/publishing"),directory);
+ fs.mkdirSync(path.join(directory,"devforum/schemas"));
+ fs.copyFileSync(path.join(root,"schemas/publishing/roblox.schema.json"),path.join(directory,"roblox/roblox.schema.json"));
+ fs.copyFileSync(path.join(root,"schemas/publishing/devforum.schema.json"),path.join(directory,"devforum/schemas/devforum.schema.json"));
+ const model=path.join(directory,"roblox/example.json");
+ const write=data=>fs.writeFileSync(model,JSON.stringify(data));
+ write({...roblox,$schema:"./roblox.schema.json",metadata:{description:"Fixture"}});
+ fs.writeFileSync(path.join(directory,"devforum/example.json"),JSON.stringify({...devforum,$schema:"schemas/devforum.schema.json",
+  delivery:{backend:"storage",receiptDirectory:"receipts"}}));
+ assert.doesNotThrow(()=>validate(f.dir,false));
+ assert.throws(()=>validate(f.dir),/ENOENT.*publishing.*pages/);
+ write({...roblox,$schema:"./roblox.schema.json",source:"../outside"});
+ assert.throws(()=>validate(f.dir,false),/Invalid repository path|source/);
+ write({...roblox,$schema:"./unexpected.schema.json"});
+ assert.throws(()=>validate(f.dir,false),/expected \$schema/);
+ fs.mkdirSync(path.join(f.dir,"config/reports"));
+ assert.throws(()=>validate(f.dir,false),/Conflicting GitHub configuration layouts/);
+});
+
+test("offline publisher schema mirrors match the pinned canonical definitions",()=>{
+ const managed=path.join(root,"dependencies/managed/packages/ci-packages");
+ assert.ok(fs.existsSync(managed),"Load tools.ciPackages before running the publication suite");
+ for(const [local, canonical] of [
+  ["roblox","roblox/roblox"],["devforum","devforum/devforum"],["devforum-seed","devforum/seed"],
+ ]){
+  assert.deepEqual(fs.readFileSync(path.join(root,"schemas/publishing",local+".schema.json")),
+   fs.readFileSync(path.join(managed,canonical+".schema.json")),local);
+ }
+});

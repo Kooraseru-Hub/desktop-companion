@@ -1,4 +1,5 @@
 "use strict";
+const {configEntry,explicitEntry}=require("../setup/config-path.cjs");
 const fs=require("node:fs"),path=require("node:path");
 function esc(v){return String(v??"").replace(/—/g,"–").replace(/ · /g,", ").replace(/·/g,",").replace(/[&<>|"`\[\]\\*_]/g,c=>"&#"+c.charCodeAt(0)+";").replace(/[\r\n\t]+/g," ");}
 
@@ -68,8 +69,8 @@ function render(config,style,template,{repository,runId,sha,needs,jobs=[],artifa
  return template.replace(/\{\{(title|subtitle|badges|body)\}\}/g,(_,k)=>({title:attr(config.title),subtitle:attr(config.subtitle||repository.split("/")[1]),badges:header,body})[k]).replace(/—/g,"–").replace(/ · /g,", ").replace(/·/g,",");
 }
 async function main(){
- const e=process.env,config=JSON.parse(fs.readFileSync(e.REPORT_CONFIG,"utf8")),needs=JSON.parse(e.REPORT_RESULTS);
- const style=JSON.parse(fs.readFileSync("config/reports/style.json","utf8"));style.organization=await Badge.load(e.GITHUB_REPOSITORY);const template=fs.readFileSync("config/reports/execution.md","utf8");
+ const e=process.env,config=JSON.parse(fs.readFileSync(explicitEntry(process.cwd(),e.REPORT_CONFIG),"utf8")),needs=JSON.parse(e.REPORT_RESULTS);
+ const style=JSON.parse(fs.readFileSync(configEntry(process.cwd(),"reports/style.json"),"utf8"));style.organization=await Badge.load(e.GITHUB_REPOSITORY);const template=fs.readFileSync(configEntry(process.cwd(),"reports/execution.md"),"utf8");
  const {collect,collectArtifacts,readQuality}=require(path.resolve("dependencies/managed/packages/ci-packages/reporting/report.cjs"));
  const context={repository:e.GITHUB_REPOSITORY,runId:e.GITHUB_RUN_ID,attempt:e.GITHUB_RUN_ATTEMPT,sha:e.GITHUB_SHA,api:e.GITHUB_API_URL,token:e.GH_TOKEN};
  let jobs=[],artifacts=[];

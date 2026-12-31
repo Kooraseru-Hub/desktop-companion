@@ -345,9 +345,11 @@ jobs:
       - name: render execution report
         env:
           REPORT_RESULTS: ${{ toJSON(needs) }}
-          REPORT_CONFIG: config/reports/publish.json
           GH_TOKEN: ${{ github.token }}
-        run: node .github/components/quality/reporting/execution.cjs
+        run: |
+          REPORT_CONFIG="$(node .github/components/quality/setup/config-path.cjs reports/publish.json)"
+          export REPORT_CONFIG
+          node .github/components/quality/reporting/execution.cjs
   publication-required:
     name: Publication Required
     if: ${{ always() }}

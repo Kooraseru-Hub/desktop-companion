@@ -375,28 +375,28 @@
     },
     "tools.documentation": {
       "provider": "git-source",
-      "fingerprint": "5787a6286875adb7293a76f3f2fcc7dcd5cc681a4dc36c87d5110e9e56875b80",
+      "fingerprint": "ff0711568c79ff47b4cf998cd02f42e3c1fa5a264fe3e05bd593be846d5ded2a",
       "resolution": {
         "repository": "Kooraseru-Hub/Documentation",
-        "commit": "62d420f19c83fd07831bb5404240d230395b7e95",
+        "commit": "e2d95e6697b8db94dd87dfe02a8be18f1dd026cf",
         "sourcePath": "package"
       }
     },
     "tools.organizationRules": {
       "provider": "git-source",
-      "fingerprint": "72d3b4df2ce62cd8b7749bb39f67019e2f03f8c47598a13c69b3c85f952e33e4",
+      "fingerprint": "ba8c006e30db1e65556d3f125b0d8b344dc0534abc84dc51c078e24949c04b44",
       "resolution": {
         "repository": "Kooraseru-Hub/.github",
-        "commit": "976cef707cc59a4fb23f02d7159a7f1fd50826ca",
+        "commit": "395441f7b31f680c52d24e8c110a465edb48d170",
         "sourcePath": "rules"
       }
     },
     "tools.ciPackages": {
       "provider": "git-source",
-      "fingerprint": "9cac8a6fc3fa7ae1fc36c611f3d08f376c25d67ede74d994215cc3feba69e2f5",
+      "fingerprint": "924fd7fdde54e5875e6a420e8e69c61612ecd714fb03dc30b5a1c6b1f2ba851e",
       "resolution": {
         "repository": "Kooraseru-Hub/CI-Packages",
-        "commit": "732a8a3732fb1489add2818f8dd72fa80207e888",
+        "commit": "e551b9a62548b174ea6662ba19b8c2ac1fc1afb3",
         "sourcePath": "packages"
       }
     },

@@ -88,7 +88,8 @@ jobs:
           const {settings}=require('./dependencies/managed/packages/ci-packages/documentation/config.cjs');
           const {verifyProjectHost}=require('./dependencies/managed/packages/ci-packages/documentation/publish.cjs');
           (async()=>{
-            const config=settings('config/targets.toml');
+            const {configEntry}=require('./.github/components/quality/setup/config-path.cjs');
+            const config=settings(configEntry(process.cwd(),'targets.toml'));
             if(!config.enabled){console.log('Preview target disabled');return;}
             if(!process.env.CLOUDFLARE_API_TOKEN||!/^[a-f0-9]{32}$/i.test(config.accountId))throw Error('Missing organization Cloudflare token or account ID');
             const host=await verifyProjectHost(config,process.env);
@@ -147,6 +148,8 @@ jobs:
       - name: render execution report
         env:
           REPORT_RESULTS: ${{ toJSON(needs) }}
-          REPORT_CONFIG: config/reports/source.json
           GH_TOKEN: ${{ github.token }}
-        run: node .github/components/quality/reporting/execution.cjs
+        run: |
+          REPORT_CONFIG="$(node .github/components/quality/setup/config-path.cjs reports/source.json)"
+          export REPORT_CONFIG
+          node .github/components/quality/reporting/execution.cjs

@@ -1,6 +1,8 @@
 -- .github/components/distribution/releases/build/releaseBuilder.luau
 --!strict
 
+const ConfigPath = require("../../../quality/setup/configPath")
+
 const Fs = require("@std/fs")
 const Process = require("@lute/process")
 const Json = require("@formats/json")
@@ -39,7 +41,9 @@ ReleaseBuilder.__index = ReleaseBuilder
 
 export type ReleaseBuilder = setmetatable<{}, typeof(ReleaseBuilder)>
 
-const CONFIG_PATH = Process.env.RELEASE_SETTINGS or "config/publishing/releases/settings.json"
+const explicitSettings = Process.env.RELEASE_SETTINGS
+const CONFIG_PATH = if explicitSettings then ConfigPath.Explicit(explicitSettings)
+	else ConfigPath.Required("publishing/releases/settings.json")
 const RECORD_ROOT = Process.env.RELEASE_RECORDS or "releases"
 const OUTPUT_ROOT = "build/github/releases"
 

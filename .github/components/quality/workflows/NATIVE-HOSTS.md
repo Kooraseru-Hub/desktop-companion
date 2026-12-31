@@ -21,3 +21,25 @@ only from a contract declaring benchmark=true. Hosts without ci.json retain
 the legacy Docker path. Hostless projects retain their no-host completion.
 
 The managed `tools.ciPackages` dependency supplies the native primitives.
+
+## Host-owned targets
+
+A native product can declare `hosts/<os>/targets/<arch>/target.json` and provide
+`source/packaging/targets.cjs`. This product entry point owns record parsing,
+schema validation and local invocation. The template reads its `matrix` JSON
+and runs `run --target <canonical-id> <prepare|build|test>`. The target ID
+derives from its owner path. The retained release alias supplies the workflow
+row ID. Runtime-only declarations do not produce matrix rows.
+
+The normalized shipping matrix contains `id`, `target`, `architecture`,
+`runner`, `policy` (the target descriptor), `artifact`, and optional
+`runner_variable`, `benchmark`, `diagnostics`, `cache_paths`, `cache_key`.
+The product owns command validation. The workflow also checks returned
+identities, runner policy, artifact and cache bounds before using the matrix.
+It keeps its existing job and trust rules. The product loader does not import
+`.github/`. For generic local legacy builds, use
+`dependencies/packages/core/hostRunner/build-all.luau`.
+
+Use either host-owned records or the legacy layout in a given checkout. A
+present invalid record or a missing canonical loader fails discovery. A
+repository with no native shipping target emits an empty matrix.

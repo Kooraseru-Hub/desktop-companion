@@ -92,11 +92,17 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
-      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@732a8a3732fb1489add2818f8dd72fa80207e888
+      - name: Resolve repository targets
+        id: repository_targets
+        run: |
+          set -e
+          target="$(node .github/components/quality/setup/config-path.cjs targets.toml)"
+          printf 'path=%s\n' "$target" >> "$GITHUB_OUTPUT"
+      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@e551b9a62548b174ea6662ba19b8c2ac1fc1afb3
         id: preview-settings
         with:
           mode: build-settings
-          config: config/targets.toml
+          config: ${{ steps.repository_targets.outputs.path }}
         env:
           PR_NUMBER: ${{ needs.resolve.outputs.pr }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -114,11 +120,11 @@ jobs:
           client-id: ${{ vars.APP_CLIENT_ID || vars.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
           permission-pull-requests: write
-      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@732a8a3732fb1489add2818f8dd72fa80207e888
+      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@e551b9a62548b174ea6662ba19b8c2ac1fc1afb3
         if: steps.preview-settings.outputs.enabled == 'true'
         with:
           mode: native
-          config: config/targets.toml
+          config: ${{ steps.repository_targets.outputs.path }}
           directory: build/preview-candidate
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
@@ -272,11 +278,17 @@ jobs:
           client-id: ${{ vars.APP_CLIENT_ID || vars.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
           permission-pull-requests: write
-      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@732a8a3732fb1489add2818f8dd72fa80207e888
+      - name: Resolve repository targets
+        id: repository_targets
+        run: |
+          set -e
+          target="$(node .github/components/quality/setup/config-path.cjs targets.toml)"
+          printf 'path=%s\n' "$target" >> "$GITHUB_OUTPUT"
+      - uses: Kooraseru-Hub/CI-Packages/packages/documentation/preview@e551b9a62548b174ea6662ba19b8c2ac1fc1afb3
         if: needs.resolve-closure.outputs.pr != ''
         with:
           mode: retire
-          config: config/targets.toml
+          config: ${{ steps.repository_targets.outputs.path }}
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           PREVIEW_APP_SLUG: ${{ steps.app.outputs.app-slug }}
@@ -309,5 +321,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPORT_RESULTS: ${{ toJSON(needs) }}
-          REPORT_CONFIG: config/reports/review.json
-        run: node .github/components/quality/reporting/execution.cjs
+        run: |
+          REPORT_CONFIG="$(node .github/components/quality/setup/config-path.cjs reports/review.json)"
+          export REPORT_CONFIG
+          node .github/components/quality/reporting/execution.cjs

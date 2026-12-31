@@ -37,6 +37,75 @@
           "type": "null"
         }
       ]
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "icon": {
+          "type": "string",
+          "pattern": "^assets/[1-9][0-9]*$"
+        },
+        "previews": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "asset",
+              "altText"
+            ],
+            "properties": {
+              "asset": {
+                "type": "string",
+                "pattern": "^assets/[1-9][0-9]*$"
+              },
+              "altText": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "socialLinks": {
+          "type": "object",
+          "additionalProperties": false,
+          "maxProperties": 3,
+          "properties": {
+            "facebookSocialLink": {
+              "$ref": "#/$defs/socialLink"
+            },
+            "twitterSocialLink": {
+              "$ref": "#/$defs/socialLink"
+            },
+            "youtubeSocialLink": {
+              "$ref": "#/$defs/socialLink"
+            },
+            "twitchSocialLink": {
+              "$ref": "#/$defs/socialLink"
+            },
+            "discordSocialLink": {
+              "$ref": "#/$defs/socialLink"
+            },
+            "githubSocialLink": {
+              "$ref": "#/$defs/socialLink"
+            },
+            "robloxSocialLink": {
+              "$ref": "#/$defs/socialLink"
+            },
+            "guildedSocialLink": {
+              "$ref": "#/$defs/socialLink"
+            },
+            "devForumSocialLink": {
+              "$ref": "#/$defs/socialLink"
+            }
+          }
+        }
+      }
     }
   },
   "required": [
@@ -72,5 +141,23 @@
         }
       }
     }
-  ]
+  ],
+  "$defs": {
+    "socialLink": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "uri"
+      ],
+      "properties": {
+        "uri": {
+          "type": "string",
+          "pattern": "^https://[^\\s]+$"
+        },
+        "title": {
+          "type": "string"
+        }
+      }
+    }
+  }
 }

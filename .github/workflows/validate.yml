@@ -53,7 +53,9 @@ jobs:
           node --test tests/ci/shared-credentials.test.cjs .github/components/distribution/external/external.test.cjs
           node --test .github/components/quality/setup/readiness.test.cjs .github/components/quality/template-updates/version.test.cjs
       - name: independent hostless consumer smoke test
-        run: node .github/components/quality/workflows/consumer-smoke.cjs
+        run: |
+          node .github/components/quality/workflows/consumer-smoke.cjs
+          node .github/components/quality/workflows/consumer-smoke.cjs --relocated
       - name: repository configuration
         run: |
           node .github/components/quality/setup/readiness.cjs

@@ -1,7 +1,8 @@
 "use strict";
+const {configEntry}=require("../../../quality/setup/config-path.cjs");
 const fs=require("node:fs"),path=require("node:path"),test=require("node:test"),assert=require("node:assert/strict");
 const root=path.resolve(__dirname,"../../../../.."),output=path.join(root,"build/github/pages");
-const config=require(path.join(root,"config/publishing/pages/main.json"));
+const config=require(configEntry(root,"publishing/pages/main.json"));
 const guide=path.resolve(root,config.directory,"app");
 const hasGuide=fs.existsSync(path.join(guide,"index.md"));
 const navigation=require(hasGuide?path.join(root,"build/documentation/navigation.json"):path.resolve(root,config.navigation));

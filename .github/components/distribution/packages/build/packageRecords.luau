@@ -1,6 +1,8 @@
 -- .github/components/distribution/packages/build/packageRecords.luau
 --!strict
 
+const ConfigPath = require("../../../quality/setup/configPath")
+
 const Fs = require("@std/fs")
 const Toml = require("@formats/toml")
 const Json = require("@formats/json")
@@ -20,8 +22,6 @@ export type Entry = {
 }
 export type Records = { entries: { Entry }, onExisting: ConflictPolicy.Policy }
 
-const ROOT = "config/publishing/packages"
-const RECORD_ROOT = "config/publishing/packages"
 
 --- Require a configuration table containing named fields.
 local function record(value: Json.Value, label: string): Json.Object
@@ -65,21 +65,24 @@ end
 
 --- Read package definitions and validate every declared input before staging.
 function PackageRecords.Read(): Records
-	if not Fs.exists(RECORD_ROOT) then
+	const RECORD_ROOT = ConfigPath.Resolve("publishing/packages", "directory", true)
+	if RECORD_ROOT == nil then
 		return { entries = {}, onExisting = "skip" }
 	end
-	local root = record(Toml.decode(Fs.readFileToString(`{ROOT}/settings.toml`)), ROOT)
+	const settingsPath = ConfigPath.Resolve("publishing/packages/settings.toml", "file")
+	assert(settingsPath, "Missing package settings")
+	local root = record(Toml.decode(Fs.readFileToString(settingsPath)), RECORD_ROOT)
 	local settings = record(root.packages, "packages")
 
 	-- Reject unrecognized shared settings before interpreting the conflict policy.
 	for field in settings do
 		if field ~= "on_existing" then
-			error(`{ROOT}/settings.toml: unknown shared setting {field}`, 0)
+			error(`{RECORD_ROOT}/settings.toml: unknown shared setting {field}`, 0)
 		end
 	end
 
 	-- Resolve the shared conflict policy before discovering individual packages.
-	local policy = ConflictPolicy.Parse(settings.on_existing, `{ROOT}/settings.toml`)
+	local policy = ConflictPolicy.Parse(settings.on_existing, `{RECORD_ROOT}/settings.toml`)
 	if not (Fs.exists(RECORD_ROOT) and Fs.type(RECORD_ROOT) == "dir") then
 		error(`Missing package record directory: {RECORD_ROOT}`, 0)
 	end

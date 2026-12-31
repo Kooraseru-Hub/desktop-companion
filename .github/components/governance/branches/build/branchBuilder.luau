@@ -1,6 +1,8 @@
 -- .github/components/governance/branches/build/branchBuilder.luau
 --!strict
 
+const ConfigPath = require("../../../quality/setup/configPath")
+
 const Fs = require("@std/fs")
 const Toml = require("@formats/toml")
 const Json = require("@formats/json")
@@ -12,7 +14,7 @@ BranchBuilder.__index = BranchBuilder
 
 export type BranchBuilder = setmetatable<{}, typeof(BranchBuilder)>
 
-const CONFIG_ROOT = "config/branches"
+const CONFIG_ROOT = ConfigPath.Resolve("branches", "directory", true)
 const CONTENT_ROOT = "content/docs/repository"
 const OUTPUT_ROOT = "build/github/branches"
 
@@ -165,7 +167,7 @@ function BranchBuilder.Run(_: BranchBuilder): ()
 	ensureDirectory(OUTPUT_ROOT)
 
 	local branchCount = 0
-	local records = Glob.Find(`{CONFIG_ROOT}/*.toml`)
+	local records = if CONFIG_ROOT then Glob.Find(`{CONFIG_ROOT}/*.toml`) else {}
 	table.sort(records)
 	if #records == 0 then
 		print(`No repository branches are configured under {CONFIG_ROOT}`)

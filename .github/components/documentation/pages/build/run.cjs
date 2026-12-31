@@ -1,8 +1,11 @@
 "use strict";
+const {configEntry,entry}=require("../../../quality/setup/config-path.cjs");
 const fs=require("node:fs"),path=require("node:path"),{spawnSync}=require("node:child_process");
 const root=path.resolve(__dirname,"../../../../..");
-const config=require(path.join(root,"config/publishing/pages/main.json"));
-const staged=path.join(root,"build/documentation/content"),source=path.resolve(root,config.directory);
+const config=require(configEntry(root,"publishing/pages/main.json"));
+entry(root,config.images,"directory");
+entry(root,config.theme,"file");
+const staged=path.join(root,"build/documentation/content"),source=entry(root,config.directory,"directory");
 fs.rmSync(staged,{recursive:true,force:true});
 fs.mkdirSync(path.dirname(staged),{recursive:true});
 fs.cpSync(source,staged,{recursive:true,filter:p=>p!==path.join(source,"repository")});

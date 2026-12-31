@@ -221,7 +221,7 @@
       "provider": "git-source",
       "options": {
         "repository": "Kooraseru-Hub/Documentation",
-        "commit": "62d420f19c83fd07831bb5404240d230395b7e95",
+        "commit": "e2d95e6697b8db94dd87dfe02a8be18f1dd026cf",
         "sourcePath": "package",
         "packagePath": "packages/documentation",
         "entry": "build/renderer/build.cjs"
@@ -231,7 +231,7 @@
       "provider": "git-source",
       "options": {
         "repository": "Kooraseru-Hub/.github",
-        "commit": "976cef707cc59a4fb23f02d7159a7f1fd50826ca",
+        "commit": "395441f7b31f680c52d24e8c110a465edb48d170",
         "sourcePath": "rules",
         "packagePath": "packages/organization-rules"
       }
@@ -240,7 +240,7 @@
       "provider": "git-source",
       "options": {
         "repository": "Kooraseru-Hub/CI-Packages",
-        "commit": "732a8a3732fb1489add2818f8dd72fa80207e888",
+        "commit": "e551b9a62548b174ea6662ba19b8c2ac1fc1afb3",
         "sourcePath": "packages",
         "packagePath": "packages/ci-packages"
       }
