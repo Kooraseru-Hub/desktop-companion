@@ -1,5 +1,5 @@
 {
-  "$schema": "../../../schemas/publishing/navigation.schema.json",
+  "$schema": "./navigation.schema.json",
   "title": "Desktop Companion",
   "searchLabel": "Search documentation",
   "items": [

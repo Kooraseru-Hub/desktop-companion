@@ -1,8 +1,8 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs");
 const {render}=require("./execution.cjs");
-const style={...require("../../../../config/reports/style.json"),organization:require("../../../../tests/ci/fixtures/badge-theme.json")};
-const template=fs.readFileSync("config/reports/execution.md","utf8");
+const style={...require("../../../config/reports/style.json"),organization:require("../../../../tests/ci/fixtures/badge-theme.json")};
+const template=fs.readFileSync(".github/config/reports/execution.md","utf8");
 test("organization-themed report only links downloadable artifacts",()=>{
  const config={title:"Action summary",jobs:{retire:{label:"Retire",jobName:"retire preview"}}};
  const base={repository:"owner/project",runId:1,sha:"a".repeat(40),needs:{retire:{result:"success"}}};

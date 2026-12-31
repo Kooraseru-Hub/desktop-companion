@@ -33,7 +33,7 @@ test("a hostless consumer can omit generated branch records", t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ci-readiness-"));
   t.after(() => fs.rmSync(directory, {recursive:true, force:true}));
   const paths = [".github/workflows/ci.yml", ".github/workflows/source.yml", ".github/workflows/manual.yml",
-    "dependencies/dependencies.json", "dependencies/dependencies.lock", "config/template.json", "config/targets.toml"];
+    "dependencies/dependencies.json", "dependencies/dependencies.lock", ".github/config/template.json", ".github/config/targets.toml"];
   for (const file of paths) {
     fs.mkdirSync(path.dirname(path.join(directory,file)), {recursive:true});
     fs.copyFileSync(file,path.join(directory,file));

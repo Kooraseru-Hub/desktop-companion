@@ -1,5 +1,5 @@
 {
-  "$schema": "../../../schemas/joint-mapping.schema.json",
+  "$schema": "../../../source/api/joints/schemas/joint-mapping.schema.json",
   "format": "pmx",
   "version": "1.0.0",
   "description": "MMD PMX and VMD Japanese bone and animation control mapping table.",

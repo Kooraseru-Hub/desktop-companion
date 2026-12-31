@@ -19,6 +19,6 @@
     // External dependencies
     "lute": "@workspace/dependencies/managed/types/lute",
     "std": "@lute/std",
-    "lune": "@workspace/config/luau/luau-lsp/lune"
+    "lune": "@workspace/.vscode/config/luau/luau-lsp/lune"
   }
 }

@@ -1,5 +1,5 @@
 {
-  "$schema": "../../../schemas/joint-mapping.schema.json",
+  "$schema": "../../../source/api/joints/schemas/joint-mapping.schema.json",
   "format": "unity",
   "version": "1.0.0",
   "description": "Unity Humanoid bone mapping table.",

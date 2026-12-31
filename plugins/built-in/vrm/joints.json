@@ -1,5 +1,5 @@
 {
-  "$schema": "../../../schemas/joint-mapping.schema.json",
+  "$schema": "../../../source/api/joints/schemas/joint-mapping.schema.json",
   "format": "vrm",
   "version": "1.0.0",
   "description": "VRM 0.x and VRM 1.0 humanoid bone mapping table.",

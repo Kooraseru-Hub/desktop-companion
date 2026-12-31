@@ -100,7 +100,7 @@ test("the workflow entry points match the four lifecycles",()=>{
 });
 
 test("previews consume the shared organization project without a repository-specific hostname",()=>{
- const config=fs.readFileSync(path.join(root,"config/targets.toml"),"utf8");
+ const config=fs.readFileSync(path.join(root,".github/config/targets.toml"),"utf8");
  assert.match(config,/^shared = true$/m);
  assert.match(config,/^enabled = (?:true|false)$/m);
  assert.doesNotMatch(config,/^cloudflare_(project|domain)\s*=/m);

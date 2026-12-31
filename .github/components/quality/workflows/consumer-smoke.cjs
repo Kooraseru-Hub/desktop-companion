@@ -28,7 +28,7 @@ function commit(message) {
 function relocateConfiguration(){
  const old=path.join(fixture,"config");
  const current=path.join(fixture,configRoot);
- fs.renameSync(old,current);
+ if(fs.existsSync(old))fs.renameSync(old,current);
  const owners={
   pages:"pages/main",
   navigation:"pages/navigation",
@@ -37,8 +37,9 @@ function relocateConfiguration(){
   "devforum-seed":"devforum/schemas/devforum-seed",
  };
  for(const [kind,newName] of Object.entries(owners)){
+  const legacy=path.join(fixture,"schemas/publishing",kind+".schema.json");
   const to=configPath("publishing/"+newName+".schema.json");
-  write(to,fs.readFileSync(path.join(fixture,"schemas/publishing",kind+".schema.json")));
+  if(fs.existsSync(legacy))write(to,fs.readFileSync(legacy));
  }
  for(const [category,file,kind] of [
   ["pages","main.json","pages"],["pages","navigation.json","navigation"],

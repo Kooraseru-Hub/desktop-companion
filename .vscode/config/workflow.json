@@ -41,7 +41,7 @@
       ".vscode/config/**",
       ".vscode/settings.json",
       ".github/**",
-      "config/**",
+      ".github/config/**",
       "source/**",
       "rules/luau/**",
       ".luaurc",

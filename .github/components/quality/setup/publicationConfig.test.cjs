@@ -5,7 +5,15 @@ const root=path.resolve(__dirname,"../../../..");
 function fixture(t){
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"publication-schema-"));
  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
- fs.cpSync(path.join(root,"schemas/publishing"),path.join(dir,"schemas/publishing"),{recursive:true});
+ const publishing=path.join(root,".github/config/publishing");
+ fs.mkdirSync(path.join(dir,"schemas/publishing"),{recursive:true});
+ for(const [local,src] of [
+  ["pages","pages/main.schema.json"],
+  ["navigation","pages/navigation.schema.json"],
+  ["roblox","roblox/roblox.schema.json"],
+  ["devforum","devforum/schemas/devforum.schema.json"],
+  ["devforum-seed","devforum/schemas/devforum-seed.schema.json"],
+ ])fs.copyFileSync(path.join(publishing,src),path.join(dir,"schemas/publishing",local+".schema.json"));
  fs.mkdirSync(path.join(dir,"config/publishing/roblox"),{recursive:true});
  fs.mkdirSync(path.join(dir,"config/publishing/devforum"),{recursive:true});
  fs.mkdirSync(path.join(dir,"content/devforum/main"),{recursive:true});
@@ -27,8 +35,8 @@ test("new layout resolves colocated schemas and fails on missing or unsafe input
  fs.mkdirSync(path.dirname(directory),{recursive:true});
  fs.renameSync(path.join(f.dir,"config/publishing"),directory);
  fs.mkdirSync(path.join(directory,"devforum/schemas"));
- fs.copyFileSync(path.join(root,"schemas/publishing/roblox.schema.json"),path.join(directory,"roblox/roblox.schema.json"));
- fs.copyFileSync(path.join(root,"schemas/publishing/devforum.schema.json"),path.join(directory,"devforum/schemas/devforum.schema.json"));
+ fs.copyFileSync(path.join(root,".github/config/publishing/roblox/roblox.schema.json"),path.join(directory,"roblox/roblox.schema.json"));
+ fs.copyFileSync(path.join(root,".github/config/publishing/devforum/schemas/devforum.schema.json"),path.join(directory,"devforum/schemas/devforum.schema.json"));
  const model=path.join(directory,"roblox/example.json");
  const write=data=>fs.writeFileSync(model,JSON.stringify(data));
  write({...roblox,$schema:"./roblox.schema.json",metadata:{description:"Fixture"}});
@@ -48,9 +56,11 @@ test("offline publisher schema mirrors match the pinned canonical definitions",(
  const managed=path.join(root,"dependencies/managed/packages/ci-packages");
  assert.ok(fs.existsSync(managed),"Load tools.ciPackages before running the publication suite");
  for(const [local, canonical] of [
-  ["roblox","roblox/roblox"],["devforum","devforum/devforum"],["devforum-seed","devforum/seed"],
+  ["roblox/roblox.schema.json","roblox/roblox"],
+  ["devforum/schemas/devforum.schema.json","devforum/devforum"],
+  ["devforum/schemas/devforum-seed.schema.json","devforum/seed"],
  ]){
-  assert.deepEqual(fs.readFileSync(path.join(root,"schemas/publishing",local+".schema.json")),
+  assert.deepEqual(fs.readFileSync(path.join(root,".github/config/publishing",local)),
    fs.readFileSync(path.join(managed,canonical+".schema.json")),local);
  }
 });
