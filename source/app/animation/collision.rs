@@ -20,7 +20,12 @@ pub(super) struct CollisionIndex {
 
 impl CollisionIndex {
     pub fn new(colliders: Vec<Collider>, cell_size: f32) -> Self {
-        let mut index = Self { colliders, cell_size: cell_size.clamp(0.05, 0.5), cells: HashMap::new(), large: Vec::new() };
+        let mut index = Self {
+            colliders,
+            cell_size: cell_size.clamp(0.05, 0.5),
+            cells: HashMap::new(),
+            large: Vec::new(),
+        };
         for (id, collider) in index.colliders.iter().enumerate() {
             // Group size is bounded to 2x; allow room for the moving bone too.
             let padding = collider.radius * 2.0 + 0.05;
@@ -64,7 +69,9 @@ impl CollisionIndex {
 }
 
 fn cells_in_box(min: Vec3, max: Vec3, size: f32) -> Option<((i32, i32, i32), (i32, i32, i32))> {
-    if !min.is_finite() || !max.is_finite() { return None; }
+    if !min.is_finite() || !max.is_finite() {
+        return None;
+    }
     let cell = |value: f32| (value / size).floor() as i32;
     let min = (cell(min.x), cell(min.y), cell(min.z));
     let max = (cell(max.x), cell(max.y), cell(max.z));
@@ -82,24 +89,41 @@ pub(super) fn project(start: Vec3, end: Vec3, collider: &Collider, radius: f32) 
     let w = start - collider.start;
     let a = u.dot(u);
     let c = v.dot(v);
-    if a < 1.0e-10 { return None; }
+    if a < 1.0e-10 {
+        return None;
+    }
     let b = u.dot(v);
     let d = u.dot(w);
     let e = v.dot(w);
     let denominator = a * c - b * b;
-    let mut along = if denominator.abs() > 1.0e-10 { ((b * e - c * d) / denominator).clamp(0.0, 1.0) } else { 0.0 };
-    let mut other = if c > 1.0e-10 { ((b * along + e) / c).clamp(0.0, 1.0) } else { 0.0 };
+    let mut along = if denominator.abs() > 1.0e-10 {
+        ((b * e - c * d) / denominator).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let mut other = if c > 1.0e-10 {
+        ((b * along + e) / c).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     along = ((b * other - d) / a).clamp(0.0, 1.0);
-    if c > 1.0e-10 { other = ((b * along + e) / c).clamp(0.0, 1.0); }
+    if c > 1.0e-10 {
+        other = ((b * along + e) / c).clamp(0.0, 1.0);
+    }
     // A fixed root embedded in a collider cannot be separated by rotating its
     // tip. Trying to resolve that contact can flip entire clothing panels.
-    if along < 0.1 { return None; }
+    if along < 0.1 {
+        return None;
+    }
     let on_bone = start + u * along;
     let on_collider = collider.start + v * other;
     let delta = on_bone - on_collider;
     let distance = delta.length();
-    if distance >= radius { return None; }
-    let normal = delta.try_normalize()
+    if distance >= radius {
+        return None;
+    }
+    let normal = delta
+        .try_normalize()
         .or_else(|| u.cross(v).try_normalize())
         .or_else(|| u.cross(Vec3::Y).try_normalize())
         .or_else(|| u.cross(Vec3::X).try_normalize())?;
@@ -114,12 +138,21 @@ mod tests {
 
     #[test]
     fn broad_phase_finds_long_and_nearby_capsules_without_returning_distant_ones() {
-        let collider = |node: &str, a, b| Collider { node: node.into(), group: None, start: a, end: b, radius: 0.02 };
-        let index = CollisionIndex::new(vec![
-            collider("near", Vec3::ZERO, Vec3::X),
-            collider("far", Vec3::splat(10.0), Vec3::splat(10.01)),
-            collider("long", Vec3::splat(-10.0), Vec3::splat(10.0)),
-        ], 0.1);
+        let collider = |node: &str, a, b| Collider {
+            node: node.into(),
+            group: None,
+            start: a,
+            end: b,
+            radius: 0.02,
+        };
+        let index = CollisionIndex::new(
+            vec![
+                collider("near", Vec3::ZERO, Vec3::X),
+                collider("far", Vec3::splat(10.0), Vec3::splat(10.01)),
+                collider("long", Vec3::splat(-10.0), Vec3::splat(10.0)),
+            ],
+            0.1,
+        );
         let found = index.candidates(Vec3::ZERO, Vec3::Y * 0.2, 0.01);
         assert!(found.contains(&0));
         assert!(!found.contains(&1));
@@ -128,8 +161,13 @@ mod tests {
 
     #[test]
     fn crossing_bones_are_projected_and_length_is_preserved() {
-        let collider = Collider { node: "other".into(), group: None,
-            start: Vec3::new(0.5, -1.0, 0.0), end: Vec3::new(0.5, 1.0, 0.0), radius: 0.1 };
+        let collider = Collider {
+            node: "other".into(),
+            group: None,
+            start: Vec3::new(0.5, -1.0, 0.0),
+            end: Vec3::new(0.5, 1.0, 0.0),
+            radius: 0.1,
+        };
         let end = project(Vec3::ZERO, Vec3::X, &collider, 0.1).unwrap();
         assert!((end.length() - 1.0).abs() < 1.0e-5);
         assert!(end.z.abs() > 0.01);

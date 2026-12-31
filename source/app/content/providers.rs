@@ -5,13 +5,16 @@ use crate::app::{
     clip::Clip,
     preferences,
 };
+use crate::management::{RigNodeSnapshot, RigSnapshot, SpringParameters};
 use anyhow::{Context, Result, ensure};
 use companion_plugin_api::motion::{MotionEvaluator, MotionRig};
 use companion_plugin_api::{AnimationDecoder, DecodeLimits, MotionBuffer, SecondaryMotionPreset};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{collections::HashSet, path::{Path, PathBuf}};
-use crate::management::{RigNodeSnapshot, RigSnapshot, SpringParameters};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 use virtual_character_asset as vca;
 
 /// Content capability category used when resolving a registered importer.
@@ -53,13 +56,20 @@ type SpringPresetProvider = fn() -> &'static [SecondaryMotionPreset];
 /// Copies an imported model and its relative-file dependencies into durable user storage.
 /// Symlinks are rejected so imports cannot escape the selected model directory.
 pub(crate) fn retain_model_import(source: &Path) -> Result<PathBuf> {
-    let source = source.canonicalize().context("resolving selected model file")?;
-    ensure!(source.is_file(), "Selected model file is not a regular file");
+    let source = source
+        .canonicalize()
+        .context("resolving selected model file")?;
+    ensure!(
+        source.is_file(),
+        "Selected model file is not a regular file"
+    );
     let root = preferences::root()?.join("models");
     if source.starts_with(&root) {
         return Ok(source);
     }
-    let source_dir = source.parent().context("selected model has no parent directory")?;
+    let source_dir = source
+        .parent()
+        .context("selected model has no parent directory")?;
     std::fs::create_dir_all(&root).context("creating durable model storage")?;
     let destination = loop {
         let name = format!("import-{}-{}", std::process::id(), unique_import_suffix());
@@ -77,15 +87,28 @@ pub(crate) fn retain_model_import(source: &Path) -> Result<PathBuf> {
 fn unique_import_suffix() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    format!("{}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos(), NEXT.fetch_add(1, Ordering::Relaxed))
+    format!(
+        "{}-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 fn copy_import_tree(source: &Path, destination: &Path) -> Result<()> {
-    for entry in std::fs::read_dir(source).with_context(|| format!("reading model dependencies in {}", source.display()))? {
+    for entry in std::fs::read_dir(source)
+        .with_context(|| format!("reading model dependencies in {}", source.display()))?
+    {
         let entry = entry?;
         let kind = entry.file_type()?;
         let target = destination.join(entry.file_name());
-        ensure!(!kind.is_symlink(), "Model import contains a symlink: {}", entry.path().display());
+        ensure!(
+            !kind.is_symlink(),
+            "Model import contains a symlink: {}",
+            entry.path().display()
+        );
         if kind.is_dir() {
             std::fs::create_dir(&target)?;
             copy_import_tree(&entry.path(), &target)?;
@@ -183,7 +206,11 @@ fn registrations() -> Result<Vec<Registration>> {
                 "../../../plugins/built-in/vrm/plugin.json"
             ))?,
             name: "vrm",
-            capabilities: &["model.import.vrm", "motion.import.vrma", "physics.spring-presets"],
+            capabilities: &[
+                "model.import.vrm",
+                "motion.import.vrma",
+                "physics.spring-presets",
+            ],
             authorized_permissions: &["filesystem.read"],
             live: None,
             model_extensions: &["vrm"],
@@ -216,7 +243,12 @@ fn registrations() -> Result<Vec<Registration>> {
                 "../../../plugins/built-in/pmx/plugin.json"
             ))?,
             name: "pmx",
-            capabilities: &["model.import.pmx", "motion.import.vmd", "lighting.pbr", "physics.spring-presets"],
+            capabilities: &[
+                "model.import.pmx",
+                "motion.import.vmd",
+                "lighting.pbr",
+                "physics.spring-presets",
+            ],
             authorized_permissions: &["filesystem.read", "process.sandbox"],
             live: None,
             model_extensions: &["pmx"],
@@ -308,17 +340,24 @@ pub(crate) fn secondary_motion_presets() -> Result<Vec<crate::management::Spring
                 && (0.0..=1.0).contains(&preset.damping)
                 && preset.gravity_power.is_finite()
                 && preset.gravity_power >= 0.0
-                && preset.gravity_direction.iter().all(|value| value.is_finite()),
+                && preset
+                    .gravity_direction
+                    .iter()
+                    .all(|value| value.is_finite()),
             "invalid spring preset '{}'",
             preset.id
         );
-        ensure!(identifiers.insert(preset.id.as_str()), "duplicate spring preset ID");
+        ensure!(
+            identifiers.insert(preset.id.as_str()),
+            "duplicate spring preset ID"
+        );
     }
     Ok(presets)
 }
 
 pub(crate) fn secondary_motion_preset(id: &str) -> Option<crate::management::SpringPreset> {
-    static PRESETS: std::sync::OnceLock<Vec<crate::management::SpringPreset>> = std::sync::OnceLock::new();
+    static PRESETS: std::sync::OnceLock<Vec<crate::management::SpringPreset>> =
+        std::sync::OnceLock::new();
     PRESETS
         .get_or_init(|| secondary_motion_presets().unwrap_or_default())
         .iter()
@@ -332,9 +371,14 @@ pub(crate) fn rig_tree(
     path: &Path,
     store: &crate::app::preferences::Store,
 ) -> Result<RigSnapshot> {
-    ensure!(path.is_absolute() && path.is_file(), "Character model is unavailable");
+    ensure!(
+        path.is_absolute() && path.is_file(),
+        "Character model is unavailable"
+    );
     if vca::Encoding::from_path(path).is_ok()
-        || path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pmx"))
+        || path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("pmx"))
     {
         let model = crate::app::rendering::native_model::load(path)?;
         return Ok(vca_rig_snapshot(&model));
@@ -359,38 +403,51 @@ pub(crate) fn rig_tree(
 fn vca_rig_snapshot(model: &vca::Model) -> RigSnapshot {
     let mut canonical = std::collections::HashMap::new();
     for binding in &model.humanoid {
-        canonical.insert(binding.node as usize, camel_to_pascal(&serde_json::to_string(&binding.bone).unwrap_or_default()));
+        canonical.insert(
+            binding.node as usize,
+            camel_to_pascal(&serde_json::to_string(&binding.bone).unwrap_or_default()),
+        );
     }
     let mut spring_default = std::collections::HashMap::new();
     for chain in &model.spring_chains {
         for joint in &chain.joints {
-            spring_default.entry(joint.node as usize).or_insert_with(|| SpringParameters {
-                stiffness: joint.stiffness,
-                damping: joint.drag,
-                gravity_power: joint.gravity_power,
-                gravity_direction: joint.gravity_direction,
-            });
+            spring_default
+                .entry(joint.node as usize)
+                .or_insert_with(|| SpringParameters {
+                    stiffness: joint.stiffness,
+                    damping: joint.drag,
+                    gravity_power: joint.gravity_power,
+                    gravity_direction: joint.gravity_direction,
+                });
         }
     }
-    let nodes = model.nodes.iter().enumerate().map(|(index, node)| {
-        let mut depth = 0_u32;
-        let mut parent = node.parent;
-        while let Some(parent_index) = parent {
-            depth = depth.saturating_add(1);
-            parent = model.nodes.get(parent_index as usize).and_then(|entry| entry.parent);
-            if depth as usize > model.nodes.len() {
-                break;
+    let nodes = model
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| {
+            let mut depth = 0_u32;
+            let mut parent = node.parent;
+            while let Some(parent_index) = parent {
+                depth = depth.saturating_add(1);
+                parent = model
+                    .nodes
+                    .get(parent_index as usize)
+                    .and_then(|entry| entry.parent);
+                if depth as usize > model.nodes.len() {
+                    break;
+                }
             }
-        }
-        RigNodeSnapshot {
-            id: format!("n:{index}"),
-            name: node.name.clone().unwrap_or_else(|| format!("Node {index}")),
-            parent_id: node.parent.map(|value| format!("n:{value}")),
-            canonical_id: canonical.get(&index).cloned(),
-            depth,
-            spring_default: spring_default.remove(&index),
-        }
-    }).collect();
+            RigNodeSnapshot {
+                id: format!("n:{index}"),
+                name: node.name.clone().unwrap_or_else(|| format!("Node {index}")),
+                parent_id: node.parent.map(|value| format!("n:{value}")),
+                canonical_id: canonical.get(&index).cloned(),
+                depth,
+                spring_default: spring_default.remove(&index),
+            }
+        })
+        .collect();
     RigSnapshot {
         nodes,
         mapping_targets: Vec::new(),
@@ -420,7 +477,9 @@ fn gltf_rig_snapshot(path: &Path) -> Result<RigSnapshot> {
             let (Some(name), Some(index)) = (
                 entry.get("bone").and_then(serde_json::Value::as_str),
                 entry.get("node").and_then(serde_json::Value::as_u64),
-            ) else { continue };
+            ) else {
+                continue;
+            };
             if let Some(joint) = companion_vrm::model::joint_table().resolve_bone(name) {
                 canonical.insert(index as usize, joint.to_string());
             }
@@ -433,7 +492,9 @@ fn gltf_rig_snapshot(path: &Path) -> Result<RigSnapshot> {
         .and_then(serde_json::Value::as_object)
     {
         for (name, entry) in bones {
-            let Some(index) = entry.get("node").and_then(serde_json::Value::as_u64) else { continue };
+            let Some(index) = entry.get("node").and_then(serde_json::Value::as_u64) else {
+                continue;
+            };
             if let Some(joint) = companion_vrm::model::joint_table().resolve_bone(name) {
                 canonical.insert(index as usize, joint.to_string());
             }
@@ -447,15 +508,21 @@ fn gltf_rig_snapshot(path: &Path) -> Result<RigSnapshot> {
         .and_then(serde_json::Value::as_array)
     {
         for spring in springs {
-            let Some(joints) = spring.get("joints").and_then(serde_json::Value::as_array) else { continue };
+            let Some(joints) = spring.get("joints").and_then(serde_json::Value::as_array) else {
+                continue;
+            };
             for joint in joints {
-                let Some(index) = joint.get("node").and_then(serde_json::Value::as_u64) else { continue };
-                spring_default.entry(index as usize).or_insert_with(|| SpringParameters {
-                    stiffness: json_number(joint.get("stiffness"), 0.2),
-                    damping: json_number(joint.get("dragForce"), 0.5).clamp(0.0, 1.0),
-                    gravity_power: json_number(joint.get("gravityPower"), 0.0),
-                    gravity_direction: json_vec3(joint.get("gravityDir"), [0.0, -1.0, 0.0]),
-                });
+                let Some(index) = joint.get("node").and_then(serde_json::Value::as_u64) else {
+                    continue;
+                };
+                spring_default
+                    .entry(index as usize)
+                    .or_insert_with(|| SpringParameters {
+                        stiffness: json_number(joint.get("stiffness"), 0.2),
+                        damping: json_number(joint.get("dragForce"), 0.5).clamp(0.0, 1.0),
+                        gravity_power: json_number(joint.get("gravityPower"), 0.0),
+                        gravity_direction: json_vec3(joint.get("gravityDir"), [0.0, -1.0, 0.0]),
+                    });
             }
         }
     }
@@ -466,41 +533,53 @@ fn gltf_rig_snapshot(path: &Path) -> Result<RigSnapshot> {
         .and_then(serde_json::Value::as_array)
     {
         for group in groups {
-            let Some(indices) = group.get("bones").and_then(serde_json::Value::as_array) else { continue };
+            let Some(indices) = group.get("bones").and_then(serde_json::Value::as_array) else {
+                continue;
+            };
             for index in indices.iter().filter_map(serde_json::Value::as_u64) {
-                spring_default.entry(index as usize).or_insert_with(|| SpringParameters {
-                    stiffness: json_number(group.get("stiffiness"), 0.2),
-                    damping: json_number(group.get("dragForce"), 0.5).clamp(0.0, 1.0),
-                    gravity_power: json_number(group.get("gravityPower"), 0.0),
-                    gravity_direction: json_vec3(group.get("gravityDir"), [0.0, -1.0, 0.0]),
-                });
+                spring_default
+                    .entry(index as usize)
+                    .or_insert_with(|| SpringParameters {
+                        stiffness: json_number(group.get("stiffiness"), 0.2),
+                        damping: json_number(group.get("dragForce"), 0.5).clamp(0.0, 1.0),
+                        gravity_power: json_number(group.get("gravityPower"), 0.0),
+                        gravity_direction: json_vec3(group.get("gravityDir"), [0.0, -1.0, 0.0]),
+                    });
             }
         }
     }
 
-    let nodes = source_nodes.into_iter().enumerate().map(|(index, node)| {
-        let mut depth = 0_u32;
-        let mut parent = parents[index];
-        while let Some(parent_index) = parent {
-            depth = depth.saturating_add(1);
-            parent = parents[parent_index];
-            if depth as usize > parents.len() {
-                break;
+    let nodes = source_nodes
+        .into_iter()
+        .enumerate()
+        .map(|(index, node)| {
+            let mut depth = 0_u32;
+            let mut parent = parents[index];
+            while let Some(parent_index) = parent {
+                depth = depth.saturating_add(1);
+                parent = parents[parent_index];
+                if depth as usize > parents.len() {
+                    break;
+                }
             }
-        }
-        let name = node.name().map_or_else(|| format!("Node {index}"), ToOwned::to_owned);
-        let resolved = canonical.get(&index).cloned().or_else(|| {
-            companion_vrm::model::joint_table().resolve_bone(&name).map(ToString::to_string)
-        });
-        RigNodeSnapshot {
-            id: format!("n:{index}"),
-            name,
-            parent_id: parents[index].map(|value| format!("n:{value}")),
-            canonical_id: resolved,
-            depth,
-            spring_default: spring_default.remove(&index),
-        }
-    }).collect();
+            let name = node
+                .name()
+                .map_or_else(|| format!("Node {index}"), ToOwned::to_owned);
+            let resolved = canonical.get(&index).cloned().or_else(|| {
+                companion_vrm::model::joint_table()
+                    .resolve_bone(&name)
+                    .map(ToString::to_string)
+            });
+            RigNodeSnapshot {
+                id: format!("n:{index}"),
+                name,
+                parent_id: parents[index].map(|value| format!("n:{value}")),
+                canonical_id: resolved,
+                depth,
+                spring_default: spring_default.remove(&index),
+            }
+        })
+        .collect();
     Ok(RigSnapshot {
         nodes,
         mapping_targets: Vec::new(),
@@ -513,17 +592,28 @@ fn gltf_rig_snapshot(path: &Path) -> Result<RigSnapshot> {
 fn camel_to_pascal(serialized: &str) -> String {
     let trimmed = serialized.trim_matches('"');
     let mut chars = trimmed.chars();
-    chars.next().map_or_else(String::new, |first| first.to_uppercase().collect::<String>() + chars.as_str())
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().collect::<String>() + chars.as_str()
+    })
 }
 
 fn json_number(value: Option<&serde_json::Value>, default: f32) -> f32 {
-    value.and_then(serde_json::Value::as_f64).map_or(default, |number| number as f32)
+    value
+        .and_then(serde_json::Value::as_f64)
+        .map_or(default, |number| number as f32)
 }
 
 fn json_vec3(value: Option<&serde_json::Value>, default: [f32; 3]) -> [f32; 3] {
-    value.and_then(serde_json::Value::as_array).filter(|values| values.len() == 3).map_or(default, |values| {
-        std::array::from_fn(|index| values[index].as_f64().map_or(default[index], |number| number as f32))
-    })
+    value
+        .and_then(serde_json::Value::as_array)
+        .filter(|values| values.len() == 3)
+        .map_or(default, |values| {
+            std::array::from_fn(|index| {
+                values[index]
+                    .as_f64()
+                    .map_or(default[index], |number| number as f32)
+            })
+        })
 }
 
 /// Returns declarations after validating them against compiled registrations.
@@ -666,7 +756,7 @@ pub(crate) fn file_catalog(
                                 .capabilities
                                 .iter()
                                 .any(|capability| capability.starts_with("motion.import.")))
-                            .then(|| "dcmotion".into()),
+                        .then(|| "dcmotion".into()),
                     )
                     .collect(),
                 lighting_technologies: if kind == Kind::Model {
@@ -716,7 +806,9 @@ pub(crate) fn motion_asset(path: &Path, store: &crate::app::preferences::Store) 
         // Library links compiled before facial tracks existed still carry useful
         // authored heading and bone data. Recover the facial channels from the
         // verified original without replacing that user-owned compiled file.
-        if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("vmd"))
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("vmd"))
             && clip.morph_tracks.is_empty()
         {
             let import = entry.motion.context("motion API is not registered")?;

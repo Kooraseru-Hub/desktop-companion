@@ -99,7 +99,11 @@ pub(super) struct PlaybackLists {
     drag_time: f32,
     drag_warning: Option<String>,
     was_walking: bool,
-    dance_clip: Option<(String, Option<crate::app::root_motion::FileRevision>, Arc<Clip>)>,
+    dance_clip: Option<(
+        String,
+        Option<crate::app::root_motion::FileRevision>,
+        Arc<Clip>,
+    )>,
     dance_facial: Option<Arc<Clip>>,
     pub(super) warning: Option<String>,
     idle_warnings: Vec<String>,
@@ -108,7 +112,13 @@ pub(super) struct PlaybackLists {
 }
 
 impl PlaybackLists {
-    pub(super) fn new(idle: &Playlist, walk: &Playlist, sit: &Playlist, lay: &Playlist, store: &Store) -> Self {
+    pub(super) fn new(
+        idle: &Playlist,
+        walk: &Playlist,
+        sit: &Playlist,
+        lay: &Playlist,
+        store: &Store,
+    ) -> Self {
         let mut idle_warnings = Vec::new();
         let mut walk_warnings = Vec::new();
         let mut idle = Cycle::load(
@@ -124,10 +134,28 @@ impl PlaybackLists {
             &mut walk_warnings,
         );
         let mut pose_warnings = Vec::new();
-        let sit_list = if sit.clips.is_empty() { motions::support_poses(true) } else { sit.clone() };
-        let lay_list = if lay.clips.is_empty() { motions::support_poses(false) } else { lay.clone() };
-        let sit = Cycle::load(&sit_list, store, (BUNDLED_IDLE, bundled_idle), &mut pose_warnings);
-        let mut lay = Cycle::load(&lay_list, store, (BUNDLED_IDLE, bundled_idle), &mut pose_warnings);
+        let sit_list = if sit.clips.is_empty() {
+            motions::support_poses(true)
+        } else {
+            sit.clone()
+        };
+        let lay_list = if lay.clips.is_empty() {
+            motions::support_poses(false)
+        } else {
+            lay.clone()
+        };
+        let sit = Cycle::load(
+            &sit_list,
+            store,
+            (BUNDLED_IDLE, bundled_idle),
+            &mut pose_warnings,
+        );
+        let mut lay = Cycle::load(
+            &lay_list,
+            store,
+            (BUNDLED_IDLE, bundled_idle),
+            &mut pose_warnings,
+        );
         let taskbar_clip = lay.next();
         let drag_path = motions::root()
             .ok()
@@ -137,7 +165,10 @@ impl PlaybackLists {
                 Ok(clip) => (Some(Arc::new(repair_drag_export(clip))), None),
                 Err(error) => (None, Some(format!("PET_DRAGGING.vrma: {error:#}"))),
             },
-            Some(_) => (None, Some("PET_DRAGGING.vrma is not present in the MateEngine library".into())),
+            Some(_) => (
+                None,
+                Some("PET_DRAGGING.vrma is not present in the MateEngine library".into()),
+            ),
             None => (None, Some("Could not locate the animation library".into())),
         };
         if let Some(warning) = &drag_warning {
@@ -197,13 +228,21 @@ impl PlaybackLists {
         }
         if let Some(sit) = sit {
             let mut warnings = Vec::new();
-            let list = if sit.clips.is_empty() { motions::support_poses(true) } else { sit.clone() };
+            let list = if sit.clips.is_empty() {
+                motions::support_poses(true)
+            } else {
+                sit.clone()
+            };
             self.sit = Cycle::load(&list, store, (BUNDLED_IDLE, bundled_idle), &mut warnings);
             self.pose_warnings = warnings;
         }
         if let Some(lay) = lay {
             let mut warnings = Vec::new();
-            let list = if lay.clips.is_empty() { motions::support_poses(false) } else { lay.clone() };
+            let list = if lay.clips.is_empty() {
+                motions::support_poses(false)
+            } else {
+                lay.clone()
+            };
             self.lay = Cycle::load(&list, store, (BUNDLED_IDLE, bundled_idle), &mut warnings);
             self.taskbar_time = 0.0;
             self.taskbar_clip = self.lay.next();
@@ -281,11 +320,20 @@ impl PlaybackLists {
         }
     }
 
-    pub(super) fn advance_taskbar(&mut self, playback: &mut Playback, dt: f32, window: Option<&str>) {
+    pub(super) fn advance_taskbar(
+        &mut self,
+        playback: &mut Playback,
+        dt: f32,
+        window: Option<&str>,
+    ) {
         playback.facial_overlay = None;
         if self.snap_key.as_ref().map(|key| key.as_deref()) != Some(window) {
             self.snap_key = Some(window.map(str::to_owned));
-            self.taskbar_clip = if window.is_some() { self.sit.next() } else { self.lay.next() };
+            self.taskbar_clip = if window.is_some() {
+                self.sit.next()
+            } else {
+                self.lay.next()
+            };
             self.taskbar_time = 0.0;
         }
         playback.managed_walk = None;
@@ -303,7 +351,8 @@ impl PlaybackLists {
     ) -> bool {
         let source_revision = crate::app::root_motion::file_revision(Path::new(clip_path));
         let loaded = if let Some((cached_path, cached_revision, clip)) = &self.dance_clip
-            && cached_path == clip_path && *cached_revision == source_revision
+            && cached_path == clip_path
+            && *cached_revision == source_revision
         {
             Some(Arc::clone(clip))
         } else {
@@ -319,9 +368,10 @@ impl PlaybackLists {
         };
         let clamped = time.clamp(0.0, clip.duration);
         playback.managed_idle = Some((Arc::clone(&clip), clamped));
-        playback.facial_overlay = self.dance_facial.as_ref().map(|facial| {
-            (Arc::clone(facial), time.clamp(0.0, facial.duration))
-        });
+        playback.facial_overlay = self
+            .dance_facial
+            .as_ref()
+            .map(|facial| (Arc::clone(facial), time.clamp(0.0, facial.duration)));
         true
     }
 
@@ -332,7 +382,11 @@ impl PlaybackLists {
     }
 }
 
-type CachedDanceEntry = (Option<crate::app::root_motion::FileRevision>, Option<Arc<Clip>>, Option<Arc<Clip>>);
+type CachedDanceEntry = (
+    Option<crate::app::root_motion::FileRevision>,
+    Option<Arc<Clip>>,
+    Option<Arc<Clip>>,
+);
 
 /// Preloads a dance clip and its optional `FACIAL_` companion into the process-wide
 /// memory cache so pressing Play starts immediately with zero parse stall.
@@ -344,7 +398,10 @@ fn load_cached_dance_and_facial(
     clip_path: &str,
     store: &Store,
 ) -> (Option<Arc<Clip>>, Option<Arc<Clip>>) {
-    use std::{collections::HashMap, sync::{Mutex, OnceLock}};
+    use std::{
+        collections::HashMap,
+        sync::{Mutex, OnceLock},
+    };
 
     static CACHE: OnceLock<Mutex<HashMap<String, CachedDanceEntry>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -368,7 +425,10 @@ fn load_cached_dance_and_facial(
                     Some(Arc::new(f))
                 }
                 Err(error) => {
-                    eprintln!("Could not load facial companion {}: {error:#}", fpath.display());
+                    eprintln!(
+                        "Could not load facial companion {}: {error:#}",
+                        fpath.display()
+                    );
                     None
                 }
             }
@@ -378,7 +438,10 @@ fn load_cached_dance_and_facial(
     };
 
     if let Ok(mut guard) = cache.lock() {
-        guard.insert(clip_path.to_owned(), (revision, clip.clone(), facial.clone()));
+        guard.insert(
+            clip_path.to_owned(),
+            (revision, clip.clone(), facial.clone()),
+        );
     }
     (clip, facial)
 }
@@ -388,14 +451,21 @@ fn repair_drag_export(clip: Clip) -> Clip {
     use bevy::math::Quat;
     use serde_vrm::vrm1::vrmc_vrm::humanoid::HumanBoneName as Bone;
 
-    let first_rotation = |bone| clip.tracks.iter().find_map(|track| {
-        if track.bone == bone && let PoseValue::Rotation(rotation) = track.sample(0.0) {
-            Some(rotation)
-        } else {
-            None
-        }
-    });
-    let (Some(left), Some(right)) = (first_rotation(Bone::LeftLowerLeg), first_rotation(Bone::RightLowerLeg)) else {
+    let first_rotation = |bone| {
+        clip.tracks.iter().find_map(|track| {
+            if track.bone == bone
+                && let PoseValue::Rotation(rotation) = track.sample(0.0)
+            {
+                Some(rotation)
+            } else {
+                None
+            }
+        })
+    };
+    let (Some(left), Some(right)) = (
+        first_rotation(Bone::LeftLowerLeg),
+        first_rotation(Bone::RightLowerLeg),
+    ) else {
         return clip;
     };
     // This MateEngine VRMA export has a baked left-shin offset. The original
@@ -407,7 +477,9 @@ fn repair_drag_export(clip: Clip) -> Clip {
     }
     let [x, y, z, w] = right.to_array();
     let correction = Quat::from_xyzw(x, -y, -z, w) * left.inverse();
-    let Ok(mut motion) = Motion::compile("PET_DRAGGING".into(), &clip, None) else { return clip; };
+    let Ok(mut motion) = Motion::compile("PET_DRAGGING".into(), &clip, None) else {
+        return clip;
+    };
     motion.offset_joint_rotation(Bone::LeftLowerLeg, correction);
     motion.into_clip()
 }
@@ -430,14 +502,34 @@ mod tests {
     #[ignore = "requires CODEX_REAL_DANCE and an isolated DESKTOP_COMPANION_DATA directory"]
     fn real_dance_loads_facial_companion_and_clears_it_after_dance() {
         let path = std::env::var("CODEX_REAL_DANCE").expect("set CODEX_REAL_DANCE");
-        let store = Store::open(&std::env::temp_dir().join("codex-facial-probe/store.sqlite")).unwrap();
-        let mut lists = PlaybackLists::new(&Playlist::default(), &Playlist::default(), &Playlist::default(), &Playlist::default(), &store);
+        let store =
+            Store::open(&std::env::temp_dir().join("codex-facial-probe/store.sqlite")).unwrap();
+        let mut lists = PlaybackLists::new(
+            &Playlist::default(),
+            &Playlist::default(),
+            &Playlist::default(),
+            &Playlist::default(),
+            &store,
+        );
         let mut playback = Playback::new(None, false);
         assert!(lists.play_dance(&mut playback, &path, 44.7, &store));
-        let (facial, time) = playback.facial_overlay.as_ref().expect("facial sibling must load");
-        let mouth = facial.morph_tracks.iter().find(|track| track.name == "あ").expect("mouth track");
-        assert!(mouth.sample(*time) > 0.3, "expected an authored mouth movement");
-        assert!(!facial.authored_face_bones.is_empty(), "expected authored eye tracks");
+        let (facial, time) = playback
+            .facial_overlay
+            .as_ref()
+            .expect("facial sibling must load");
+        let mouth = facial
+            .morph_tracks
+            .iter()
+            .find(|track| track.name == "あ")
+            .expect("mouth track");
+        assert!(
+            mouth.sample(*time) > 0.3,
+            "expected an authored mouth movement"
+        );
+        assert!(
+            !facial.authored_face_bones.is_empty(),
+            "expected authored eye tracks"
+        );
         lists.clear_dance();
         lists.advance(&mut playback, 0.0, false, false);
         assert!(playback.facial_overlay.is_none());
@@ -461,25 +553,68 @@ mod tests {
     #[test]
     #[ignore = "requires a GPU, CODEX_VISUAL_MODEL, and the local MateEngine animation library"]
     fn mate_drag_renders_with_zero_ik_and_corrected_shin() {
-        use crate::app::{animation::debug_snapshot, clip::PoseValue, rendering::{Renderer, native_model}};
+        use crate::app::{
+            animation::debug_snapshot,
+            clip::PoseValue,
+            rendering::{Renderer, native_model},
+        };
         use serde_vrm::vrm1::vrmc_vrm::humanoid::HumanBoneName as Bone;
 
         let file = std::env::var("CODEX_VISUAL_MODEL").unwrap();
         let model = native_model::inspect(Path::new(&file)).unwrap();
-        let file = motions::root().unwrap().join("MateEngine/PET_MISC/PET_DRAGGING.vrma");
+        let file = motions::root()
+            .unwrap()
+            .join("MateEngine/PET_MISC/PET_DRAGGING.vrma");
         let original = Clip::from_bytes(&std::fs::read(file).unwrap()).unwrap();
-        let corrected = repair_drag_export(Clip::from_bytes(&std::fs::read(
-            motions::root().unwrap().join("MateEngine/PET_MISC/PET_DRAGGING.vrma"),
-        ).unwrap()).unwrap());
-        let rotation = |clip: &Clip, bone, time| clip.tracks.iter().find_map(|track| {
-            if track.bone == bone && let PoseValue::Rotation(q) = track.sample(time) { Some(q) } else { None }
-        }).unwrap();
-        assert!(rotation(&original, Bone::LeftLowerLeg, 0.0).angle_between(bevy::math::Quat::IDENTITY) > 1.8);
-        assert!(rotation(&corrected, Bone::LeftLowerLeg, 0.0).angle_between(bevy::math::Quat::IDENTITY) < 0.25);
+        let corrected = repair_drag_export(
+            Clip::from_bytes(
+                &std::fs::read(
+                    motions::root()
+                        .unwrap()
+                        .join("MateEngine/PET_MISC/PET_DRAGGING.vrma"),
+                )
+                .unwrap(),
+            )
+            .unwrap(),
+        );
+        let rotation = |clip: &Clip, bone, time| {
+            clip.tracks
+                .iter()
+                .find_map(|track| {
+                    if track.bone == bone
+                        && let PoseValue::Rotation(q) = track.sample(time)
+                    {
+                        Some(q)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap()
+        };
+        assert!(
+            rotation(&original, Bone::LeftLowerLeg, 0.0).angle_between(bevy::math::Quat::IDENTITY)
+                > 1.8
+        );
+        assert!(
+            rotation(&corrected, Bone::LeftLowerLeg, 0.0).angle_between(bevy::math::Quat::IDENTITY)
+                < 0.25
+        );
         for bone in [Bone::Spine, Bone::LeftUpperArm, Bone::RightLowerLeg] {
-            assert!(rotation(&original, bone, 0.0).angle_between(rotation(&corrected, bone, 0.0)).abs() < 0.002);
+            assert!(
+                rotation(&original, bone, 0.0)
+                    .angle_between(rotation(&corrected, bone, 0.0))
+                    .abs()
+                    < 0.002
+            );
         }
-        let mut renderer = Renderer::with_lighting(model, None, true, None, crate::management::LightingTechnology::Auto).unwrap();
+        let mut renderer = Renderer::with_lighting(
+            model,
+            None,
+            true,
+            None,
+            crate::management::LightingTechnology::Auto,
+        )
+        .unwrap();
         {
             let mut playback = renderer.app.world_mut().resource_mut::<Playback>();
             playback.dragging = true;
@@ -490,14 +625,23 @@ mod tests {
         let started = std::time::Instant::now();
         let image = loop {
             renderer.update(0.25).unwrap();
-            if let Some(image) = renderer.take_capture() { break image.unwrap(); }
+            if let Some(image) = renderer.take_capture() {
+                break image.unwrap();
+            }
             assert!(started.elapsed().as_secs() < 45, "drag capture timed out");
             std::thread::sleep(std::time::Duration::from_millis(4));
         };
-        assert!(image.pixels().any(|pixel| pixel[3] > 200), "avatar must be visible");
+        assert!(
+            image.pixels().any(|pixel| pixel[3] > 200),
+            "avatar must be visible"
+        );
         let world = renderer.app.world_mut();
-        let hips = world.query::<(bevy::prelude::Entity, &Bone)>().iter(world)
-            .find(|(_, bone)| **bone == Bone::Hips).unwrap().0;
+        let hips = world
+            .query::<(bevy::prelude::Entity, &Bone)>()
+            .iter(world)
+            .find(|(_, bone)| **bone == Bone::Hips)
+            .unwrap()
+            .0;
         let debug = debug_snapshot(world, world.resource::<Playback>(), hips);
         assert!(debug.contains("foot_ik=true ik_weight=0.000"));
         assert!(debug.contains("debug_legs=0"));
@@ -533,7 +677,13 @@ mod tests {
             clips: vec!["missing-companion-fixture.vrma".into()],
             ..Playlist::default()
         };
-        let mut lists = PlaybackLists::new(&missing, &Playlist::default(), &Playlist::default(), &Playlist::default(), &store);
+        let mut lists = PlaybackLists::new(
+            &missing,
+            &Playlist::default(),
+            &Playlist::default(),
+            &Playlist::default(),
+            &store,
+        );
         assert!(
             lists
                 .warning

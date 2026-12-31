@@ -243,7 +243,10 @@ impl Presenter {
 
     /// Returns whether the surface uses non-blocking latest-frame-wins presentation.
     pub fn is_mailbox(&self) -> bool {
-        matches!(self.config.present_mode, wgpu::PresentMode::Mailbox | wgpu::PresentMode::Immediate)
+        matches!(
+            self.config.present_mode,
+            wgpu::PresentMode::Mailbox | wgpu::PresentMode::Immediate
+        )
     }
 
     /// Applies compositor-selected physical dimensions to the surface.

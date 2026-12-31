@@ -107,7 +107,11 @@ impl Host {
         if capture.is_some() {
             renderer.request_capture();
         }
-        let wake = if managed.is_some() { Some(make_ping()?) } else { None };
+        let wake = if managed.is_some() {
+            Some(make_ping()?)
+        } else {
+            None
+        };
         let mut state = State {
             selection,
             managed: managed
@@ -122,7 +126,8 @@ impl Host {
             input_surface_is_attached: false,
             window_geometry_wake: wake.as_ref().map(|(ping, _)| ping.clone()),
             window_geometry_pending: false,
-            cursor: match super::cursor::Cursor::start(wake.as_ref().map(|(ping, _)| ping.clone())) {
+            cursor: match super::cursor::Cursor::start(wake.as_ref().map(|(ping, _)| ping.clone()))
+            {
                 Ok(c) => Some(c),
                 Err(e) => {
                     eprintln!("Cursor tracking unavailable: {e:#}");
@@ -186,10 +191,16 @@ impl Host {
         state.apply_frame(frame, &qh)?;
         let mut events = EventLoop::<State>::try_new()?;
         state.diagnostics = super::diagnostics::Live::attach(
-            events.handle(), "perCharacter", State::inspect_diagnostics, State::capture_diagnostics,
+            events.handle(),
+            "perCharacter",
+            State::inspect_diagnostics,
+            State::capture_diagnostics,
         );
         if state.diagnostics.is_some() {
-            state.diagnostic_presentation = self.globals.bind::<WpPresentation, _, _>(&qh, 1..=1, ()).ok();
+            state.diagnostic_presentation = self
+                .globals
+                .bind::<WpPresentation, _, _>(&qh, 1..=1, ())
+                .ok();
         }
         WaylandSource::new(self.connection.clone(), self.queue)
             .insert(events.handle())
@@ -212,19 +223,22 @@ impl Host {
         }
         if let Some((_, source)) = wake {
             let geometry_queue = qh.clone();
-            events.handle().insert_source(source, move |_, _, state| {
-                if state.follows_window() {
-                    let mailbox = state.presenter.as_ref().is_some_and(Presenter::is_mailbox);
-                    if state.frame_ready || mailbox {
-                        if let Err(error) = state.present_window_move(&geometry_queue) {
-                            state.error = Some(error);
-                            state.exit = true;
+            events
+                .handle()
+                .insert_source(source, move |_, _, state| {
+                    if state.follows_window() {
+                        let mailbox = state.presenter.as_ref().is_some_and(Presenter::is_mailbox);
+                        if state.frame_ready || mailbox {
+                            if let Err(error) = state.present_window_move(&geometry_queue) {
+                                state.error = Some(error);
+                                state.exit = true;
+                            }
+                        } else {
+                            state.window_geometry_pending = true;
                         }
-                    } else {
-                        state.window_geometry_pending = true;
                     }
-                }
-            }).map_err(|e| anyhow!("register window geometry wake: {e}"))?;
+                })
+                .map_err(|e| anyhow!("register window geometry wake: {e}"))?;
         }
         let interval = Duration::from_secs_f64(1.0 / 60.0);
         events
@@ -495,18 +509,38 @@ fn subtract_occlusion_rects(
                 continue;
             }
             if ry0 < py0 {
-                next.push(Rect { x: rx0, y: ry0, width: rx1 - rx0, height: py0 - ry0 });
+                next.push(Rect {
+                    x: rx0,
+                    y: ry0,
+                    width: rx1 - rx0,
+                    height: py0 - ry0,
+                });
             }
             if ry1 > py1 {
-                next.push(Rect { x: rx0, y: py1, width: rx1 - rx0, height: ry1 - py1 });
+                next.push(Rect {
+                    x: rx0,
+                    y: py1,
+                    width: rx1 - rx0,
+                    height: ry1 - py1,
+                });
             }
             let my0 = ry0.max(py0);
             let my1 = ry1.min(py1);
             if rx0 < px0 {
-                next.push(Rect { x: rx0, y: my0, width: px0 - rx0, height: my1 - my0 });
+                next.push(Rect {
+                    x: rx0,
+                    y: my0,
+                    width: px0 - rx0,
+                    height: my1 - my0,
+                });
             }
             if rx1 > px1 {
-                next.push(Rect { x: px1, y: my0, width: rx1 - px1, height: my1 - my0 });
+                next.push(Rect {
+                    x: px1,
+                    y: my0,
+                    width: rx1 - px1,
+                    height: my1 - my0,
+                });
             }
         }
         current = next;
@@ -522,13 +556,23 @@ impl State {
         }
     }
 
-    fn inspect_diagnostics(&mut self, call: crate::diagnostics::Call, lease: Option<&str>) -> crate::diagnostics::Result<serde_json::Value> {
-        let live = self.diagnostics.as_ref().ok_or_else(|| crate::diagnostics::Fault::new(
-            crate::diagnostics::Code::Unavailable, "Live diagnostics are disabled",
-        ))?;
+    fn inspect_diagnostics(
+        &mut self,
+        call: crate::diagnostics::Call,
+        lease: Option<&str>,
+    ) -> crate::diagnostics::Result<serde_json::Value> {
+        let live = self.diagnostics.as_ref().ok_or_else(|| {
+            crate::diagnostics::Fault::new(
+                crate::diagnostics::Code::Unavailable,
+                "Live diagnostics are disabled",
+            )
+        })?;
         if super::diagnostics::is_control(&call) {
             let sample = live.sample();
-            let character = self.managed.as_ref().map_or("standalone", |session| session.character.id.as_str());
+            let character = self
+                .managed
+                .as_ref()
+                .map_or("standalone", |session| session.character.id.as_str());
             let world = self.renderer.app.world_mut();
             return self.diagnostic_controls.perform(call, lease, sample, |id| {
                 (character == id).then(|| world.resource_mut::<crate::app::animation::Playback>())
@@ -542,49 +586,82 @@ impl State {
             return live.performance();
         }
         if matches!(call, Call::Desktop(_)) {
-            let outputs = self.outputs.outputs().filter_map(|output| {
-                let info = self.outputs.info(&output)?;
-                let id = info.name?;
-                let (x,y) = info.logical_position?;
-                let (w,h) = info.logical_size?;
-                let mode = info.modes.iter().find(|mode| mode.current)?;
-                Some(Output { id, physical_size_px: [mode.dimensions.0.try_into().ok()?, mode.dimensions.1.try_into().ok()?],
-                    scale: f64::from(info.scale_factor),
-                    logical_bounds: Rect { space: Space::DesktopLogicalPx, value: [x.into(), y.into(), w.into(), h.into()] },
+            let outputs = self
+                .outputs
+                .outputs()
+                .filter_map(|output| {
+                    let info = self.outputs.info(&output)?;
+                    let id = info.name?;
+                    let (x, y) = info.logical_position?;
+                    let (w, h) = info.logical_size?;
+                    let mode = info.modes.iter().find(|mode| mode.current)?;
+                    Some(Output {
+                        id,
+                        physical_size_px: [
+                            mode.dimensions.0.try_into().ok()?,
+                            mode.dimensions.1.try_into().ok()?,
+                        ],
+                        scale: f64::from(info.scale_factor),
+                        logical_bounds: Rect {
+                            space: Space::DesktopLogicalPx,
+                            value: [x.into(), y.into(), w.into(), h.into()],
+                        },
+                    })
                 })
-            }).collect();
-            return super::diagnostics::desktop(live, outputs, self.cursor.as_ref().and_then(|cursor| cursor.windows()));
+                .collect();
+            return super::diagnostics::desktop(
+                live,
+                outputs,
+                self.cursor.as_ref().and_then(|cursor| cursor.windows()),
+            );
         }
-        let playback = self.renderer.app.world().resource::<crate::app::animation::Playback>();
+        let playback = self
+            .renderer
+            .app
+            .world()
+            .resource::<crate::app::animation::Playback>();
         let managed = self.managed.as_ref();
         let position = self.placed.then_some([
             f64::from(self.position.0) + f64::from(self.output_origin.0),
             f64::from(self.position.1) + f64::from(self.output_origin.1),
         ]);
         let placement = managed.and_then(|session| session.character.taskbar_placement.as_ref());
-        let attachment_offset = super::diagnostics::attachment_offset(position, placement, self.cursor.as_ref());
-        super::diagnostics::inspect(live, call, std::iter::once(super::diagnostics::Actor {
-            id: managed.map_or("standalone", |session| session.character.id.as_str()),
-            name: managed.map_or("Standalone character", |session| session.character.identity.name.as_str()),
-            playback,
-            world: self.renderer.app.world(),
-            position,
-            visible: self.frames > 0 && !self.window_hidden && self.frame.as_ref().is_none_or(|frame| frame.enabled),
-            dragging: self.drag.is_some(),
-            behavior: self.last_behavior,
-            paused: self.paused,
-            placement,
-            attachment_offset,
-            support_state: managed.map_or("none", |session| session.lists.support_state(playback)),
-            support_pose: managed.map_or("none", |session| session.lists.support_pose(playback)),
-            stance: managed.and_then(|session| session.stance_detected),
-            occlusion: self.diagnostic_occlusion.as_ref(),
-            cursor: self.cursor.as_ref(),
-        }))
+        let attachment_offset =
+            super::diagnostics::attachment_offset(position, placement, self.cursor.as_ref());
+        super::diagnostics::inspect(
+            live,
+            call,
+            std::iter::once(super::diagnostics::Actor {
+                id: managed.map_or("standalone", |session| session.character.id.as_str()),
+                name: managed.map_or("Standalone character", |session| {
+                    session.character.identity.name.as_str()
+                }),
+                playback,
+                world: self.renderer.app.world(),
+                position,
+                visible: self.frames > 0
+                    && !self.window_hidden
+                    && self.frame.as_ref().is_none_or(|frame| frame.enabled),
+                dragging: self.drag.is_some(),
+                behavior: self.last_behavior,
+                paused: self.paused,
+                placement,
+                attachment_offset,
+                support_state: managed
+                    .map_or("none", |session| session.lists.support_state(playback)),
+                support_pose: managed
+                    .map_or("none", |session| session.lists.support_pose(playback)),
+                stance: managed.and_then(|session| session.stance_detected),
+                occlusion: self.diagnostic_occlusion.as_ref(),
+                cursor: self.cursor.as_ref(),
+            }),
+        )
     }
 
     fn managed_frame(&self, character: &Character) -> Result<Frame> {
-        let always_on_top = self.managed.as_ref()
+        let always_on_top = self
+            .managed
+            .as_ref()
             .and_then(|session| crate::app::management::environment(&session.store).ok())
             .is_some_and(|environment| environment.always_on_top);
         let outputs = self
@@ -596,7 +673,12 @@ impl State {
             if let Some(area) = character.settings.wander_area
                 && area_origin(area, &output).is_some()
             {
-                let frame = super::managed::frame(character, output.name.unwrap(), output.logical_size, always_on_top);
+                let frame = super::managed::frame(
+                    character,
+                    output.name.unwrap(),
+                    output.logical_size,
+                    always_on_top,
+                );
                 frame.validate()?;
                 return Ok(frame);
             }
@@ -610,7 +692,12 @@ impl State {
             }
         }
         let output = fallback.context("No named Wayland output is connected")?;
-        let frame = super::managed::frame(character, output.name.unwrap(), output.logical_size, always_on_top);
+        let frame = super::managed::frame(
+            character,
+            output.name.unwrap(),
+            output.logical_size,
+            always_on_top,
+        );
         frame.validate()?;
         Ok(frame)
     }
@@ -673,7 +760,8 @@ impl State {
         }
         let reset_position = character.position_revision != session.character.position_revision
             || character.settings.wander_area != session.character.settings.wander_area
-            || character.settings.shared.wander_mode != session.character.settings.shared.wander_mode;
+            || character.settings.shared.wander_mode
+                != session.character.settings.shared.wander_mode;
         session.character = character;
         if self.frames > 0 && status_changed {
             session.publish_status()?;
@@ -686,10 +774,9 @@ impl State {
             self.apply_frame(Some(frame), qh)?;
         }
         if let Some(session) = &mut self.managed {
-            let (w, h) = self
-                .frame
-                .as_ref()
-                .map_or((1920.0_f32, 1080.0_f32), |f| (f.width.max(1) as f32, f.height.max(1) as f32));
+            let (w, h) = self.frame.as_ref().map_or((1920.0_f32, 1080.0_f32), |f| {
+                (f.width.max(1) as f32, f.height.max(1) as f32)
+            });
             let (cw, ch) = self.size;
             let norm_x = ((self.position.0 + cw as f32 * 0.5) / w).clamp(0.0, 1.0);
             let norm_y = ((self.position.1 + ch as f32 * 0.5) / h).clamp(0.0, 1.0);
@@ -706,7 +793,8 @@ impl State {
             if session.last_lighting_settings.as_ref() != Some(&lighting_settings)
                 || session.last_backdrop_sample != sample
             {
-                self.renderer.set_lighting_settings(&lighting_settings, sample);
+                self.renderer
+                    .set_lighting_settings(&lighting_settings, sample);
                 session.last_lighting_settings = Some(lighting_settings);
                 session.last_backdrop_sample = sample;
             }
@@ -871,13 +959,21 @@ impl State {
     }
 
     fn follows_window(&self) -> bool {
-        !self.exit && !self.paused && self.managed.as_ref()
-            .and_then(|managed| managed.character.taskbar_placement.as_ref())
-            .is_some_and(|placement| placement.surface_id().is_some())
+        !self.exit
+            && !self.paused
+            && self
+                .managed
+                .as_ref()
+                .and_then(|managed| managed.character.taskbar_placement.as_ref())
+                .is_some_and(|placement| placement.surface_id().is_some())
     }
 
     fn present_window_move(&mut self, qh: &QueueHandle<Self>) -> Result<()> {
-        if self.attached.as_ref().is_some_and(|a| a.active && a.presented && a.configured) {
+        if self
+            .attached
+            .as_ref()
+            .is_some_and(|a| a.active && a.presented && a.configured)
+        {
             // KWin moves the attached XDG overlay synchronously; record the revision only.
             if let Some(live) = &mut self.diagnostics {
                 let snap = self.cursor.as_ref().and_then(|cursor| cursor.windows());
@@ -885,7 +981,12 @@ impl State {
             }
             return Ok(());
         }
-        if !self.configured || self.frames == 0 || !self.renderer.ready() || self.resized || self.drag.is_some() {
+        if !self.configured
+            || self.frames == 0
+            || !self.renderer.ready()
+            || self.resized
+            || self.drag.is_some()
+        {
             if self.frame_ready {
                 self.draw_or_report(qh);
             } else {
@@ -897,7 +998,10 @@ impl State {
             return Ok(());
         };
         let windows = window_snapshot.windows.as_slice();
-        let saved_snap = self.managed.as_ref().and_then(|session| session.character.taskbar_placement.clone());
+        let saved_snap = self
+            .managed
+            .as_ref()
+            .and_then(|session| session.character.taskbar_placement.clone());
         let Some(snap) = saved_snap.as_ref() else {
             return Ok(());
         };
@@ -920,8 +1024,14 @@ impl State {
             return Ok(());
         }
         self.window_geometry_pending = false;
-        self.walk.reposition(x / pixels_per_meter, drag_bounds.0, drag_bounds.1);
-        let seat_height = self.renderer.app.world().resource::<crate::app::animation::Playback>().seat_height;
+        self.walk
+            .reposition(x / pixels_per_meter, drag_bounds.0, drag_bounds.1);
+        let seat_height = self
+            .renderer
+            .app
+            .world()
+            .resource::<crate::app::animation::Playback>()
+            .seat_height;
         let inset = if snap.support_edge {
             placement.support_offset(seat_height, pixels_per_meter)
         } else {
@@ -929,21 +1039,38 @@ impl State {
         };
         self.drop_offset = y - inset - floor;
         self.position = (self.walk.x * pixels_per_meter, floor + self.drop_offset);
-        let dance_offset = self.renderer.app.world()
+        let dance_offset = self
+            .renderer
+            .app
+            .world()
             .resource::<crate::app::animation::Playback>()
             .dance_root_offset;
         let visual_position = (
             self.position.0 + dance_offset.x * pixels_per_meter,
             self.position.1 - dance_offset.y * pixels_per_meter,
         );
-        let capture_width = if self.last_dancing { 2.0 * self.size.0 as f32 + width } else { width };
+        let capture_width = if self.last_dancing {
+            2.0 * self.size.0 as f32 + width
+        } else {
+            width
+        };
         let capture_left = self.position.0 + (width - capture_width) * 0.5;
         let scale = self.scale as f32;
-        let viewport = [capture_left * scale, self.position.1 * scale, capture_width * scale, height * scale];
+        let viewport = [
+            capture_left * scale,
+            self.position.1 * scale,
+            capture_width * scale,
+            height * scale,
+        ];
         let always_on_top = self.frame.as_ref().is_some_and(|frame| frame.always_on_top);
         let occlusion = if snap.surface_id().is_some() && !always_on_top {
             snap.surface_id().map_or_else(Vec::new, |window_id| {
-                super::panels::occlusion_rects(windows, window_id, self.output_origin, (self.size.0 as f32, self.size.1 as f32))
+                super::panels::occlusion_rects(
+                    windows,
+                    window_id,
+                    self.output_origin,
+                    (self.size.0 as f32, self.size.1 as f32),
+                )
             })
         } else {
             Vec::new()
@@ -952,12 +1079,18 @@ impl State {
             let settings = &session.character.settings.shared;
             if snap.surface_id().is_some() && settings.window_offset_enabled {
                 (settings.window_offset_z as f32 / self.renderer.vertical.max(0.01)).clamp(0.0, 1.0)
-            } else { 0.0 }
+            } else {
+                0.0
+            }
         });
         let hit_rects = if !self.accepts_pointer() || self.pointer.is_none() {
             Vec::new()
         } else if self.hit_area == DragHitArea::Silhouette {
-            self.silhouette.project((capture_left, self.position.1), (capture_width, height), self.size)
+            self.silhouette.project(
+                (capture_left, self.position.1),
+                (capture_width, height),
+                self.size,
+            )
         } else {
             let body_width = width * self.renderer.body_width_fraction;
             let padding = 0.1 * body_width;
@@ -965,7 +1098,9 @@ impl State {
             let top = visual_position.1 + height * (1.0 - self.renderer.floor_fraction);
             let right = left + body_width - 2.0 * padding;
             let bottom = top + height * (2.0 * self.renderer.floor_fraction - 1.0);
-            Rect::clipped([left, top, right, bottom], self.size).into_iter().collect()
+            Rect::clipped([left, top, right, bottom], self.size)
+                .into_iter()
+                .collect()
         };
         let changed = input_region_needs_refresh(&self.input, &hit_rects, false);
         let region = if changed {
@@ -991,14 +1126,19 @@ impl State {
             foreground_fraction,
             || {
                 submitted_at = Some(Instant::now());
-                let diagnostic_sample = self.diagnostics.as_ref().and_then(|live| {
-                    live.pending_presentation(|| Some(self.output_name.clone()))
-                });
-                if let (Some(presentation), Some(sample)) = (&self.diagnostic_presentation, diagnostic_sample) {
+                let diagnostic_sample = self
+                    .diagnostics
+                    .as_ref()
+                    .and_then(|live| live.pending_presentation(|| Some(self.output_name.clone())));
+                if let (Some(presentation), Some(sample)) =
+                    (&self.diagnostic_presentation, diagnostic_sample)
+                {
                     presentation.feedback(layer.wl_surface(), qh, sample);
                 }
                 if let Some(region) = region.as_ref() {
-                    layer.wl_surface().set_input_region(Some(region.wl_region()));
+                    layer
+                        .wl_surface()
+                        .set_input_region(Some(region.wl_region()));
                 }
                 layer.wl_surface().frame(qh, layer.wl_surface().clone());
             },
@@ -1012,11 +1152,19 @@ impl State {
                 && let Some(window_id) = snap.window.as_deref()
                 && let Some(cursor) = &mut self.cursor
             {
-                cursor.trace_window_submission(&window_snapshot, window_id, submitted_at, Duration::ZERO, Duration::ZERO);
+                cursor.trace_window_submission(
+                    &window_snapshot,
+                    window_id,
+                    submitted_at,
+                    Duration::ZERO,
+                    Duration::ZERO,
+                );
             }
             if self.diagnostics.is_some() {
                 use crate::diagnostics::OcclusionMode;
-                let mode = if self.window_hidden || self.frame.as_ref().is_some_and(|frame| !frame.enabled) {
+                let mode = if self.window_hidden
+                    || self.frame.as_ref().is_some_and(|frame| !frame.enabled)
+                {
                     OcclusionMode::Hidden
                 } else if occlusion.is_empty() {
                     OcclusionMode::Unmasked
@@ -1024,7 +1172,11 @@ impl State {
                     OcclusionMode::SurfaceMask
                 };
                 let mut mask = super::diagnostics::AppliedOcclusion::masking(
-                    mode, window_snapshot.revision, snap.surface_id(), self.output_origin, self.size,
+                    mode,
+                    window_snapshot.revision,
+                    snap.surface_id(),
+                    self.output_origin,
+                    self.size,
                 );
                 if !occlusion.is_empty() {
                     mask.foreground_fraction = Some(foreground_fraction);
@@ -1173,11 +1325,14 @@ impl State {
             .as_ref()
             .and_then(|f| f.avatar_scale)
             .unwrap_or(1.0);
-        let mode = self.managed.as_ref()
-            .map_or_else(Default::default, |session| session.character.settings.shared.scale_mode);
-        let avatar_scale = crate::app::rendering::avatar_frame_scale(
-            mode, multiplier, self.renderer.vertical,
-        );
+        let mode = self
+            .managed
+            .as_ref()
+            .map_or_else(Default::default, |session| {
+                session.character.settings.shared.scale_mode
+            });
+        let avatar_scale =
+            crate::app::rendering::avatar_frame_scale(mode, multiplier, self.renderer.vertical);
         let scale_changed = avatar_scale != self.avatar_scale;
         if scale_changed {
             self.walk.rescale(
@@ -1223,10 +1378,13 @@ impl State {
             if let Some(position) = session.character.canvas_position {
                 let x = position.x - self.output_origin.0 as f32;
                 let y = position.y - self.output_origin.1 as f32;
-                self.drop_offset = placement.put(&mut self.walk, (
-                    x.clamp(0.0, self.size.0 as f32) - width * 0.5,
-                    y.clamp(0.0, self.size.1 as f32) - (self.size.1 as f32 - floor),
-                ));
+                self.drop_offset = placement.put(
+                    &mut self.walk,
+                    (
+                        x.clamp(0.0, self.size.0 as f32) - width * 0.5,
+                        y.clamp(0.0, self.size.1 as f32) - (self.size.1 as f32 - floor),
+                    ),
+                );
             }
             self.placed = true;
         }
@@ -1247,29 +1405,55 @@ impl State {
         self.last_dancing = dancing;
         self.window_geometry_pending = false;
         let window_snapshot = self.cursor.as_ref().and_then(|cursor| cursor.windows());
-        let windows = window_snapshot.as_ref().map_or(&[][..], |snapshot| snapshot.windows.as_slice());
+        let windows = window_snapshot
+            .as_ref()
+            .map_or(&[][..], |snapshot| snapshot.windows.as_slice());
         let always_on_top = self.frame.as_ref().is_some_and(|frame| frame.always_on_top);
         if let Some(cursor) = &mut self.cursor {
             let _ = cursor.set_always_on_top(always_on_top);
         }
-        let hover_snap = self.drag.as_ref().filter(|drag| is_snap_button(drag.button))
+        let hover_snap = self
+            .drag
+            .as_ref()
+            .filter(|drag| is_snap_button(drag.button))
             .zip(self.pointer_position)
-            .and_then(|(_, (x, y))| super::panels::snap_target(
-                (x as f32 + self.output_origin.0 as f32, y as f32 + self.output_origin.1 as f32),
-                self.output_origin, &placement, windows,
-            ));
-        let saved_snap = self.managed.as_ref().and_then(|session| session.character.taskbar_placement.clone());
+            .and_then(|(_, (x, y))| {
+                super::panels::snap_target(
+                    (
+                        x as f32 + self.output_origin.0 as f32,
+                        y as f32 + self.output_origin.1 as f32,
+                    ),
+                    self.output_origin,
+                    &placement,
+                    windows,
+                )
+            });
+        let saved_snap = self
+            .managed
+            .as_ref()
+            .and_then(|session| session.character.taskbar_placement.clone());
         let snap = hover_snap.as_ref().or(saved_snap.as_ref());
-        let support = snap.and_then(|snap| super::panels::resolve(snap, windows, self.output_origin, width));
+        let support =
+            snap.and_then(|snap| super::panels::resolve(snap, windows, self.output_origin, width));
         let window_attached = snap.and_then(|snap| snap.surface_id()).is_some();
         let attached_window_id = snap.and_then(|snap| snap.window.clone());
         self.window_hidden = snap
             .and_then(|snap| snap.surface_id())
             .and_then(|id| windows.iter().find(|window| window.id == id))
-            .map_or_else(|| snap.is_some_and(|snap| snap.panel.is_some()), |window| !window.visible);
-        let support_edge = snap.is_some_and(|snap| snap.support_edge && !super::panels::is_floor(snap));
-        let snap_kind = support.and(snap).filter(|snap| !super::panels::is_floor(snap)).map(|snap| snap.window.clone());
-        if saved_snap.as_ref().is_some_and(|snap| snap.window.is_some()) && support.is_none()
+            .map_or_else(
+                || snap.is_some_and(|snap| snap.panel.is_some()),
+                |window| !window.visible,
+            );
+        let support_edge =
+            snap.is_some_and(|snap| snap.support_edge && !super::panels::is_floor(snap));
+        let snap_kind = support
+            .and(snap)
+            .filter(|snap| !super::panels::is_floor(snap))
+            .map(|snap| snap.window.clone());
+        if saved_snap
+            .as_ref()
+            .is_some_and(|snap| snap.window.is_some())
+            && support.is_none()
             && window_snapshot.is_some()
             && let Some(session) = &mut self.managed
         {
@@ -1284,7 +1468,9 @@ impl State {
                 .app
                 .world_mut()
                 .resource_mut::<crate::app::animation::Playback>();
-            playback.ragdoll.sample_pointer(self.drag.as_ref().map(|drag| drag.target), dt);
+            playback
+                .ragdoll
+                .sample_pointer(self.drag.as_ref().map(|drag| drag.target), dt);
             let input = MotionInput {
                 dt: if self.frames > 0 { dt } else { 0.0 },
                 animated: self.renderer.animated && !snapped,
@@ -1294,7 +1480,11 @@ impl State {
                 dancing,
                 has_frame: self.frame.is_some(),
                 managed_settings: self.managed.as_ref().map(|s| &s.character.settings),
-                locomotion: if snapped { None } else { self.frame.as_ref().and_then(|f| f.locomotion.as_ref()) },
+                locomotion: if snapped {
+                    None
+                } else {
+                    self.frame.as_ref().and_then(|f| f.locomotion.as_ref())
+                },
                 bounds,
                 legacy_span,
             };
@@ -1312,17 +1502,28 @@ impl State {
             self.renderer.locomotion(travel);
         }
         if let Some((x, y)) = support {
-            self.walk.reposition(x / pixels_per_meter, drag_bounds.0, drag_bounds.1);
-            let seat_height = self.renderer.app.world().resource::<crate::app::animation::Playback>().seat_height;
+            self.walk
+                .reposition(x / pixels_per_meter, drag_bounds.0, drag_bounds.1);
+            let seat_height = self
+                .renderer
+                .app
+                .world()
+                .resource::<crate::app::animation::Playback>()
+                .seat_height;
             let inset = if support_edge {
                 placement.support_offset(seat_height, pixels_per_meter)
             } else {
                 0.0
             };
-            self.drop_offset = if snap.is_some_and(super::panels::is_floor) { 0.0 } else { y - inset - floor };
+            self.drop_offset = if snap.is_some_and(super::panels::is_floor) {
+                0.0
+            } else {
+                y - inset - floor
+            };
         }
         self.position = (self.walk.x * pixels_per_meter, floor + self.drop_offset);
-        if (needs_placement || motion.drag_settled) && self.drag.is_none()
+        if (needs_placement || motion.drag_settled)
+            && self.drag.is_none()
             && let Some(session) = &self.managed
         {
             crate::app::management::report_canvas_position(
@@ -1333,14 +1534,17 @@ impl State {
             );
         }
 
-        let window_offset = self.managed.as_ref()
+        let window_offset = self
+            .managed
+            .as_ref()
             .map(|session| &session.character.settings.shared)
             .filter(|settings| settings.window_offset_enabled && window_attached)
             .map_or((0.0, 0.0), |settings| {
                 let scale = self.scale as f32;
                 (settings.window_offset_y as f32 * scale, 0.0)
             });
-        self.renderer.set_camera_window_offset(window_offset.0, window_offset.1);
+        self.renderer
+            .set_camera_window_offset(window_offset.0, window_offset.1);
         let scale = self.scale as f32;
         if let Some(enabled) = self.frame.as_ref().and_then(|frame| frame.foot_ik) {
             self.renderer
@@ -1364,10 +1568,17 @@ impl State {
             .is_some_and(|frame| frame.debug_skeleton);
         let frame_offset = self.frame.as_ref().map_or((0, 0), |f| (f.x, f.y));
         let simulated_pointer = if self.diagnostics.is_some() {
-            self.renderer.app.world().resource::<crate::app::animation::Playback>()
-                .diagnostic_pointer.as_ref().and_then(|layer| layer.get())
-                .map(|[x,y]| super::cursor::Point { x,y })
-        } else { None };
+            self.renderer
+                .app
+                .world()
+                .resource::<crate::app::animation::Playback>()
+                .diagnostic_pointer
+                .as_ref()
+                .and_then(|layer| layer.get())
+                .map(|[x, y]| super::cursor::Point { x, y })
+        } else {
+            None
+        };
         let point = normalized_look_point(
             simulated_pointer.or_else(|| self.cursor.as_ref().and_then(|c| c.point())),
             self.output_origin,
@@ -1387,15 +1598,31 @@ impl State {
             look.enabled = frame.mouse_tracking.unwrap_or(true) && !self.emote_owns_input;
             look.transition_seconds = frame.look_transition.unwrap_or(0.65);
         }
-        let emote_frame = active_dance.map(|dance| EmoteFrame::new(
-            dance, crate::app::emotes::compute_session_time(dance, crate::app::emotes::monotonic_now_ms()), false,
-        ));
-        let fov = emote_frame.as_ref().filter(|frame| !frame.sample.finished_return_idle && !frame.dance.preview_only)
+        let emote_frame = active_dance.map(|dance| {
+            EmoteFrame::new(
+                dance,
+                crate::app::emotes::compute_session_time(
+                    dance,
+                    crate::app::emotes::monotonic_now_ms(),
+                ),
+                false,
+            )
+        });
+        let fov = emote_frame
+            .as_ref()
+            .filter(|frame| !frame.sample.finished_return_idle && !frame.dance.preview_only)
             .and_then(|frame| {
                 let dance = frame.dance;
-                dance.camera_settings.unwrap_or_else(|| crate::management::EmoteCameraSettings::from_legacy(
-                    dance.camera_framing, dance.camera_fov_deg, dance.camera_scale,
-                )).fov_deg
+                dance
+                    .camera_settings
+                    .unwrap_or_else(|| {
+                        crate::management::EmoteCameraSettings::from_legacy(
+                            dance.camera_framing,
+                            dance.camera_fov_deg,
+                            dance.camera_scale,
+                        )
+                    })
+                    .fov_deg
             });
         if self.renderer.set_desktop_fov(fov) {
             self.silhouette = Silhouette::default();
@@ -1431,7 +1658,11 @@ impl State {
         // its position, vertical field of view and screen-space center. A
         // moving camera cannot be cancelled by shifting a flat image: joints
         // at different depths would move by different amounts.
-        let capture_width = if dancing { 2.0 * self.size.0 as f32 + width } else { width };
+        let capture_width = if dancing {
+            2.0 * self.size.0 as f32 + width
+        } else {
+            width
+        };
         let capture_left = self.position.0 + (width - capture_width) * 0.5;
         let viewport = [
             capture_left * scale,
@@ -1448,9 +1679,11 @@ impl State {
             if dance_changed {
                 self.silhouette = Silhouette::default();
             }
-            self.renderer.update_hit_capture(sample_silhouette, now, capture_width / width);
+            self.renderer
+                .update_hit_capture(sample_silhouette, now, capture_width / width);
         }
-        let measured_update = (self.diagnostics.is_some() || self.diagnostic_profile.is_some()).then(Instant::now);
+        let measured_update =
+            (self.diagnostics.is_some() || self.diagnostic_profile.is_some()).then(Instant::now);
         self.renderer.update(self.started.elapsed().as_secs_f32())?;
         if let Some(started) = measured_update {
             let elapsed = started.elapsed();
@@ -1461,7 +1694,10 @@ impl State {
                 live.updated(elapsed, window_snapshot.as_ref());
             }
         }
-        let dance_offset = self.renderer.app.world()
+        let dance_offset = self
+            .renderer
+            .app
+            .world()
             .resource::<crate::app::animation::Playback>()
             .dance_root_offset;
         let visual_position = (
@@ -1474,7 +1710,11 @@ impl State {
                 self.silhouette = Silhouette::default();
             } else if let Some(image) = image {
                 if std::env::var_os("DC_PMX_TRACE").is_some() {
-                    eprintln!("mask alpha={} pos={:?} dimensions={width}x{height}", image.pixels().map(|p| p[3]).max().unwrap_or(0), self.position);
+                    eprintln!(
+                        "mask alpha={} pos={:?} dimensions={width}x{height}",
+                        image.pixels().map(|p| p[3]).max().unwrap_or(0),
+                        self.position
+                    );
                 }
                 self.silhouette = Silhouette::from_image(&image);
             }
@@ -1518,7 +1758,10 @@ impl State {
         let visible = self.frame.as_ref().is_none_or(|f| f.enabled) && !self.window_hidden;
         let attached_win = if self.drag.is_none() && window_attached && visible {
             attached_window_id.as_deref().and_then(|id| {
-                windows.iter().find(|w| w.id == id).map(|w| (id.to_owned(), (w.x, w.y)))
+                windows
+                    .iter()
+                    .find(|w| w.id == id)
+                    .map(|w| (id.to_owned(), (w.x, w.y)))
             })
         } else {
             None
@@ -1546,13 +1789,27 @@ impl State {
             (&attached_win, &mut self.attached)
             && attached.configured
         {
-            let anchor = attached.sync_attachment(self.cursor.as_mut(), win_id, *win_origin, self.output_origin);
-            let acked = self.cursor.as_ref().map_or(0, |c| c.attached_ack(&attached.app_id));
+            let anchor = attached.sync_attachment(
+                self.cursor.as_mut(),
+                win_id,
+                *win_origin,
+                self.output_origin,
+            );
+            let acked = self
+                .cursor
+                .as_ref()
+                .map_or(0, |c| c.attached_ack(&attached.app_id));
             if attached.is_positioned(acked) {
                 use_attached = true;
                 let dx = win_origin.0 - anchor.0;
                 let dy = win_origin.1 - anchor.1;
-                ((dx, dy), (self.output_origin.0 + dx.round() as i32, self.output_origin.1 + dy.round() as i32))
+                (
+                    (dx, dy),
+                    (
+                        self.output_origin.0 + dx.round() as i32,
+                        self.output_origin.1 + dy.round() as i32,
+                    ),
+                )
             } else {
                 // Map a transparent frame so KWin adds the toplevel to windowList() and can ack placement.
                 attached.ensure_mapped(&self.compositor, self.renderer.source_view());
@@ -1562,7 +1819,11 @@ impl State {
         } else {
             if let Some(attached) = &mut self.attached {
                 if attached.active || attached.presented {
-                    attached.detach(self.cursor.as_mut(), &self.compositor, self.renderer.source_view());
+                    attached.detach(
+                        self.cursor.as_mut(),
+                        &self.compositor,
+                        self.renderer.source_view(),
+                    );
                 }
             }
             self.attached_layer_cleared = false;
@@ -1577,9 +1838,15 @@ impl State {
         // Free-roaming avatars and screen-bottom attachments stay above normal
         // windows. The pane mask applies only while following a window.
         let occlusion = if window_attached && !always_on_top {
-            snap.and_then(|snap| snap.surface_id()).map_or_else(Vec::new, |window_id| {
-                super::panels::occlusion_rects(windows, window_id, occlusion_origin, (self.size.0 as f32, self.size.1 as f32))
-            })
+            snap.and_then(|snap| snap.surface_id())
+                .map_or_else(Vec::new, |window_id| {
+                    super::panels::occlusion_rects(
+                        windows,
+                        window_id,
+                        occlusion_origin,
+                        (self.size.0 as f32, self.size.1 as f32),
+                    )
+                })
         } else {
             Vec::new()
         };
@@ -1587,20 +1854,34 @@ impl State {
             let settings = &session.character.settings.shared;
             if window_attached && settings.window_offset_enabled {
                 (settings.window_offset_z as f32 / self.renderer.vertical.max(0.01)).clamp(0.0, 1.0)
-            } else { 0.0 }
+            } else {
+                0.0
+            }
         });
         let raw_hit_rects = if self.drag.is_some() && accepts_pointer {
-            vec![Rect { x: 0, y: 0, width: self.size.0 as i32, height: self.size.1 as i32 }]
+            vec![Rect {
+                x: 0,
+                y: 0,
+                width: self.size.0 as i32,
+                height: self.size.1 as i32,
+            }]
         } else if !accepts_pointer || self.pointer.is_none() {
             Vec::new()
         } else if self.hit_area == DragHitArea::Silhouette {
-            self.silhouette
-                .project((capture_left - overlay_delta.0, self.position.1 - overlay_delta.1), (capture_width, height), self.size)
+            self.silhouette.project(
+                (
+                    capture_left - overlay_delta.0,
+                    self.position.1 - overlay_delta.1,
+                ),
+                (capture_width, height),
+                self.size,
+            )
         } else {
             let body_width = width * self.renderer.body_width_fraction;
             let padding = 0.1 * body_width;
             let left = visual_position.0 - overlay_delta.0 + (width - body_width) * 0.5 + padding;
-            let top = visual_position.1 - overlay_delta.1 + height * (1.0 - self.renderer.floor_fraction);
+            let top =
+                visual_position.1 - overlay_delta.1 + height * (1.0 - self.renderer.floor_fraction);
             let right = left + body_width - 2.0 * padding;
             let bottom = top + height * (2.0 * self.renderer.floor_fraction - 1.0);
             Rect::clipped([left, top, right, bottom], self.size)
@@ -1610,13 +1891,19 @@ impl State {
         // In perCharacter mode, present.wgsl discards occluded pixels behind the window.
         // Subtract those same regions from the Wayland input mask so titlebar/close buttons stay clickable.
         let hit_rects = if self.drag.is_none() && !occlusion.is_empty() {
-            subtract_occlusion_rects(raw_hit_rects, &occlusion, self.size, (self.position.1 - overlay_delta.1) + height * (1.0 - foreground_fraction))
+            subtract_occlusion_rects(
+                raw_hit_rects,
+                &occlusion,
+                self.size,
+                (self.position.1 - overlay_delta.1) + height * (1.0 - foreground_fraction),
+            )
         } else {
             raw_hit_rects
         };
         let surface_switched = use_attached != self.input_surface_is_attached;
-        let changed = input_region_needs_refresh(&self.input, &hit_rects, dance_changed || surface_switched)
-            || (use_attached && !self.attached_layer_cleared);
+        let changed =
+            input_region_needs_refresh(&self.input, &hit_rects, dance_changed || surface_switched)
+                || (use_attached && !self.attached_layer_cleared);
         self.input_surface_is_attached = use_attached;
         let region = if changed {
             let region = Region::new(&self.compositor)?;
@@ -1627,7 +1914,9 @@ impl State {
         } else {
             None
         };
-        let diagnostic_attachment = self.diagnostics.as_ref()
+        let diagnostic_attachment = self
+            .diagnostics
+            .as_ref()
             .and_then(|_| snap.and_then(|snap| snap.surface_id()).map(str::to_owned));
         let mut submitted_at = None;
         let drawn = if use_attached && let Some(attached) = &mut self.attached {
@@ -1643,7 +1932,9 @@ impl State {
                     let diagnostic_sample = self.diagnostics.as_ref().and_then(|live| {
                         live.pending_presentation(|| Some(self.output_name.clone()))
                     });
-                    if let (Some(presentation), Some(sample)) = (&self.diagnostic_presentation, diagnostic_sample) {
+                    if let (Some(presentation), Some(sample)) =
+                        (&self.diagnostic_presentation, diagnostic_sample)
+                    {
                         presentation.feedback(&target_surface, qh, sample);
                     }
                     if let Some(region) = region.as_ref() {
@@ -1678,7 +1969,9 @@ impl State {
                     let diagnostic_sample = self.diagnostics.as_ref().and_then(|live| {
                         live.pending_presentation(|| Some(self.output_name.clone()))
                     });
-                    if let (Some(presentation), Some(sample)) = (&self.diagnostic_presentation, diagnostic_sample) {
+                    if let (Some(presentation), Some(sample)) =
+                        (&self.diagnostic_presentation, diagnostic_sample)
+                    {
                         presentation.feedback(layer.wl_surface(), qh, sample);
                     }
                     if let Some(region) = region.as_ref() {
@@ -1701,11 +1994,19 @@ impl State {
                 && let Some(window_id) = attached_window_id.as_deref()
                 && let Some(cursor) = &mut self.cursor
             {
-                cursor.trace_window_submission(snapshot, window_id, submitted_at, Duration::ZERO, Duration::ZERO);
+                cursor.trace_window_submission(
+                    snapshot,
+                    window_id,
+                    submitted_at,
+                    Duration::ZERO,
+                    Duration::ZERO,
+                );
             }
             if self.diagnostics.is_some() {
                 use crate::diagnostics::OcclusionMode;
-                let mode = if self.window_hidden || self.frame.as_ref().is_some_and(|frame| !frame.enabled) {
+                let mode = if self.window_hidden
+                    || self.frame.as_ref().is_some_and(|frame| !frame.enabled)
+                {
                     OcclusionMode::Hidden
                 } else if occlusion.is_empty() {
                     OcclusionMode::Unmasked
@@ -1713,8 +2014,13 @@ impl State {
                     OcclusionMode::SurfaceMask
                 };
                 let mut mask = super::diagnostics::AppliedOcclusion::masking(
-                    mode, window_snapshot.as_ref().and_then(|snapshot| snapshot.revision),
-                    diagnostic_attachment.as_deref(), self.output_origin, self.size,
+                    mode,
+                    window_snapshot
+                        .as_ref()
+                        .and_then(|snapshot| snapshot.revision),
+                    diagnostic_attachment.as_deref(),
+                    self.output_origin,
+                    self.size,
                 );
                 if !occlusion.is_empty() {
                     mask.foreground_fraction = Some(foreground_fraction);
@@ -1851,12 +2157,18 @@ impl PointerHandler for State {
                     if let Some(session) = &mut self.managed
                         && session.character.taskbar_placement.take().is_some()
                     {
-                        let _ = crate::app::management::set_taskbar_placement(&session.character.id, None);
+                        let _ = crate::app::management::set_taskbar_placement(
+                            &session.character.id,
+                            None,
+                        );
                     }
                     self.pointer_position = Some(event.position);
                     self.walk.interrupt_for_drag();
                     self.drag = Some(Drag {
-                        grab_offset: (x - f64::from(self.position.0), y - f64::from(self.position.1)),
+                        grab_offset: (
+                            x - f64::from(self.position.0),
+                            y - f64::from(self.position.1),
+                        ),
                         target: self.position,
                         button,
                     });
@@ -1879,12 +2191,28 @@ impl PointerHandler for State {
                     let placement = self.placement();
                     self.drop_offset = placement.put(&mut self.walk, drag.target);
                     if is_snap_button(button) {
-                        let pointer = (x as f32 + self.output_origin.0 as f32, y as f32 + self.output_origin.1 as f32);
-                        let windows = self.cursor.as_ref().and_then(|cursor| cursor.windows()).map(|snapshot| snapshot.windows).unwrap_or_default();
-                        if let Some(snap) = super::panels::snap_target(pointer, self.output_origin, &placement, &windows)
-                            && !super::panels::is_floor(&snap)
+                        let pointer = (
+                            x as f32 + self.output_origin.0 as f32,
+                            y as f32 + self.output_origin.1 as f32,
+                        );
+                        let windows = self
+                            .cursor
+                            .as_ref()
+                            .and_then(|cursor| cursor.windows())
+                            .map(|snapshot| snapshot.windows)
+                            .unwrap_or_default();
+                        if let Some(snap) = super::panels::snap_target(
+                            pointer,
+                            self.output_origin,
+                            &placement,
+                            &windows,
+                        ) && !super::panels::is_floor(&snap)
                             && let Some(session) = &mut self.managed
-                            && crate::app::management::set_taskbar_placement(&session.character.id, Some(snap.clone())).is_ok()
+                            && crate::app::management::set_taskbar_placement(
+                                &session.character.id,
+                                Some(snap.clone()),
+                            )
+                            .is_ok()
                         {
                             session.character.taskbar_placement = Some(snap);
                         }
@@ -1932,7 +2260,8 @@ impl CompositorHandler for State {
     }
     fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {
         self.frame_ready = true;
-        if self.window_geometry_pending && self.follows_window()
+        if self.window_geometry_pending
+            && self.follows_window()
             && let Some(wake) = &self.window_geometry_wake
         {
             wake.ping();
@@ -1991,8 +2320,14 @@ impl WindowHandler for State {
             && attached.surface() == window.wl_surface()
         {
             let size = (
-                configure.new_size.0.map_or(self.size.0, std::num::NonZeroU32::get),
-                configure.new_size.1.map_or(self.size.1, std::num::NonZeroU32::get),
+                configure
+                    .new_size
+                    .0
+                    .map_or(self.size.0, std::num::NonZeroU32::get),
+                configure
+                    .new_size
+                    .1
+                    .map_or(self.size.1, std::num::NonZeroU32::get),
             );
             let _ = attached.on_configure(size, self.scale.max(1) as u32);
             self.frame_ready = true;
@@ -2060,14 +2395,24 @@ mod placement_tests {
 
     #[test]
     fn dance_stop_reapplies_the_existing_wayland_input_region() {
-        let hit_area = [Rect { x: 20, y: 30, width: 40, height: 50 }];
+        let hit_area = [Rect {
+            x: 20,
+            y: 30,
+            width: 40,
+            height: 50,
+        }];
         assert!(!input_region_needs_refresh(&hit_area, &hit_area, false));
         assert!(input_region_needs_refresh(&hit_area, &hit_area, true));
     }
 
     #[test]
     fn occluded_pixels_are_removed_from_input_rects_above_foreground_cut() {
-        let rects = vec![Rect { x: 100, y: 100, width: 100, height: 100 }];
+        let rects = vec![Rect {
+            x: 100,
+            y: 100,
+            width: 100,
+            height: 100,
+        }];
         // Window covers x=[100..200], y=[150..250] on a 1000x500 surface.
         let occlusion = [[0.1, 0.3, 0.1, 0.2]];
         // Cut at y=180 leaves the foreground band [180..200] clickable and removes [150..180].
@@ -2075,8 +2420,18 @@ mod placement_tests {
         assert_eq!(
             result,
             vec![
-                Rect { x: 100, y: 100, width: 100, height: 50 },
-                Rect { x: 100, y: 180, width: 100, height: 20 },
+                Rect {
+                    x: 100,
+                    y: 100,
+                    width: 100,
+                    height: 50
+                },
+                Rect {
+                    x: 100,
+                    y: 180,
+                    width: 100,
+                    height: 20
+                },
             ]
         );
     }
@@ -2148,11 +2503,14 @@ mod placement_tests {
     }
 }
 
-
 impl Dispatch<WpPresentation, ()> for State {
     fn event(
-        state: &mut Self, _: &WpPresentation, event: wp_presentation::Event, _: &(),
-        _: &Connection, _: &QueueHandle<Self>,
+        state: &mut Self,
+        _: &WpPresentation,
+        event: wp_presentation::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
     ) {
         if let wp_presentation::Event::ClockId { clk_id } = event {
             state.presentation_clock_id = Some(clk_id);
@@ -2162,19 +2520,35 @@ impl Dispatch<WpPresentation, ()> for State {
 
 impl Dispatch<WpPresentationFeedback, crate::diagnostics::Sample> for State {
     fn event(
-        state: &mut Self, _: &WpPresentationFeedback, event: wp_presentation_feedback::Event,
-        sample: &crate::diagnostics::Sample, _: &Connection, _: &QueueHandle<Self>,
+        state: &mut Self,
+        _: &WpPresentationFeedback,
+        event: wp_presentation_feedback::Event,
+        sample: &crate::diagnostics::Sample,
+        _: &Connection,
+        _: &QueueHandle<Self>,
     ) {
-        let Some(live) = &mut state.diagnostics else { return };
+        let Some(live) = &mut state.diagnostics else {
+            return;
+        };
         match event {
-            wp_presentation_feedback::Event::Presented { tv_sec_hi, tv_sec_lo, tv_nsec, .. } => {
-                let time = state.presentation_clock_id.map(|clock_id| crate::diagnostics::PresentationTime {
-                    clock_id, seconds: (u64::from(tv_sec_hi) << 32) | u64::from(tv_sec_lo),
-                    nanoseconds: tv_nsec,
+            wp_presentation_feedback::Event::Presented {
+                tv_sec_hi,
+                tv_sec_lo,
+                tv_nsec,
+                ..
+            } => {
+                let time = state.presentation_clock_id.map(|clock_id| {
+                    crate::diagnostics::PresentationTime {
+                        clock_id,
+                        seconds: (u64::from(tv_sec_hi) << 32) | u64::from(tv_sec_lo),
+                        nanoseconds: tv_nsec,
+                    }
                 });
                 live.presentation(sample.clone(), true, time);
             }
-            wp_presentation_feedback::Event::Discarded => live.presentation(sample.clone(), false, None),
+            wp_presentation_feedback::Event::Discarded => {
+                live.presentation(sample.clone(), false, None)
+            }
             _ => {}
         }
     }

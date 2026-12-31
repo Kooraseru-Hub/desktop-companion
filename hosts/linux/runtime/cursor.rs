@@ -51,8 +51,11 @@ pub(super) struct WindowSnapshot {
 
 impl WindowSnapshot {
     pub(super) fn timing(&self, origin: Instant) -> crate::diagnostics::WindowTiming {
-        let relative = |instant: Instant| instant.checked_duration_since(origin)
-            .map(|elapsed| elapsed.as_nanos().to_string());
+        let relative = |instant: Instant| {
+            instant
+                .checked_duration_since(origin)
+                .map(|elapsed| elapsed.as_nanos().to_string())
+        };
         crate::diagnostics::WindowTiming {
             compositor_published_unix_ms: self.updated_at,
             bridge_received_unix_ms: self.helper_received_at,
@@ -127,10 +130,17 @@ impl Cursor {
                                 });
                             if accepts_windows {
                                 if let Some(wake) = &wake
-                                    && current.windows.as_deref().zip(sample.windows.as_deref()).is_none_or(|(previous, next)| {
-                                        previous.len() != next.len()
-                                            || previous.iter().zip(next).any(|(a, b)| !a.same_desktop_state(b))
-                                    })
+                                    && current
+                                        .windows
+                                        .as_deref()
+                                        .zip(sample.windows.as_deref())
+                                        .is_none_or(|(previous, next)| {
+                                            previous.len() != next.len()
+                                                || previous
+                                                    .iter()
+                                                    .zip(next)
+                                                    .any(|(a, b)| !a.same_desktop_state(b))
+                                        })
                                 {
                                     wake.ping();
                                 }
@@ -142,7 +152,9 @@ impl Cursor {
                             }
                             *received_at = now;
                         } else {
-                            if let Some(wake) = &wake && sample.windows.is_some() {
+                            if let Some(wake) = &wake
+                                && sample.windows.is_some()
+                            {
                                 wake.ping();
                             }
                             *latest = Some((sample, now));
@@ -194,7 +206,15 @@ impl Cursor {
         offset_x: i32,
         offset_y: i32,
     ) -> Result<()> {
-        self.set_window_attachment_seq(active, app_id, target_id, target_class, offset_x, offset_y, 0)
+        self.set_window_attachment_seq(
+            active,
+            app_id,
+            target_id,
+            target_class,
+            offset_x,
+            offset_y,
+            0,
+        )
     }
 
     /// Configures or clears KWin-managed XDG toplevel attachment with an acknowledgement sequence.
@@ -291,9 +311,15 @@ impl Cursor {
             .unwrap_or_default()
             .as_millis()
             .saturating_sub(submitted_at.elapsed().as_millis());
-        let target_event_ms = snapshot.windows.iter().find(|window| window.id == window_id)
+        let target_event_ms = snapshot
+            .windows
+            .iter()
+            .find(|window| window.id == window_id)
             .and_then(|window| window.updated_at);
-        let target_helper_ms = snapshot.windows.iter().find(|window| window.id == window_id)
+        let target_helper_ms = snapshot
+            .windows
+            .iter()
+            .find(|window| window.id == window_id)
             .and_then(|window| window.received_at);
         eprintln!(
             "Window follow trace: window={window_id} revision={revision} event_unix_ms={event_ms} helper_unix_ms={helper_ms} submit_unix_ms={submitted_unix_ms} target_event_unix_ms={target_event_ms:?} target_helper_unix_ms={target_helper_ms:?} accept_to_consume_us={} consume_to_submit_us={} scene_update_us={} surface_acquire_us={} early_acquire={}",
@@ -343,9 +369,10 @@ mod tests {
 
     #[test]
     fn attached_ack_parses_app_id_and_seq() {
-        let sample: Sample =
-            serde_json::from_str(r#"{"attachedAck":{"appId":"desktop-companion-attached-42","seq":7}}"#)
-                .unwrap();
+        let sample: Sample = serde_json::from_str(
+            r#"{"attachedAck":{"appId":"desktop-companion-attached-42","seq":7}}"#,
+        )
+        .unwrap();
         let ack = sample.attached_ack.unwrap();
         assert_eq!(ack.app_id, "desktop-companion-attached-42");
         assert_eq!(ack.seq, 7);

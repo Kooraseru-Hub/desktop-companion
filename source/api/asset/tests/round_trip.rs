@@ -103,7 +103,7 @@ fn model() -> Model {
         }],
         textures: vec![Texture {
             format: ImageFormat::Png,
-            bytes: include_bytes!("../../../desktop/icons/icon.png").to_vec(),
+            bytes: include_bytes!("../../../../content/icons/icon.png").to_vec(),
             sampler: Sampler {
                 wrap_u: Wrap::ClampToEdge,
                 wrap_v: Wrap::Repeat,

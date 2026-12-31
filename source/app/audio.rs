@@ -98,7 +98,10 @@ impl AudioPlayer {
         let clamped_speed = speed.clamp(0.1, 4.0);
         let path_changed = self.loaded_path.as_deref() != Some(path);
         let looped_back = target_pos + 0.5 < self.last_position;
-        if path_changed || self.sink.is_none() || (looped_back && self.sink.as_ref().is_some_and(Sink::empty)) {
+        if path_changed
+            || self.sink.is_none()
+            || (looped_back && self.sink.as_ref().is_some_and(Sink::empty))
+        {
             self.stop();
             let Ok(file) = File::open(path) else {
                 return None;
@@ -135,7 +138,8 @@ impl AudioPlayer {
                 self.last_speed = clamped_speed;
             }
             let drift = sink.get_pos().as_secs_f64() - target_pos;
-            let cooldown_elapsed = now_ms.saturating_sub(self.last_reseek_ms) >= AUDIO_RESEEK_COOLDOWN_MS;
+            let cooldown_elapsed =
+                now_ms.saturating_sub(self.last_reseek_ms) >= AUDIO_RESEEK_COOLDOWN_MS;
             let needs_seek = seek_hint
                 || looped_back
                 || (playing && cooldown_elapsed && drift.abs() > AUDIO_DRIFT_THRESHOLD_SECONDS);
@@ -165,6 +169,13 @@ impl AudioPlayer {
         volume: f32,
         seek_hint: bool,
     ) {
-        let _ = self.sync_clock(path, playing, Some(position_seconds), volume, 1.0, seek_hint);
+        let _ = self.sync_clock(
+            path,
+            playing,
+            Some(position_seconds),
+            volume,
+            1.0,
+            seek_hint,
+        );
     }
 }

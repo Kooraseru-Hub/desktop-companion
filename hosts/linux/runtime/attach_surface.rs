@@ -65,7 +65,9 @@ impl AttachedSurface {
         window.set_max_size(Some((w, h)));
         // Start with an empty input region so the surface is click-through until populated.
         if let Ok(empty) = Region::new(compositor) {
-            window.wl_surface().set_input_region(Some(empty.wl_region()));
+            window
+                .wl_surface()
+                .set_input_region(Some(empty.wl_region()));
         }
         window.commit();
         let presenter = Presenter::from_app_xdg(app, connection, window.clone())?;
@@ -125,7 +127,9 @@ impl AttachedSurface {
                 0.0,
                 || {
                     if let Ok(empty) = Region::new(compositor) {
-                        self.window.wl_surface().set_input_region(Some(empty.wl_region()));
+                        self.window
+                            .wl_surface()
+                            .set_input_region(Some(empty.wl_region()));
                     }
                 },
             ),
@@ -156,7 +160,15 @@ impl AttachedSurface {
         {
             let next_seq = self.attachment_seq.wrapping_add(1);
             if cursor
-                .set_window_attachment_seq(true, &self.app_id, Some(window_id), None, offset_x, offset_y, next_seq)
+                .set_window_attachment_seq(
+                    true,
+                    &self.app_id,
+                    Some(window_id),
+                    None,
+                    offset_x,
+                    offset_y,
+                    next_seq,
+                )
                 .is_ok()
             {
                 self.attachment_seq = next_seq;
@@ -198,7 +210,9 @@ impl AttachedSurface {
                 0.0,
                 || {
                     if let Ok(empty) = Region::new(compositor) {
-                        self.window.wl_surface().set_input_region(Some(empty.wl_region()));
+                        self.window
+                            .wl_surface()
+                            .set_input_region(Some(empty.wl_region()));
                     }
                 },
             );
@@ -212,6 +226,9 @@ impl AttachedSurface {
     /// Delta between the target window's current position and its anchor origin.
     pub(super) fn window_delta(&self, current_window_origin: (f32, f32)) -> (f32, f32) {
         let anchor = self.anchor_window_origin.unwrap_or(current_window_origin);
-        (current_window_origin.0 - anchor.0, current_window_origin.1 - anchor.1)
+        (
+            current_window_origin.0 - anchor.0,
+            current_window_origin.1 - anchor.1,
+        )
     }
 }

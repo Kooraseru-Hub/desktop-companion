@@ -51,14 +51,20 @@ pub(crate) fn display_name(path: &Path) -> Option<String> {
 /// Discovers the built-in support poses used when a playlist has no saved choices.
 pub(crate) fn support_poses(sitting: bool) -> crate::management::Playlist {
     fn visit(root: &Path, sitting: bool, clips: &mut Vec<String>) {
-        let Ok(entries) = std::fs::read_dir(root) else { return; };
+        let Ok(entries) = std::fs::read_dir(root) else {
+            return;
+        };
         for entry in entries.flatten() {
             let path = entry.path();
-            let Ok(kind) = entry.file_type() else { continue; };
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
             if kind.is_dir() {
                 visit(&path, sitting, clips);
             } else if kind.is_file()
-                && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("vrma"))
+                && path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("vrma"))
                 && let Some(name) = path.file_stem().and_then(|stem| stem.to_str())
             {
                 let name = name.to_ascii_uppercase();
@@ -77,7 +83,11 @@ pub(crate) fn support_poses(sitting: bool) -> crate::management::Playlist {
         }
     }
     clips.sort();
-    crate::management::Playlist { weights: vec![1; clips.len()], clips, names: Vec::new() }
+    crate::management::Playlist {
+        weights: vec![1; clips.len()],
+        clips,
+        names: Vec::new(),
+    }
 }
 
 pub(crate) fn duration_seconds(path: &Path) -> Option<f32> {
@@ -86,12 +96,20 @@ pub(crate) fn duration_seconds(path: &Path) -> Option<f32> {
 
 /// An MMD body motion may have a facial motion beside it with this exact name.
 pub(crate) fn facial_companion(path: &Path) -> Option<PathBuf> {
-    if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("vmd")) { return None; }
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("vmd"))
+    {
+        return None;
+    }
     let name = path.file_name()?.to_str()?;
-    if name.to_ascii_lowercase().starts_with("facial_") { return None; }
+    if name.to_ascii_lowercase().starts_with("facial_") {
+        return None;
+    }
     let companion = path.with_file_name(format!("FACIAL_{name}"));
     let metadata = std::fs::metadata(&companion).ok()?;
-    (metadata.is_file() && metadata.len() <= crate::app::animation::canonical::MAX_FILE).then_some(companion)
+    (metadata.is_file() && metadata.len() <= crate::app::animation::canonical::MAX_FILE)
+        .then_some(companion)
 }
 
 pub(crate) fn audio_path(path: &Path) -> Option<PathBuf> {
@@ -116,8 +134,8 @@ pub(crate) fn set_audio(motion_source: &Path, audio_source: Option<&Path>) -> Re
         .parent()
         .context("Missing motion library folder")?;
     let manifest_file = folder.join("manifest.json");
-    let mut manifest = manifest_for_source(motion_source)
-        .context("Animation manifest is missing or invalid")?;
+    let mut manifest =
+        manifest_for_source(motion_source).context("Animation manifest is missing or invalid")?;
     if let Some(old) = manifest.audio.take() {
         let old_path = folder.join(&old);
         if old_path.is_file() {
@@ -158,8 +176,7 @@ fn find_sibling_audio(motion_source: &Path) -> Option<PathBuf> {
                             "wav" | "mp3" | "ogg" | "flac"
                         )
                     })
-                && std::fs::metadata(path)
-                    .is_ok_and(|meta| meta.len() <= 128 * 1024 * 1024)
+                && std::fs::metadata(path).is_ok_and(|meta| meta.len() <= 128 * 1024 * 1024)
         })
         .collect();
     candidates.sort();
@@ -355,12 +372,10 @@ pub(crate) fn decode(path: &Path, bytes: &[u8]) -> Result<Clip> {
         Some("unitypackage") => bail!(
             "Unity package import is not implemented: archive assets, GUID links and avatar dependencies must be resolved before evaluating clips"
         ),
-        Some("vpd") => bail!(
-            "MMD pose (.vpd) import is not implemented yet; .vmd motion files are supported"
-        ),
-        _ => bail!(
-            "unsupported animation format; currently playable: .vrma, .vmd"
-        ),
+        Some("vpd") => {
+            bail!("MMD pose (.vpd) import is not implemented yet; .vmd motion files are supported")
+        }
+        _ => bail!("unsupported animation format; currently playable: .vrma, .vmd"),
     }
 }
 
@@ -686,7 +701,8 @@ mod tests {
 
     #[test]
     fn vmd_import_copies_its_explicitly_named_facial_companion() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("companion-facial-import-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("companion-facial-import-{}", std::process::id()));
         std::fs::create_dir_all(&root)?;
         let source = root.join("dance.vmd");
         let facial = root.join("FACIAL_dance.vmd");
@@ -706,7 +722,8 @@ mod tests {
             let library = root.join("library");
             import_at(&library, &source, "dance")?;
             let imported = resolve_at(&library, Path::new("dance"))?;
-            let copied = facial_companion(&imported).context("missing imported facial companion")?;
+            let copied =
+                facial_companion(&imported).context("missing imported facial companion")?;
             assert_eq!(std::fs::read(copied)?, bytes);
             Ok(())
         })();

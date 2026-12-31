@@ -189,7 +189,11 @@ pub fn inspect(path: &Path) -> Result<Model> {
         let vrm: Vrm0 =
             serde_json::from_value(extension.clone()).context("invalid VRM 0 humanoid metadata")?;
         for bone in &vrm.humanoid.human_bones {
-            ensure!(bone.node < world.len(), "invalid humanoid bone node index for {}", bone.bone);
+            ensure!(
+                bone.node < world.len(),
+                "invalid humanoid bone node index for {}",
+                bone.bone
+            );
         }
         eprintln!(
             "Model: VRM {}, {primitives} primitives, {} materials, bounds {min:?}..{max:?}; using authored rest pose",

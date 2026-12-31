@@ -10,7 +10,7 @@ use crate::management::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
-    use std::{
+use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::Path,
     sync::{Arc, Mutex, OnceLock},
@@ -98,12 +98,14 @@ pub(crate) struct VmdCameraSample {
 
 impl VmdCameraSample {
     pub(crate) fn effective_fov(self) -> f32 {
-        self.fov_deg.unwrap_or(crate::management::EMOTE_CAMERA_DEFAULT_FOV_DEG)
+        self.fov_deg
+            .unwrap_or(crate::management::EMOTE_CAMERA_DEFAULT_FOV_DEG)
     }
 
     pub(crate) fn orthographic_view_height(self) -> f32 {
         const DEFAULT_HEIGHT_METERS: f32 = 4.32;
-        self.distance_m.map(f32::abs)
+        self.distance_m
+            .map(f32::abs)
             .filter(|distance| distance.is_finite() && *distance > 0.0)
             .map_or(DEFAULT_HEIGHT_METERS, |distance| {
                 2.0 * distance * (self.effective_fov().to_radians() * 0.5).tan()
@@ -165,7 +167,9 @@ impl VmdCameraTrack {
         let bone_cnt = read_u32(50)? as usize;
         let bone_end = 54usize.checked_add(bone_cnt.checked_mul(111)?)?;
         let morph_cnt = read_u32(bone_end)? as usize;
-        let cam_off = bone_end.checked_add(4)?.checked_add(morph_cnt.checked_mul(23)?)?;
+        let cam_off = bone_end
+            .checked_add(4)?
+            .checked_add(morph_cnt.checked_mul(23)?)?;
 
         let mut keyframes = Vec::new();
         if let Some(cam_cnt) = read_u32(cam_off)
@@ -232,11 +236,7 @@ impl VmdCameraTrack {
                 keyframes.push(VmdCameraKeyframe {
                     frame,
                     // Convert MMD left-handed (+Z into screen) to Bevy right-handed (+Z out of screen).
-                    position_m: [
-                        px * MMD_TO_METERS,
-                        py * MMD_TO_METERS,
-                        -pz * MMD_TO_METERS,
-                    ],
+                    position_m: [px * MMD_TO_METERS, py * MMD_TO_METERS, -pz * MMD_TO_METERS],
                     target_m: None,
                     distance_m: None,
                     // Reflect the bone rotation across Z, like the model's bones.
@@ -263,33 +263,52 @@ impl VmdCameraTrack {
         use bevy::math::{Quat, Vec3};
         let rate = |a: &VmdCameraKeyframe, b: &VmdCameraKeyframe| {
             let span = b.frame.saturating_sub(a.frame).max(1) as f32;
-            let point = |key: &VmdCameraKeyframe| Vec3::from(key.target_m.unwrap_or(key.position_m));
-            let movement = point(a).distance(point(b)) + (a.distance_m.unwrap_or(0.0) - b.distance_m.unwrap_or(0.0)).abs();
-            let turn = Quat::from_array(a.rotation).normalize()
-                .angle_between(Quat::from_array(b.rotation).normalize()).abs();
+            let point =
+                |key: &VmdCameraKeyframe| Vec3::from(key.target_m.unwrap_or(key.position_m));
+            let movement = point(a).distance(point(b))
+                + (a.distance_m.unwrap_or(0.0) - b.distance_m.unwrap_or(0.0)).abs();
+            let turn = Quat::from_array(a.rotation)
+                .normalize()
+                .angle_between(Quat::from_array(b.rotation).normalize())
+                .abs();
             let lens = (a.fov_deg.unwrap_or(35.0) - b.fov_deg.unwrap_or(35.0)).abs();
             (movement * 2.0 + turn * 3.0 + lens / 10.0) / span
         };
-        self.keyframes.windows(2).enumerate().filter_map(|(index, pair)| {
-            let [a, b] = [&pair[0], &pair[1]];
-            let speed = rate(a, b);
-            let neighbors = self.keyframes[index.saturating_sub(3)..(index + 5).min(self.keyframes.len())]
-                .windows(2).filter(|pair| pair[1].frame != b.frame)
-                .map(|pair| rate(&pair[0], &pair[1])).collect::<Vec<_>>();
-            let surrounding = crate::app::root_motion::median(neighbors);
-            let abrupt = b.frame == a.frame + 1 && speed >= 0.8 && speed >= surrounding * 3.0;
-            (abrupt || a.perspective.zip(b.perspective).is_some_and(|(a, b)| a != b)).then_some(b.frame)
-        }).collect()
+        self.keyframes
+            .windows(2)
+            .enumerate()
+            .filter_map(|(index, pair)| {
+                let [a, b] = [&pair[0], &pair[1]];
+                let speed = rate(a, b);
+                let neighbors = self.keyframes
+                    [index.saturating_sub(3)..(index + 5).min(self.keyframes.len())]
+                    .windows(2)
+                    .filter(|pair| pair[1].frame != b.frame)
+                    .map(|pair| rate(&pair[0], &pair[1]))
+                    .collect::<Vec<_>>();
+                let surrounding = crate::app::root_motion::median(neighbors);
+                let abrupt = b.frame == a.frame + 1 && speed >= 0.8 && speed >= surrounding * 3.0;
+                (abrupt
+                    || a.perspective
+                        .zip(b.perspective)
+                        .is_some_and(|(a, b)| a != b))
+                .then_some(b.frame)
+            })
+            .collect()
     }
 
     pub(crate) fn editor_sample(&self, time_seconds: f64) -> serde_json::Value {
         let time = time_seconds.max(0.0);
         let sample = self.sample(time);
         let frame = time * 30.0;
-        let nearest_fov = self.keyframes.iter()
+        let nearest_fov = self
+            .keyframes
+            .iter()
             .filter(|key| key.fov_deg.is_some())
             .min_by(|a, b| {
-                (f64::from(a.frame) - frame).abs().total_cmp(&(f64::from(b.frame) - frame).abs())
+                (f64::from(a.frame) - frame)
+                    .abs()
+                    .total_cmp(&(f64::from(b.frame) - frame).abs())
             })
             .and_then(|key| key.fov_deg);
         serde_json::json!({
@@ -336,24 +355,32 @@ impl VmdCameraTrack {
         let b = &self.keyframes[idx];
         let span = b.frame.saturating_sub(a.frame) as f32;
         let linear_t = if span <= 1.0 {
-            if target_frame >= b.frame as f32 { 1.0 } else { 0.0 }
+            if target_frame >= b.frame as f32 {
+                1.0
+            } else {
+                0.0
+            }
         } else {
             ((target_frame - a.frame as f32) / span).clamp(0.0, 1.0)
         };
         let bezier_t = |curve: [u8; 4]| {
             let [x1, y1, x2, y2] = curve.map(|v| (v as f32 / 127.0).clamp(0.0, 1.0));
             let cubic = |p1: f32, p2: f32, t: f32| {
-                3.0 * (1.0 - t).powi(2) * t * p1
-                    + 3.0 * (1.0 - t) * t.powi(2) * p2
-                    + t.powi(3)
+                3.0 * (1.0 - t).powi(2) * t * p1 + 3.0 * (1.0 - t) * t.powi(2) * p2 + t.powi(3)
             };
             let mut lo = 0.0;
             let mut hi = 1.0;
             let mut u = linear_t;
             for _ in 0..12 {
                 let x = cubic(x1, x2, u);
-                if (x - linear_t).abs() < 1e-5 { break; }
-                if x < linear_t { lo = u; } else { hi = u; }
+                if (x - linear_t).abs() < 1e-5 {
+                    break;
+                }
+                if x < linear_t {
+                    lo = u;
+                } else {
+                    hi = u;
+                }
                 u = (lo + hi) * 0.5;
             }
             cubic(y1, y2, u)
@@ -412,13 +439,20 @@ impl VmdCameraTrack {
             distance_m,
             rotation,
             fov_deg,
-            perspective: if linear_t < 1.0 { a.perspective } else { b.perspective },
+            perspective: if linear_t < 1.0 {
+                a.perspective
+            } else {
+                b.perspective
+            },
         }
     }
 }
 
 pub(crate) fn load_camera_track_cached(path: &str) -> Option<Arc<VmdCameraTrack>> {
-    type Entry = (Option<crate::app::root_motion::FileRevision>, Option<Arc<VmdCameraTrack>>);
+    type Entry = (
+        Option<crate::app::root_motion::FileRevision>,
+        Option<Arc<VmdCameraTrack>>,
+    );
     static CACHE: OnceLock<Mutex<HashMap<String, Entry>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let revision = crate::app::root_motion::file_revision(Path::new(path));
@@ -479,7 +513,11 @@ pub(crate) fn is_camera_only_pmx(path: &Path) -> bool {
 /// Scans a folder (e.g. `Umapyoi Legend/motion/`) and builds an `EmoteDefinition`
 /// automatically pairing performer motions, audio, camera motion, and camera rig.
 pub(crate) fn import_folder(directory: &Path) -> Result<EmoteDefinition> {
-    ensure!(directory.is_dir(), "Not a directory: {}", directory.display());
+    ensure!(
+        directory.is_dir(),
+        "Not a directory: {}",
+        directory.display()
+    );
     let mut entries: Vec<_> = std::fs::read_dir(directory)
         .with_context(|| format!("Reading directory {}", directory.display()))?
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -574,7 +612,12 @@ pub(crate) fn import_folder(directory: &Path) -> Result<EmoteDefinition> {
                 yaw_degrees: 0.0,
             })
             .collect();
-        (MotionMode::Individual, None, PerformerMode::FixedSlots, slots)
+        (
+            MotionMode::Individual,
+            None,
+            PerformerMode::FixedSlots,
+            slots,
+        )
     };
 
     let camera_enabled = camera_motion_path.is_some() || camera_rig_path.is_some();
@@ -793,7 +836,8 @@ pub(crate) fn compute_performance_duration(
 }
 
 pub(crate) fn is_vmd_path(path: &Path) -> bool {
-    path.extension().and_then(|extension| extension.to_str())
+    path.extension()
+        .and_then(|extension| extension.to_str())
         .is_some_and(|extension| extension.eq_ignore_ascii_case("vmd"))
 }
 
@@ -827,17 +871,17 @@ pub(crate) fn extract_vmd_center_position(path: &Path) -> Option<[f32; 3]> {
             break;
         }
         let name_bytes = &data[off..off + 15];
-        let trimmed = name_bytes
-            .split(|&b| b == 0)
-            .next()
-            .unwrap_or(&[]);
+        let trimmed = name_bytes.split(|&b| b == 0).next().unwrap_or(&[]);
         if trimmed == CENTER_SJIS {
             let frame = read_u32(off + 15)?;
             let px = read_f32(off + 19)?;
             let py = read_f32(off + 23)?;
             let pz = read_f32(off + 27)?;
             if best.is_none_or(|(bf, _)| frame < bf) {
-                best = Some((frame, [px * MMD_TO_METERS, py * MMD_TO_METERS, -pz * MMD_TO_METERS]));
+                best = Some((
+                    frame,
+                    [px * MMD_TO_METERS, py * MMD_TO_METERS, -pz * MMD_TO_METERS],
+                ));
                 if frame == 0 {
                     break;
                 }
@@ -1043,12 +1087,24 @@ pub(crate) fn refresh_formation(
         let paths: Vec<_> = performers.iter().map(|p| p.motion_path.as_str()).collect();
         compute_authored_offsets(&paths)
     } else {
-        let count = if fixed { performers.len().max(emote.slots.len()) } else { performers.len() };
-        compute_formation(emote.formation, count, emote.spacing_percent, scale, &emote.slots)
+        let count = if fixed {
+            performers.len().max(emote.slots.len())
+        } else {
+            performers.len()
+        };
+        compute_formation(
+            emote.formation,
+            count,
+            emote.spacing_percent,
+            scale,
+            &emote.slots,
+        )
     };
     for (index, performer) in performers.iter_mut().enumerate() {
         let slot_index = if fixed && !authored {
-            performer.slot_id.as_deref()
+            performer
+                .slot_id
+                .as_deref()
                 .and_then(|id| emote.slots.iter().position(|slot| slot.id == id))
                 .unwrap_or(index)
         } else {
@@ -1070,7 +1126,10 @@ pub(crate) fn assign_performers(
     slot_assignments: &BTreeMap<String, String>,
     average_scale: f32,
 ) -> Result<Vec<ActivePerformer>> {
-    ensure!(!character_ids.is_empty(), "No characters selected for performance");
+    ensure!(
+        !character_ids.is_empty(),
+        "No characters selected for performance"
+    );
 
     let shared_motion = emote.shared_motion_path.as_deref().unwrap_or("");
     let mut performers = Vec::with_capacity(character_ids.len());
@@ -1128,9 +1187,7 @@ pub(crate) fn assign_performers(
                 let slot_index = slot_assignments
                     .get(char_id)
                     .and_then(|wanted| emote.slots.iter().position(|s| &s.id == wanted))
-                    .or_else(|| {
-                        (0..emote.slots.len()).find(|idx| !used_slots.contains(idx))
-                    });
+                    .or_else(|| (0..emote.slots.len()).find(|idx| !used_slots.contains(idx)));
                 let Some(idx) = slot_index else {
                     // Extra characters fall back to shared motion in formation order.
                     if shared_motion.is_empty() {
@@ -1243,11 +1300,17 @@ pub(crate) fn new_id() -> String {
 }
 
 pub(crate) fn load_library(store: &Store) -> Result<EmoteLibrary> {
-    let mut library = store.get::<EmoteLibrary>(EMOTE_LIBRARY)?.unwrap_or_default();
+    let mut library = store
+        .get::<EmoteLibrary>(EMOTE_LIBRARY)?
+        .unwrap_or_default();
     for emote in &mut library.emotes {
-        emote.camera_settings.get_or_insert_with(|| crate::management::EmoteCameraSettings::from_legacy(
-            emote.camera_framing, emote.camera_fov_deg, emote.camera_scale,
-        ));
+        emote.camera_settings.get_or_insert_with(|| {
+            crate::management::EmoteCameraSettings::from_legacy(
+                emote.camera_framing,
+                emote.camera_fov_deg,
+                emote.camera_scale,
+            )
+        });
     }
     Ok(library)
 }
@@ -1260,10 +1323,12 @@ pub(crate) fn save_library(store: &Store, library: &EmoteLibrary) -> Result<()> 
 pub(crate) fn load_sessions(store: &Store) -> Result<Vec<DancePlayback>> {
     if let Some(mut sessions) = store.get::<Vec<DancePlayback>>(EMOTE_SESSIONS)? {
         let now = monotonic_now_ms();
-        sessions.retain(|session| !session.character_id.is_empty()
-            || !session.performers.is_empty()
-            || !session.assignments.is_empty()
-            || !compute_session_time(session, now).finished_return_idle);
+        sessions.retain(|session| {
+            !session.character_id.is_empty()
+                || !session.performers.is_empty()
+                || !session.assignments.is_empty()
+                || !compute_session_time(session, now).finished_return_idle
+        });
         return Ok(sessions);
     }
     // Compatibility fallback if only the legacy single-session key exists.
@@ -1302,9 +1367,14 @@ pub(crate) fn detach_character_from_sessions(
     let now_mono = monotonic_now_ms();
     sessions.retain_mut(|session| {
         let before = session.performers.len();
-        session.performers.retain(|p| p.character_id != character_id);
+        session
+            .performers
+            .retain(|p| p.character_id != character_id);
         let removed_assign = session.assignments.remove(character_id).is_some();
-        if session.performers.len() == before && !removed_assign && session.character_id != character_id {
+        if session.performers.len() == before
+            && !removed_assign
+            && session.character_id != character_id
+        {
             return true;
         }
         changed = true;
@@ -1318,7 +1388,11 @@ pub(crate) fn detach_character_from_sessions(
         };
         if session.character_id == character_id {
             session.character_id = next_owner.clone();
-            if let Some(p) = session.performers.iter().find(|p| p.character_id == next_owner) {
+            if let Some(p) = session
+                .performers
+                .iter()
+                .find(|p| p.character_id == next_owner)
+            {
                 session.clip = p.motion_path.clone();
             }
         }
@@ -1387,11 +1461,7 @@ pub(crate) fn migrate_legacy_dances(
             let Some(obj) = entry.as_object() else {
                 continue;
             };
-            let raw_id = obj
-                .get("id")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim();
+            let raw_id = obj.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
             let stable_id = if raw_id.is_empty() {
                 new_id()
             } else {
@@ -1448,7 +1518,12 @@ pub(crate) fn migrate_legacy_dances(
                         yaw_degrees: 0.0,
                     })
                     .collect();
-                (MotionMode::Individual, None, PerformerMode::FixedSlots, slots)
+                (
+                    MotionMode::Individual,
+                    None,
+                    PerformerMode::FixedSlots,
+                    slots,
+                )
             };
 
             lib.emotes.push(EmoteDefinition {
@@ -1619,21 +1694,49 @@ mod tests {
     fn timing_offset_and_track_loop_are_independent_of_performance_loop() {
         // Delayed performer before start: HoldFirstPose vs StayIdle
         assert_eq!(
-            evaluate_track_time(0.2, 4.0, 500, false, EndBehavior::ReturnToIdle, PreStartBehavior::HoldFirstPose),
+            evaluate_track_time(
+                0.2,
+                4.0,
+                500,
+                false,
+                EndBehavior::ReturnToIdle,
+                PreStartBehavior::HoldFirstPose
+            ),
             TrackSample::Sample(0.0)
         );
         assert_eq!(
-            evaluate_track_time(0.2, 4.0, 500, false, EndBehavior::ReturnToIdle, PreStartBehavior::StayIdle),
+            evaluate_track_time(
+                0.2,
+                4.0,
+                500,
+                false,
+                EndBehavior::ReturnToIdle,
+                PreStartBehavior::StayIdle
+            ),
             TrackSample::StayIdle
         );
         // Motion loops independently while session is at t=9.0s
         assert_eq!(
-            evaluate_track_time(9.0, 4.0, 0, true, EndBehavior::ReturnToIdle, PreStartBehavior::HoldFirstPose),
+            evaluate_track_time(
+                9.0,
+                4.0,
+                0,
+                true,
+                EndBehavior::ReturnToIdle,
+                PreStartBehavior::HoldFirstPose
+            ),
             TrackSample::Sample(1.0)
         );
         // Negative offset starts ahead into the motion
         assert_eq!(
-            evaluate_track_time(0.5, 4.0, -500, false, EndBehavior::ReturnToIdle, PreStartBehavior::HoldFirstPose),
+            evaluate_track_time(
+                0.5,
+                4.0,
+                -500,
+                false,
+                EndBehavior::ReturnToIdle,
+                PreStartBehavior::HoldFirstPose
+            ),
             TrackSample::Sample(1.0)
         );
     }
@@ -1698,7 +1801,7 @@ mod tests {
             lock_x: true,
             lock_y: false,
             lock_z: true,
-                ..Default::default()
+            ..Default::default()
         };
         let lib1 = migrate_legacy_dances(&mut store, &legacy, &locks)?;
         assert_eq!(lib1.emotes.len(), 1);
@@ -1724,7 +1827,10 @@ mod tests {
         let imported = import_manifest(&json)?;
         assert_ne!(imported.id, "orig-id");
         assert_eq!(imported.name, "Wave");
-        assert_eq!(imported.shared_motion_path.as_deref(), Some("/tmp/wave.vrma"));
+        assert_eq!(
+            imported.shared_motion_path.as_deref(),
+            Some("/tmp/wave.vrma")
+        );
         Ok(())
     }
 
@@ -1794,10 +1900,28 @@ mod tests {
         assert_eq!(emote.motion_mode, MotionMode::Individual);
         assert_eq!(emote.performer_mode, PerformerMode::FixedSlots);
         assert_eq!(emote.slots.len(), 2);
-        assert!(emote.audio_path.as_deref().unwrap_or("").ends_with("wav.wav"));
+        assert!(
+            emote
+                .audio_path
+                .as_deref()
+                .unwrap_or("")
+                .ends_with("wav.wav")
+        );
         assert!(emote.camera_enabled);
-        assert!(emote.camera_motion_path.as_deref().unwrap_or("").ends_with("LiveCamera_POS.vmd"));
-        assert!(emote.camera_rig_path.as_deref().unwrap_or("").ends_with("camera.pmx"));
+        assert!(
+            emote
+                .camera_motion_path
+                .as_deref()
+                .unwrap_or("")
+                .ends_with("LiveCamera_POS.vmd")
+        );
+        assert!(
+            emote
+                .camera_rig_path
+                .as_deref()
+                .unwrap_or("")
+                .ends_with("camera.pmx")
+        );
         Ok(())
     }
 
@@ -1844,7 +1968,8 @@ mod tests {
         assert!(actual.angle_between(expected) < 1e-4);
 
         // Validate real Umapyoi Legend LiveCamera_POS.vmd if present on disk.
-        let real = Path::new("/home/kooraseru/Downloads/MMD/Umapyoi Legend/motion/LiveCamera_POS.vmd");
+        let real =
+            Path::new("/home/kooraseru/Downloads/MMD/Umapyoi Legend/motion/LiveCamera_POS.vmd");
         if let Some(real_track) = VmdCameraTrack::from_file(real) {
             let s0 = real_track.sample(0.0);
             assert!(s0.position_m.iter().all(|v| v.is_finite()));
@@ -1859,8 +1984,13 @@ mod tests {
                 assert!(s.position_m.iter().all(|v| v.is_finite()));
                 eprintln!(
                     "real cam t={t:4.1}s: pos=({:6.2}, {:5.2}, {:6.2}) q=({:.3},{:.3},{:.3},{:.3})",
-                    s.position_m[0], s.position_m[1], s.position_m[2],
-                    s.rotation[0], s.rotation[1], s.rotation[2], s.rotation[3]
+                    s.position_m[0],
+                    s.position_m[1],
+                    s.position_m[2],
+                    s.rotation[0],
+                    s.rotation[1],
+                    s.rotation[2],
+                    s.rotation[3]
                 );
             }
         }
@@ -1882,8 +2012,7 @@ mod tests {
                 rec[8 + i * 4..12 + i * 4].copy_from_slice(&value.to_le_bytes());
             }
             for channel in 0..6 {
-                rec[32 + channel * 4..36 + channel * 4]
-                    .copy_from_slice(&[0, 0, 127, 127]); // linear Bezier
+                rec[32 + channel * 4..36 + channel * 4].copy_from_slice(&[0, 0, 127, 127]); // linear Bezier
             }
             rec[56..60].copy_from_slice(&fov.to_le_bytes());
             out.extend_from_slice(&rec);

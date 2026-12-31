@@ -552,8 +552,14 @@ impl MappingTable {
     pub fn from_json_str(json: &str) -> Result<Self> {
         let raw: RawMappingTable =
             serde_json::from_str(json).context("parsing joint mapping table JSON")?;
-        ensure!(!raw.format.trim().is_empty(), "mapping table format cannot be empty");
-        ensure!(!raw.version.trim().is_empty(), "mapping table version cannot be empty");
+        ensure!(
+            !raw.format.trim().is_empty(),
+            "mapping table format cannot be empty"
+        );
+        ensure!(
+            !raw.version.trim().is_empty(),
+            "mapping table version cannot be empty"
+        );
 
         let mut aliases = AliasRegistry::new();
         for (alias, target) in &raw.aliases {
@@ -669,7 +675,10 @@ mod tests {
         assert!(reg.insert("Pelvis", "Hips").is_err());
 
         reg.insert("MyHip", "Pelvis").unwrap();
-        assert_eq!(reg.resolve("MyHip").unwrap(), JointId::Canonical(CanonicalJoint::Hips));
+        assert_eq!(
+            reg.resolve("MyHip").unwrap(),
+            JointId::Canonical(CanonicalJoint::Hips)
+        );
         assert!(reg.insert("MyHip", "Root").is_err());
 
         reg.insert("AliasA", "AliasB").unwrap();

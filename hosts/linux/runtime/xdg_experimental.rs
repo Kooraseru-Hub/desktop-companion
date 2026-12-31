@@ -19,8 +19,8 @@ use calloop::{
 use calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, Region},
-    delegate_compositor, delegate_output, delegate_registry, delegate_shm,
-    delegate_xdg_shell, delegate_xdg_window,
+    delegate_compositor, delegate_output, delegate_registry, delegate_shm, delegate_xdg_shell,
+    delegate_xdg_window,
     output::{OutputHandler, OutputState},
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
@@ -157,8 +157,8 @@ pub(crate) fn run(options: Options) -> Result<()> {
         .and_then(|first| motions::load(std::path::Path::new(first)).ok())
         .map(Arc::new);
 
-    let connection = Connection::connect_to_env()
-        .context("connect to Wayland; a live session is required")?;
+    let connection =
+        Connection::connect_to_env().context("connect to Wayland; a live session is required")?;
     let (globals, queue) = registry_queue_init::<ExperimentalState>(&connection)?;
     let qh = queue.handle();
     let signals = Signals::new(&[Signal::SIGINT, Signal::SIGTERM, Signal::SIGUSR1])?;
@@ -191,7 +191,8 @@ pub(crate) fn run(options: Options) -> Result<()> {
             Some(t) if !t.is_empty() => (None, Some(t)),
             _ => (None, None),
         };
-        let _ = cursor.set_experimental_attachment(true, target_id, target_class, offset.0, offset.1);
+        let _ =
+            cursor.set_experimental_attachment(true, target_id, target_class, offset.0, offset.1);
     }
 
     let mut event_loop: EventLoop<ExperimentalState> = EventLoop::try_new()?;
@@ -283,14 +284,7 @@ impl CompositorHandler for ExperimentalState {
     ) {
     }
 
-    fn frame(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
-        _: u32,
-    ) {
-    }
+    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
 
     fn surface_enter(
         &mut self,
@@ -333,10 +327,14 @@ impl WindowHandler for ExperimentalState {
         _configure: WindowConfigure,
         _serial: u32,
     ) {
-        window.xdg_surface().set_window_geometry(0, 0, WIDTH as i32, HEIGHT as i32);
+        window
+            .xdg_surface()
+            .set_window_geometry(0, 0, WIDTH as i32, HEIGHT as i32);
         window.wl_surface().set_buffer_scale(self.scale.max(1));
         if let Ok(empty_input) = Region::new(&self.compositor) {
-            window.wl_surface().set_input_region(Some(empty_input.wl_region()));
+            window
+                .wl_surface()
+                .set_input_region(Some(empty_input.wl_region()));
         }
         let phys_w = WIDTH * self.scale.max(1) as u32;
         let phys_h = HEIGHT * self.scale.max(1) as u32;

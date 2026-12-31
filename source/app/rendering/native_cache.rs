@@ -99,7 +99,10 @@ pub(super) fn read_bounds(path: &Path) -> Result<(Vec3, Vec3)> {
         f32::from_le_bytes(header[24..28].try_into().unwrap()),
         f32::from_le_bytes(header[28..32].try_into().unwrap()),
     );
-    ensure!(center.is_finite() && extent.is_finite() && extent.y > 0.0, "Invalid cached bounds");
+    ensure!(
+        center.is_finite() && extent.is_finite() && extent.y > 0.0,
+        "Invalid cached bounds"
+    );
     Ok((center, extent))
 }
 
@@ -147,7 +150,8 @@ pub(super) fn from_vca(model: &vca::Model) -> Result<CachedModel> {
                         vca::ImageFormat::Png => image::ImageFormat::Png,
                         vca::ImageFormat::Jpeg => image::ImageFormat::Jpeg,
                     };
-                    let rgba = image::load_from_memory_with_format(&texture.bytes, format)?.to_rgba8();
+                    let rgba =
+                        image::load_from_memory_with_format(&texture.bytes, format)?.to_rgba8();
                     Ok::<_, anyhow::Error>(CachedTexture {
                         width: rgba.width(),
                         height: rgba.height(),
@@ -202,8 +206,7 @@ pub(super) fn from_vca(model: &vca::Model) -> Result<CachedModel> {
         .humanoid
         .iter()
         .map(|binding| {
-            let bone: HumanBoneName =
-                serde_json::from_value(serde_json::to_value(binding.bone)?)?;
+            let bone: HumanBoneName = serde_json::from_value(serde_json::to_value(binding.bone)?)?;
             Ok((binding.node, bone))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -336,7 +339,10 @@ pub(super) fn write(path: &Path, model: &CachedModel) -> Result<()> {
         push_f32(&mut out, material.roughness);
         out.push(u8::from(material.double_sided));
         out.push(u8::from(material.unlit));
-        push_i32(&mut out, material.base_color_texture.map_or(-1, |v| v as i32));
+        push_i32(
+            &mut out,
+            material.base_color_texture.map_or(-1, |v| v as i32),
+        );
         push_i32(&mut out, material.emissive_texture.map_or(-1, |v| v as i32));
     }
 
@@ -441,15 +447,24 @@ pub(super) fn write(path: &Path, model: &CachedModel) -> Result<()> {
     }
 
     let expressions = serde_json::to_vec(&model.expressions)?;
-    ensure!(expressions.len() <= 16 * 1024 * 1024, "Cached expressions exceed size limit");
+    ensure!(
+        expressions.len() <= 16 * 1024 * 1024,
+        "Cached expressions exceed size limit"
+    );
     push_u32(&mut out, expressions.len() as u32);
     out.extend_from_slice(&expressions);
     let constraints = serde_json::to_vec(&model.append_constraints)?;
-    ensure!(constraints.len() <= 4 * 1024 * 1024, "Cached append constraints exceed size limit");
+    ensure!(
+        constraints.len() <= 4 * 1024 * 1024,
+        "Cached append constraints exceed size limit"
+    );
     push_u32(&mut out, constraints.len() as u32);
     out.extend_from_slice(&constraints);
     let eval_meta = serde_json::to_vec(&model.node_evaluation)?;
-    ensure!(eval_meta.len() <= 4 * 1024 * 1024, "Cached evaluation metadata exceeds size limit");
+    ensure!(
+        eval_meta.len() <= 4 * 1024 * 1024,
+        "Cached evaluation metadata exceeds size limit"
+    );
     push_u32(&mut out, eval_meta.len() as u32);
     out.extend_from_slice(&eval_meta);
 
@@ -470,11 +485,17 @@ pub(super) fn write(path: &Path, model: &CachedModel) -> Result<()> {
 
 pub(super) fn read(path: &Path) -> Result<CachedModel> {
     let bytes = std::fs::read(path)?;
-    let mut reader = Reader { bytes: &bytes, pos: 0 };
+    let mut reader = Reader {
+        bytes: &bytes,
+        pos: 0,
+    };
     ensure!(reader.take(8)? == MAGIC, "Invalid cache magic");
     let center = Vec3::from_array(reader.f32_array()?);
     let extent = Vec3::from_array(reader.f32_array()?);
-    ensure!(center.is_finite() && extent.is_finite() && extent.y > 0.0, "Invalid cached bounds");
+    ensure!(
+        center.is_finite() && extent.is_finite() && extent.y > 0.0,
+        "Invalid cached bounds"
+    );
 
     let texture_count = reader.u32()? as usize;
     let mut textures = Vec::with_capacity(texture_count);
@@ -488,7 +509,11 @@ pub(super) fn read(path: &Path) -> Result<CachedModel> {
             .ok_or_else(|| anyhow::anyhow!("Texture dimensions overflow"))?;
         ensure!(len == expected, "Corrupt cached texture size");
         let rgba = reader.take(len)?.to_vec();
-        textures.push(CachedTexture { width, height, rgba });
+        textures.push(CachedTexture {
+            width,
+            height,
+            rgba,
+        });
     }
 
     let material_count = reader.u32()? as usize;
@@ -645,7 +670,10 @@ pub(super) fn read(path: &Path) -> Result<CachedModel> {
             let mut morph_target_indices = Vec::with_capacity(morph_count);
             for _ in 0..morph_count {
                 let index = reader.u32()?;
-                ensure!((index as usize) < weight_count, "Invalid morph weight index");
+                ensure!(
+                    (index as usize) < weight_count,
+                    "Invalid morph weight index"
+                );
                 morph_target_indices.push(index);
             }
             let delta_count = morph_count
@@ -678,25 +706,52 @@ pub(super) fn read(path: &Path) -> Result<CachedModel> {
         });
     }
     let expression_len = reader.u32()? as usize;
-    ensure!(expression_len <= 16 * 1024 * 1024, "Cached expressions exceed size limit");
+    ensure!(
+        expression_len <= 16 * 1024 * 1024,
+        "Cached expressions exceed size limit"
+    );
     let expressions: Vec<vca::Expression> = serde_json::from_slice(reader.take(expression_len)?)?;
     for expression in &expressions {
-        ensure!(!expression.name.is_empty() && expression.name.len() <= 1024, "Invalid cached expression name");
+        ensure!(
+            !expression.name.is_empty() && expression.name.len() <= 1024,
+            "Invalid cached expression name"
+        );
         for binding in &expression.morphs {
-            let node = nodes.get(binding.node as usize).ok_or_else(|| anyhow::anyhow!("Invalid cached expression node"))?;
-            let mesh = node.mesh.and_then(|index| meshes.get(index as usize)).ok_or_else(|| anyhow::anyhow!("Invalid cached expression mesh"))?;
-            ensure!((binding.target as usize) < mesh.morph_weights.len() && binding.weight.is_finite(), "Invalid cached expression target");
+            let node = nodes
+                .get(binding.node as usize)
+                .ok_or_else(|| anyhow::anyhow!("Invalid cached expression node"))?;
+            let mesh = node
+                .mesh
+                .and_then(|index| meshes.get(index as usize))
+                .ok_or_else(|| anyhow::anyhow!("Invalid cached expression mesh"))?;
+            ensure!(
+                (binding.target as usize) < mesh.morph_weights.len() && binding.weight.is_finite(),
+                "Invalid cached expression target"
+            );
         }
     }
     let constraints_len = reader.u32()? as usize;
-    ensure!(constraints_len <= 4 * 1024 * 1024, "Cached append constraints exceed size limit");
-    let append_constraints: Vec<vca::AppendConstraint> = serde_json::from_slice(reader.take(constraints_len)?)?;
+    ensure!(
+        constraints_len <= 4 * 1024 * 1024,
+        "Cached append constraints exceed size limit"
+    );
+    let append_constraints: Vec<vca::AppendConstraint> =
+        serde_json::from_slice(reader.take(constraints_len)?)?;
     for c in &append_constraints {
-        ensure!((c.target as usize) < nodes.len() && (c.source as usize) < nodes.len() && c.ratio.is_finite(), "Invalid cached append constraint");
+        ensure!(
+            (c.target as usize) < nodes.len()
+                && (c.source as usize) < nodes.len()
+                && c.ratio.is_finite(),
+            "Invalid cached append constraint"
+        );
     }
     let eval_len = reader.u32()? as usize;
-    ensure!(eval_len <= 4 * 1024 * 1024, "Cached evaluation metadata exceeds size limit");
-    let node_evaluation: Vec<Option<vca::BoneEvaluationMetadata>> = serde_json::from_slice(reader.take(eval_len)?)?;
+    ensure!(
+        eval_len <= 4 * 1024 * 1024,
+        "Cached evaluation metadata exceeds size limit"
+    );
+    let node_evaluation: Vec<Option<vca::BoneEvaluationMetadata>> =
+        serde_json::from_slice(reader.take(eval_len)?)?;
     ensure!(reader.pos == bytes.len(), "Trailing bytes in model cache");
     Ok(CachedModel {
         center,
@@ -802,16 +857,15 @@ pub(crate) fn spawn_cached_under(
         .iter()
         .enumerate()
         .map(|(index, node)| {
-            let mut entity = world
-                .spawn((
-                    crate::app::animation::ModelNodeIndex(index as u32),
-                    Transform {
-                        translation: node.translation.into(),
-                        rotation: Quat::from_array(node.rotation),
-                        scale: node.scale.into(),
-                    },
-                    Visibility::Inherited,
-                ));
+            let mut entity = world.spawn((
+                crate::app::animation::ModelNodeIndex(index as u32),
+                Transform {
+                    translation: node.translation.into(),
+                    rotation: Quat::from_array(node.rotation),
+                    scale: node.scale.into(),
+                },
+                Visibility::Inherited,
+            ));
             if let Some(name) = &node.name {
                 entity.insert(Name::new(name.clone()));
             }
@@ -885,9 +939,7 @@ pub(crate) fn spawn_cached_under(
                 .entity_mut(entity)
                 .insert(ChildOf(entities[parent as usize]));
         } else if let Some(root_parent) = parent_root {
-            world
-                .entity_mut(entity)
-                .insert(ChildOf(root_parent));
+            world.entity_mut(entity).insert(ChildOf(root_parent));
         }
         let Some(mesh) = node.mesh.and_then(|idx| meshes[idx as usize].take()) else {
             continue;
@@ -899,17 +951,28 @@ pub(crate) fn spawn_cached_under(
             let target_indices = primitive.morph_target_indices.clone();
             let mut facial_bindings = Vec::new();
             for expression in &expressions {
-                for binding in expression.morphs.iter().filter(|binding| binding.node as usize == index) {
-                    if let Some(target) = target_indices.iter().position(|&target| target == binding.target) {
+                for binding in expression
+                    .morphs
+                    .iter()
+                    .filter(|binding| binding.node as usize == index)
+                {
+                    if let Some(target) = target_indices
+                        .iter()
+                        .position(|&target| target == binding.target)
+                    {
                         facial_bindings.push(bevy_vrm::extensions::ExpressionBinding {
-                            names: vec![expression.name.clone()], target,
-                            weight: binding.weight, binary: false,
+                            names: vec![expression.name.clone()],
+                            target,
+                            weight: binding.weight,
+                            binary: false,
                         });
                     }
                 }
             }
             let skinned = primitive.joints.is_some() && primitive.weights.is_some();
-            let geometry = world.resource_mut::<Assets<Mesh>>().add(mesh_from_cached(primitive)?);
+            let geometry = world
+                .resource_mut::<Assets<Mesh>>()
+                .add(mesh_from_cached(primitive)?);
             let material_handle = super::native_model::build_material(world, &spec, lighting);
             let mut child = world.spawn((Mesh3d(geometry), Transform::IDENTITY, ChildOf(entity)));
             match material_handle {
@@ -1053,8 +1116,7 @@ mod tests {
             skins: vec![CachedSkin {
                 joints: vec![0],
                 inverse_bind_matrices: vec![[
-                    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -0.8, 0.0,
-                    1.0,
+                    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -0.8, 0.0, 1.0,
                 ]],
             }],
             meshes: vec![CachedMesh {
@@ -1076,7 +1138,14 @@ mod tests {
                     ],
                 }],
             }],
-            expressions: vec![vca::Expression { name: "あ".into(), morphs: vec![vca::MorphBinding { node: 0, target: 0, weight: 1.0 }] }],
+            expressions: vec![vca::Expression {
+                name: "あ".into(),
+                morphs: vec![vca::MorphBinding {
+                    node: 0,
+                    target: 0,
+                    weight: 1.0,
+                }],
+            }],
             append_constraints: vec![],
             node_evaluation: vec![None],
         };

@@ -96,15 +96,23 @@ pub(crate) fn update_scoped(
     let idle = playback.travel.is_none_or(|travel| travel.idle);
     let idle = idle || look.track_while_moving;
     look.ray = None;
-    let dt = if playback.emote_hold { 0.0 } else { (seconds - look.last).clamp(0.0, 0.1) };
+    let dt = if playback.emote_hold {
+        0.0
+    } else {
+        (seconds - look.last).clamp(0.0, 0.1)
+    };
     look.last = seconds;
     look.idle_elapsed = if idle { look.idle_elapsed + dt } else { 0.0 };
-    let target_weight =
-        if idle && !playback.dancing && look.idle_elapsed >= 0.15 && look.target.is_some() && look.enabled {
-            1.0
-        } else {
-            0.0
-        };
+    let target_weight = if idle
+        && !playback.dancing
+        && look.idle_elapsed >= 0.15
+        && look.target.is_some()
+        && look.enabled
+    {
+        1.0
+    } else {
+        0.0
+    };
     // Exact critically damped step: continuous angular influence and velocity
     // when acquiring/releasing the cursor, including rapid state changes.
     let omega = 2.0 / look.transition_seconds.clamp(0.2, 3.0);

@@ -381,7 +381,9 @@ impl EmoteCameraSettings {
     }
 }
 
-fn deserialize_camera_settings<'de, D>(deserializer: D) -> Result<Option<EmoteCameraSettings>, D::Error>
+fn deserialize_camera_settings<'de, D>(
+    deserializer: D,
+) -> Result<Option<EmoteCameraSettings>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -392,18 +394,20 @@ where
         settings: EmoteCameraSettings,
     }
 
-    Ok(Option::<StoredCameraSettings>::deserialize(deserializer)?.map(|stored| {
-        if stored.mode.as_deref() == Some("authored") {
-            // Previously disabled overrides must not come into effect on upgrade.
-            EmoteCameraSettings {
-                dimension_mode: stored.settings.dimension_mode,
-                aspect_override: stored.settings.aspect_override,
-                ..EmoteCameraSettings::default()
+    Ok(
+        Option::<StoredCameraSettings>::deserialize(deserializer)?.map(|stored| {
+            if stored.mode.as_deref() == Some("authored") {
+                // Previously disabled overrides must not come into effect on upgrade.
+                EmoteCameraSettings {
+                    dimension_mode: stored.settings.dimension_mode,
+                    aspect_override: stored.settings.aspect_override,
+                    ..EmoteCameraSettings::default()
+                }
+            } else {
+                stored.settings
             }
-        } else {
-            stored.settings
-        }
-    }))
+        }),
+    )
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -511,7 +515,10 @@ pub struct BoneGroupCollision {
 
 impl BoneGrouping {
     pub fn collision_filter(&self) -> CollisionFilter {
-        CollisionFilter { groups: self.groups.clone(), collisions: self.collisions.clone() }
+        CollisionFilter {
+            groups: self.groups.clone(),
+            collisions: self.collisions.clone(),
+        }
     }
 
     /// Convert old spring groups without modifying the stored legacy settings.
@@ -528,22 +535,30 @@ impl BoneGrouping {
                 result.primary.insert(node.clone(), group.id.clone());
             }
         }
-        let colliding: Vec<_> = groups.iter().filter(|group| group.enabled && group.collision_enabled).collect();
+        let colliding: Vec<_> = groups
+            .iter()
+            .filter(|group| group.enabled && group.collision_enabled)
+            .collect();
         if !colliding.is_empty() {
             let mut body_id = "legacy-body".to_owned();
             while groups.iter().any(|group| group.id == body_id) {
                 body_id.push('_');
             }
             result.groups.push(BoneGroup {
-                id: body_id.clone(), name: "Body".into(), node_ids: Vec::new(), auto_humanoid: true,
+                id: body_id.clone(),
+                name: "Body".into(),
+                node_ids: Vec::new(),
+                auto_humanoid: true,
             });
             for (index, group) in colliding.iter().enumerate() {
                 result.collisions.push(BoneGroupCollision {
-                    first: body_id.clone(), second: group.id.clone(),
+                    first: body_id.clone(),
+                    second: group.id.clone(),
                 });
                 for other in &colliding[index + 1..] {
                     result.collisions.push(BoneGroupCollision {
-                        first: group.id.clone(), second: other.id.clone(),
+                        first: group.id.clone(),
+                        second: other.id.clone(),
                     });
                 }
             }
@@ -554,22 +569,28 @@ impl BoneGrouping {
     /// Default is an implicit member of every node; other memberships overlap.
     #[cfg(test)]
     pub fn contains(&self, group: &str, node: &str) -> bool {
-        group == DEFAULT_BONE_GROUP || self.groups.iter().any(|entry| {
-            entry.id == group && entry.node_ids.iter().any(|id| id == node)
-        })
+        group == DEFAULT_BONE_GROUP
+            || self
+                .groups
+                .iter()
+                .any(|entry| entry.id == group && entry.node_ids.iter().any(|id| id == node))
     }
 
     /// Matrix entries are unordered and any enabled membership pair permits collision.
     #[cfg(test)]
     pub fn collides(&self, first: &str, second: &str) -> bool {
-        first != second && self.collisions.iter().any(|pair| {
-            (self.contains(&pair.first, first) && self.contains(&pair.second, second))
-                || (self.contains(&pair.second, first) && self.contains(&pair.first, second))
-        })
+        first != second
+            && self.collisions.iter().any(|pair| {
+                (self.contains(&pair.first, first) && self.contains(&pair.second, second))
+                    || (self.contains(&pair.second, first) && self.contains(&pair.first, second))
+            })
     }
 
     pub fn primary_group(&self, node: &str) -> &str {
-        self.primary.get(node).map(String::as_str).unwrap_or(DEFAULT_BONE_GROUP)
+        self.primary
+            .get(node)
+            .map(String::as_str)
+            .unwrap_or(DEFAULT_BONE_GROUP)
     }
 }
 
@@ -581,12 +602,30 @@ mod bone_group_tests {
     fn overlapping_memberships_use_any_enabled_symmetric_pair() {
         let grouping = BoneGrouping {
             groups: vec![
-                BoneGroup { id: "cape".into(), name: "Cape".into(), node_ids: vec!["n:1".into()], auto_humanoid: false },
-                BoneGroup { id: "cloth".into(), name: "Cloth".into(), node_ids: vec!["n:1".into(), "n:2".into()], auto_humanoid: false },
-                BoneGroup { id: "body".into(), name: "Body".into(), node_ids: vec!["n:3".into()], auto_humanoid: false },
+                BoneGroup {
+                    id: "cape".into(),
+                    name: "Cape".into(),
+                    node_ids: vec!["n:1".into()],
+                    auto_humanoid: false,
+                },
+                BoneGroup {
+                    id: "cloth".into(),
+                    name: "Cloth".into(),
+                    node_ids: vec!["n:1".into(), "n:2".into()],
+                    auto_humanoid: false,
+                },
+                BoneGroup {
+                    id: "body".into(),
+                    name: "Body".into(),
+                    node_ids: vec!["n:3".into()],
+                    auto_humanoid: false,
+                },
             ],
             primary: [("n:1".into(), "cape".into())].into_iter().collect(),
-            collisions: vec![BoneGroupCollision { first: "cloth".into(), second: "body".into() }],
+            collisions: vec![BoneGroupCollision {
+                first: "cloth".into(),
+                second: "body".into(),
+            }],
         };
         assert_eq!(grouping.primary_group("n:1"), "cape");
         assert_eq!(grouping.primary_group("n:3"), DEFAULT_BONE_GROUP);
@@ -600,20 +639,49 @@ mod bone_group_tests {
     #[test]
     fn migration_preserves_existing_membership_and_last_physics_owner() {
         let make = |id: &str, enabled: bool, nodes: &[&str]| SpringGroupSettings {
-            id: id.into(), name: id.into(), node_ids: nodes.iter().map(|s| (*s).into()).collect(),
-            preset_id: "standard.cape".into(), enabled, influence: 0.7, damping: 0.4,
-            gravity_scale: 1.0, collision_enabled: true, collision_scale: 1.0,
+            id: id.into(),
+            name: id.into(),
+            node_ids: nodes.iter().map(|s| (*s).into()).collect(),
+            preset_id: "standard.cape".into(),
+            enabled,
+            influence: 0.7,
+            damping: 0.4,
+            gravity_scale: 1.0,
+            collision_enabled: true,
+            collision_scale: 1.0,
         };
-        let legacy = vec![make("cape", true, &["n:1", "n:2"]), make("hair", false, &["n:2", "n:3"])];
+        let legacy = vec![
+            make("cape", true, &["n:1", "n:2"]),
+            make("hair", false, &["n:2", "n:3"]),
+        ];
         let groups = BoneGrouping::from_legacy(&legacy);
         assert_eq!(groups.groups.len(), 3);
         assert!(groups.contains("cape", "n:2") && groups.contains("hair", "n:2"));
         assert_eq!(groups.primary_group("n:2"), "hair");
         assert_eq!(groups.primary_group("n:9"), DEFAULT_BONE_GROUP);
-        let body = groups.groups.iter().find(|group| group.auto_humanoid).unwrap();
-        assert!(groups.collisions.iter().any(|pair| pair.first == body.id && pair.second == "cape"));
-        assert!(!groups.collisions.iter().any(|pair| pair.first == body.id && pair.second == "hair"));
-        assert!(!groups.collisions.iter().any(|pair| pair.first == DEFAULT_BONE_GROUP || pair.second == DEFAULT_BONE_GROUP));
+        let body = groups
+            .groups
+            .iter()
+            .find(|group| group.auto_humanoid)
+            .unwrap();
+        assert!(
+            groups
+                .collisions
+                .iter()
+                .any(|pair| pair.first == body.id && pair.second == "cape")
+        );
+        assert!(
+            !groups
+                .collisions
+                .iter()
+                .any(|pair| pair.first == body.id && pair.second == "hair")
+        );
+        assert!(
+            !groups
+                .collisions
+                .iter()
+                .any(|pair| pair.first == DEFAULT_BONE_GROUP || pair.second == DEFAULT_BONE_GROUP)
+        );
         assert_eq!(legacy[0].influence, 0.7);
     }
 }
@@ -635,8 +703,12 @@ pub struct SpringGroupSettings {
     pub collision_scale: f32,
 }
 
-fn default_collision_enabled() -> bool { true }
-fn default_collision_scale() -> f32 { 1.0 }
+fn default_collision_enabled() -> bool {
+    true
+}
+fn default_collision_scale() -> f32 {
+    1.0
+}
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -735,7 +807,10 @@ pub struct PanelAttachment {
 
 impl TaskbarPlacement {
     pub fn surface_id(&self) -> Option<&str> {
-        self.panel.as_ref().map(|panel| panel.id.as_str()).or(self.window.as_deref())
+        self.panel
+            .as_ref()
+            .map(|panel| panel.id.as_str())
+            .or(self.window.as_deref())
     }
 }
 
@@ -896,7 +971,9 @@ pub struct RootMotionSettings {
     pub cuts: Vec<RootCutEdit>,
 }
 
-fn root_detection_enabled() -> bool { true }
+fn root_detection_enabled() -> bool {
+    true
+}
 
 impl Default for RootMotionSettings {
     fn default() -> Self {
@@ -925,12 +1002,16 @@ impl RootMotionSettings {
 
     pub fn axis_locks(&self) -> [bool; 3] {
         let in_place = self.position_mode() == RootPosition::InPlace;
-        [in_place || self.lock_x, self.lock_y || (self.position.is_none() && !self.preserve_movement),
-         in_place || self.lock_z]
+        [
+            in_place || self.lock_x,
+            self.lock_y || (self.position.is_none() && !self.preserve_movement),
+            in_place || self.lock_z,
+        ]
     }
 
     pub fn needs_analysis(&self) -> bool {
-        self.position_mode() == RootPosition::CorrectDiscontinuities || self.rotation != RootRotation::Original
+        self.position_mode() == RootPosition::CorrectDiscontinuities
+            || self.rotation != RootRotation::Original
     }
 }
 
@@ -1028,7 +1109,11 @@ pub struct EmoteDefinition {
     pub camera_framing: CameraFraming,
     #[serde(default = "default_emote_camera_fov")]
     pub camera_fov_deg: f32,
-    #[serde(default, deserialize_with = "deserialize_camera_settings", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_camera_settings",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub camera_settings: Option<EmoteCameraSettings>,
     #[serde(default)]
     pub slots: Vec<PerformerSlotDefinition>,
@@ -1209,7 +1294,11 @@ pub struct DancePlayback {
     pub camera_framing: CameraFraming,
     #[serde(default = "default_emote_camera_fov")]
     pub camera_fov_deg: f32,
-    #[serde(default, deserialize_with = "deserialize_camera_settings", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_camera_settings",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub camera_settings: Option<EmoteCameraSettings>,
     #[serde(default)]
     pub hold_at_end: bool,
@@ -1238,21 +1327,54 @@ fn default_global_volume() -> f32 {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum EmoteLibraryCommand {
     List,
-    Save { emote: EmoteDefinition },
-    Create { name: String, motion_path: Option<String> },
-    Rename { id: String, name: String },
-    Duplicate { id: String },
-    Delete { id: String },
-    RelinkMotion { id: String, slot_id: Option<String>, path: String },
-    RelinkAudio { id: String, path: Option<String> },
-    ImportManifest { json: String },
-    ImportFolder { directory: String },
-    ExportManifest { id: String },
-    SetPreview { preview: Option<EmotePreviewState> },
-    MigrateLegacy { dances: Vec<serde_json::Value> },
+    Save {
+        emote: EmoteDefinition,
+    },
+    Create {
+        name: String,
+        motion_path: Option<String>,
+    },
+    Rename {
+        id: String,
+        name: String,
+    },
+    Duplicate {
+        id: String,
+    },
+    Delete {
+        id: String,
+    },
+    RelinkMotion {
+        id: String,
+        slot_id: Option<String>,
+        path: String,
+    },
+    RelinkAudio {
+        id: String,
+        path: Option<String>,
+    },
+    ImportManifest {
+        json: String,
+    },
+    ImportFolder {
+        directory: String,
+    },
+    ExportManifest {
+        id: String,
+    },
+    SetPreview {
+        preview: Option<EmotePreviewState>,
+    },
+    MigrateLegacy {
+        dances: Vec<serde_json::Value>,
+    },
     ComputeFormation {
         preset: FormationPreset,
         count: usize,
@@ -1260,14 +1382,24 @@ pub enum EmoteLibraryCommand {
         character_scale: f32,
         slots: Vec<PerformerSlotDefinition>,
     },
-    SetGlobalVolume { volume: f32 },
+    SetGlobalVolume {
+        volume: f32,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum DanceCommand {
-    Play { clip: String },
-    PlayAll { assignments: std::collections::BTreeMap<String, String> },
+    Play {
+        clip: String,
+    },
+    PlayAll {
+        assignments: std::collections::BTreeMap<String, String>,
+    },
     StartPerformance {
         emote_id: String,
         character_ids: Vec<String>,
@@ -1313,8 +1445,12 @@ pub enum DanceCommand {
         session_id: Option<String>,
         seconds: f64,
     },
-    SetVolume { volume: f32 },
-    SetGlobalVolume { volume: f32 },
+    SetVolume {
+        volume: f32,
+    },
+    SetGlobalVolume {
+        volume: f32,
+    },
     SetEmoteVolume {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session_id: Option<String>,
@@ -1325,7 +1461,10 @@ pub enum DanceCommand {
         session_id: Option<String>,
         speed: f64,
     },
-    PairAudio { clip: String, audio_path: Option<String> },
+    PairAudio {
+        clip: String,
+        audio_path: Option<String>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1423,7 +1562,11 @@ pub struct Snapshot {
 }
 
 #[derive(Deserialize, Serialize)]
-#[serde(tag = "action", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum Request {
     CameraSample {
         path: String,
@@ -1511,7 +1654,10 @@ pub enum Request {
     EmoteLibrary {
         command: EmoteLibraryCommand,
     },
-    SetCanvasPosition { id: String, position: CanvasPosition },
+    SetCanvasPosition {
+        id: String,
+        position: CanvasPosition,
+    },
     SetCharacterZDepth {
         id: String,
         z_depth: f32,

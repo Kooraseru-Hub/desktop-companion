@@ -99,7 +99,10 @@ pub(crate) fn set_character_z_depth(store: &mut Store, id: &str, z_depth: f32) -
     let z_depth = z_depth.clamp(-10.0, 10.0);
     store.set(&character_key("character.z_depth", id), &z_depth)?;
     store.update::<Configuration>(STATE, |state| {
-        if let Some(position) = state.companions.iter_mut().find(|character| character.id == id)
+        if let Some(position) = state
+            .companions
+            .iter_mut()
+            .find(|character| character.id == id)
             .and_then(|character| character.canvas_position.as_mut())
         {
             position.z = z_depth;
@@ -119,8 +122,7 @@ pub(crate) fn report_canvas_position(store: &Store, character: &Character, x: f3
 fn snapshot_companions(store: &Store, mut characters: Vec<Character>) -> Vec<Character> {
     for character in &mut characters {
         let key = character_key("character.canvas_report", &character.id);
-        if let Some((revision, x, y)) = store.get::<(u64, f32, f32)>(&key)
-            .ok().flatten()
+        if let Some((revision, x, y)) = store.get::<(u64, f32, f32)>(&key).ok().flatten()
             && revision == character.position_revision
         {
             let z = character.canvas_position.map_or_else(
@@ -133,7 +135,10 @@ fn snapshot_companions(store: &Store, mut characters: Vec<Character>) -> Vec<Cha
     characters
 }
 
-fn handle_emote_library(store: &mut Store, command: &EmoteLibraryCommand) -> Result<Option<serde_json::Value>> {
+fn handle_emote_library(
+    store: &mut Store,
+    command: &EmoteLibraryCommand,
+) -> Result<Option<serde_json::Value>> {
     match command {
         EmoteLibraryCommand::List => Ok(None),
         EmoteLibraryCommand::Save { emote } => {
@@ -160,10 +165,16 @@ fn handle_emote_library(store: &mut Store, command: &EmoteLibraryCommand) -> Res
                     session.speed = speed;
                 }
                 if let Some(cfg) = &cfg {
-                    let ids: Vec<_> = session.performers.iter().map(|p| p.character_id.clone()).collect();
-                    let slots = session.performers.iter().filter_map(|p| {
-                        Some((p.character_id.clone(), p.slot_id.clone()?))
-                    }).collect();
+                    let ids: Vec<_> = session
+                        .performers
+                        .iter()
+                        .map(|p| p.character_id.clone())
+                        .collect();
+                    let slots = session
+                        .performers
+                        .iter()
+                        .filter_map(|p| Some((p.character_id.clone(), p.slot_id.clone()?)))
+                        .collect();
                     let performers = resolve_emote_performers(emote, cfg, &ids, &slots);
                     update_emote_performers(store, session, emote, performers);
                 }
@@ -374,7 +385,11 @@ fn handle_emote_library(store: &mut Store, command: &EmoteLibraryCommand) -> Res
     }
 }
 
-fn find_session_idx(sessions: &[DancePlayback], session_id: Option<&str>, character_id: &str) -> Option<usize> {
+fn find_session_idx(
+    sessions: &[DancePlayback],
+    session_id: Option<&str>,
+    character_id: &str,
+) -> Option<usize> {
     if let Some(sid) = session_id.filter(|s| !s.is_empty()) {
         return sessions.iter().position(|s| s.session_id == sid);
     }
@@ -417,23 +432,35 @@ fn resolve_emote_performers(
 ) -> Vec<crate::management::ActivePerformer> {
     let mut seen = std::collections::BTreeSet::new();
     let mut used_slots = std::collections::BTreeSet::new();
-    let eligible: Vec<_> = ids.iter().filter_map(|id| {
-        let companion = cfg.companions.iter().find(|c| &c.id == id && c.enabled && c.taskbar_placement.is_none())?;
-        if !seen.insert(id) {
-            return None;
-        }
-        if emote.performer_mode == crate::management::PerformerMode::FixedSlots {
-            let slot = slots.get(id)?;
-            if !emote.slots.iter().any(|definition| &definition.id == slot) || !used_slots.insert(slot) {
+    let eligible: Vec<_> = ids
+        .iter()
+        .filter_map(|id| {
+            let companion = cfg
+                .companions
+                .iter()
+                .find(|c| &c.id == id && c.enabled && c.taskbar_placement.is_none())?;
+            if !seen.insert(id) {
                 return None;
             }
-        }
-        Some(companion)
-    }).collect();
+            if emote.performer_mode == crate::management::PerformerMode::FixedSlots {
+                let slot = slots.get(id)?;
+                if !emote.slots.iter().any(|definition| &definition.id == slot)
+                    || !used_slots.insert(slot)
+                {
+                    return None;
+                }
+            }
+            Some(companion)
+        })
+        .collect();
     let scale = if eligible.is_empty() {
         1.0
     } else {
-        eligible.iter().map(|c| c.settings.shared.size as f32).sum::<f32>() / (eligible.len() as f32 * 100.0)
+        eligible
+            .iter()
+            .map(|c| c.settings.shared.size as f32)
+            .sum::<f32>()
+            / (eligible.len() as f32 * 100.0)
     };
     let eligible_ids: Vec<_> = eligible.iter().map(|c| c.id.clone()).collect();
     emotes::assign_performers(emote, &eligible_ids, slots, scale).unwrap_or_default()
@@ -444,11 +471,24 @@ fn emote_media(
     emote: &EmoteDefinition,
     performers: &[crate::management::ActivePerformer],
 ) -> (f64, Option<String>) {
-    let paths: std::collections::BTreeSet<_> = performers.iter().map(|p| p.motion_path.as_str()).collect();
-    let motion_duration = paths.into_iter().map(|path| motion_duration_seconds(path, store)).fold(0.0, f64::max);
+    let paths: std::collections::BTreeSet<_> =
+        performers.iter().map(|p| p.motion_path.as_str()).collect();
+    let motion_duration = paths
+        .into_iter()
+        .map(|path| motion_duration_seconds(path, store))
+        .fold(0.0, f64::max);
     let audio_path = emote.audio_path.clone().filter(|path| !path.is_empty());
-    let audio_duration = audio_path.as_deref().and_then(|path| audio_duration_seconds_cached(Path::new(path), store));
-    (emotes::compute_performance_duration(emote.duration_source, motion_duration, audio_duration), audio_path)
+    let audio_duration = audio_path
+        .as_deref()
+        .and_then(|path| audio_duration_seconds_cached(Path::new(path), store));
+    (
+        emotes::compute_performance_duration(
+            emote.duration_source,
+            motion_duration,
+            audio_duration,
+        ),
+        audio_path,
+    )
 }
 
 fn update_emote_performers(
@@ -460,10 +500,16 @@ fn update_emote_performers(
     let next_lead = performers.first();
     session.character_id = next_lead.map_or_else(String::new, |lead| lead.character_id.clone());
     session.clip = next_lead.map_or_else(String::new, |lead| lead.motion_path.clone());
-    if !performers.iter().any(|p| p.character_id == session.audio_owner_id) {
+    if !performers
+        .iter()
+        .any(|p| p.character_id == session.audio_owner_id)
+    {
         session.audio_owner_id = session.character_id.clone();
     }
-    session.assignments = performers.iter().map(|p| (p.character_id.clone(), p.motion_path.clone())).collect();
+    session.assignments = performers
+        .iter()
+        .map(|p| (p.character_id.clone(), p.motion_path.clone()))
+        .collect();
     if !session.preview_only && !performers.is_empty() {
         let (duration, audio_path) = emote_media(store, emote, &performers);
         if duration != session.duration_seconds {
@@ -655,7 +701,9 @@ fn handle_dance_control(store: &Store, request: &Request) -> Result<Option<Dance
             let slot_assignments = if slot_assignments.is_empty()
                 && emote.performer_mode == crate::management::PerformerMode::FixedSlots
             {
-                implicit_slots = character_ids.iter().zip(&emote.slots)
+                implicit_slots = character_ids
+                    .iter()
+                    .zip(&emote.slots)
                     .map(|(id, slot)| (id.clone(), slot.id.clone()))
                     .collect();
                 &implicit_slots
@@ -669,7 +717,10 @@ fn handle_dance_control(store: &Store, request: &Request) -> Result<Option<Dance
             for p in &performers {
                 emotes::detach_character_from_sessions(&mut sessions, &p.character_id);
             }
-            let assignments = performers.iter().map(|p| (p.character_id.clone(), p.motion_path.clone())).collect();
+            let assignments = performers
+                .iter()
+                .map(|p| (p.character_id.clone(), p.motion_path.clone()))
+                .collect();
             let (duration_seconds, audio_path) = if *preview_only {
                 (0.0, None)
             } else {
@@ -719,12 +770,22 @@ fn handle_dance_control(store: &Store, request: &Request) -> Result<Option<Dance
                 },
             );
         }
-        DanceCommand::SetPerformers { session_id, character_ids, slot_assignments } => {
-            if let Some(index) = sessions.iter().position(|session| &session.session_id == session_id)
-                && let Some(emote) = library.emotes.iter().find(|emote| Some(emote.id.as_str()) == sessions[index].emote_id.as_deref())
+        DanceCommand::SetPerformers {
+            session_id,
+            character_ids,
+            slot_assignments,
+        } => {
+            if let Some(index) = sessions
+                .iter()
+                .position(|session| &session.session_id == session_id)
+                && let Some(emote) = library
+                    .emotes
+                    .iter()
+                    .find(|emote| Some(emote.id.as_str()) == sessions[index].emote_id.as_deref())
             {
                 let cfg = configuration(store)?;
-                let performers = resolve_emote_performers(emote, &cfg, character_ids, slot_assignments);
+                let performers =
+                    resolve_emote_performers(emote, &cfg, character_ids, slot_assignments);
                 let mut session = sessions.remove(index);
                 for performer in &performers {
                     emotes::detach_character_from_sessions(&mut sessions, &performer.character_id);
@@ -753,7 +814,11 @@ fn handle_dance_control(store: &Store, request: &Request) -> Result<Option<Dance
                     emotes::save_sessions(store, &sessions)?;
                     return Ok(sessions.first().cloned());
                 };
-                if !session.performers.iter().any(|p| p.character_id == *joining_id) {
+                if !session
+                    .performers
+                    .iter()
+                    .any(|p| p.character_id == *joining_id)
+                {
                     let (motion_path, timing_offset_ms, pre_start, slot_label) = session
                         .emote_id
                         .as_deref()
@@ -782,7 +847,9 @@ fn handle_dance_control(store: &Store, request: &Request) -> Result<Option<Dance
                                 None,
                             )
                         });
-                    session.assignments.insert(joining_id.clone(), motion_path.clone());
+                    session
+                        .assignments
+                        .insert(joining_id.clone(), motion_path.clone());
                     session.performers.push(crate::management::ActivePerformer {
                         character_id: joining_id.clone(),
                         slot_id: slot_id.clone(),
@@ -847,7 +914,10 @@ fn handle_dance_control(store: &Store, request: &Request) -> Result<Option<Dance
                 sessions.clear();
             }
         }
-        DanceCommand::Seek { session_id, seconds } => {
+        DanceCommand::Seek {
+            session_id,
+            seconds,
+        } => {
             if let Some(idx) = find_session_idx(&sessions, session_id.as_deref(), character_id) {
                 let state = &mut sessions[idx];
                 state.position_seconds = seconds.clamp(0.0, state.duration_seconds);
@@ -950,15 +1020,16 @@ pub(crate) fn set_taskbar_placement(id: &str, placement: Option<TaskbarPlacement
     let sitting = placement.is_some();
     let state = store.update::<Configuration>(STATE, |state| {
         state.resolve();
-        let character = state.companions.iter_mut().find(|character| character.id == id)
+        let character = state
+            .companions
+            .iter_mut()
+            .find(|character| character.id == id)
             .context("Character no longer exists")?;
         character.taskbar_placement = placement;
         character.position_revision = character.position_revision.wrapping_add(1);
         Ok(())
     })?;
-    if sitting
-        && let Some(dance) = store.get::<DancePlayback>(DANCE_PLAYBACK)?
-    {
+    if sitting && let Some(dance) = store.get::<DancePlayback>(DANCE_PLAYBACK)? {
         let mut current = Some(dance);
         if reconcile_dance_with_sitting(&state, &mut current) {
             store.set(DANCE_PLAYBACK, &current)?;
@@ -1077,7 +1148,9 @@ impl Configuration {
         self.shared_foot_ik = true;
         restore_bundled(&mut self.defaults.idle_playlist, BUNDLED_IDLE);
         restore_bundled(&mut self.defaults.walk_playlist, BUNDLED_WALK);
-        if self.defaults.lay_playlist.clips.is_empty() && !self.defaults.taskbar_playlist.clips.is_empty() {
+        if self.defaults.lay_playlist.clips.is_empty()
+            && !self.defaults.taskbar_playlist.clips.is_empty()
+        {
             self.defaults.lay_playlist = std::mem::take(&mut self.defaults.taskbar_playlist);
         }
         self.defaults.taskbar_playlist = Playlist::default();
@@ -1089,8 +1162,11 @@ impl Configuration {
         }
         for character in &mut self.companions {
             let settings = &mut character.settings;
-            if settings.shared.lay_playlist.clips.is_empty() && !settings.shared.taskbar_playlist.clips.is_empty() {
-                settings.shared.lay_playlist = std::mem::take(&mut settings.shared.taskbar_playlist);
+            if settings.shared.lay_playlist.clips.is_empty()
+                && !settings.shared.taskbar_playlist.clips.is_empty()
+            {
+                settings.shared.lay_playlist =
+                    std::mem::take(&mut settings.shared.taskbar_playlist);
             }
             settings.shared.taskbar_playlist = Playlist::default();
             if settings.shared.sit_playlist.clips.is_empty() {
@@ -1108,11 +1184,18 @@ impl Configuration {
                 let legacy = settings.rig.bone_grouping.as_ref();
                 let mut organization = crate::management::BoneOrganization::default();
                 if let Some(legacy) = legacy {
-                    organization.groups.extend(legacy.groups.iter().filter(|g| !g.auto_humanoid).map(|g| {
-                        crate::management::OrganizationGroup { id: g.id.clone(), name: g.name.clone() }
-                    }));
+                    organization.groups.extend(
+                        legacy.groups.iter().filter(|g| !g.auto_humanoid).map(|g| {
+                            crate::management::OrganizationGroup {
+                                id: g.id.clone(),
+                                name: g.name.clone(),
+                            }
+                        }),
+                    );
                     for group in &legacy.groups {
-                        if group.auto_humanoid { continue; }
+                        if group.auto_humanoid {
+                            continue;
+                        }
                         for node in &group.node_ids {
                             let owner = legacy.primary.get(node).unwrap_or(&group.id);
                             organization.assignments.insert(node.clone(), owner.clone());
@@ -1127,13 +1210,14 @@ impl Configuration {
                 }
             }
             if settings.rig.collision_filter.is_none() {
-                settings.rig.collision_filter = Some(settings.rig.bone_grouping.as_ref().map_or_else(
-                    Default::default,
-                    |grouping| crate::management::CollisionFilter {
-                        groups: grouping.groups.clone(),
-                        collisions: grouping.collisions.clone(),
-                    },
-                ));
+                settings.rig.collision_filter =
+                    Some(settings.rig.bone_grouping.as_ref().map_or_else(
+                        Default::default,
+                        |grouping| crate::management::CollisionFilter {
+                            groups: grouping.groups.clone(),
+                            collisions: grouping.collisions.clone(),
+                        },
+                    ));
             }
             let legacy_playlist = |path: Option<String>| {
                 path.map(|path| Playlist {
@@ -1184,10 +1268,12 @@ impl Configuration {
                 overrides.taskbar_playlist = None;
             }
             if let Some(percent) = overrides.size.take() {
-                character.scale_override.get_or_insert(crate::management::CharacterScale {
-                    mode: crate::management::ScaleMode::FitToHeight,
-                    percent,
-                });
+                character
+                    .scale_override
+                    .get_or_insert(crate::management::CharacterScale {
+                        mode: crate::management::ScaleMode::FitToHeight,
+                        percent,
+                    });
             }
             let independent = overrides.is_independent();
             settings.shared = overrides.resolve(&self.defaults);
@@ -1294,7 +1380,9 @@ fn validate_effective_mappings(
             Some(Some(value)) => Some(companion_joints::JointId::parse(value)?.to_string()),
             Some(None) => None,
             None => node.canonical_id.as_deref().and_then(|value| {
-                companion_joints::JointId::parse(value).ok().map(|joint| joint.to_string())
+                companion_joints::JointId::parse(value)
+                    .ok()
+                    .map(|joint| joint.to_string())
             }),
         };
         let Some(target) = target else { continue };
@@ -1309,7 +1397,9 @@ fn validate_effective_mappings(
                 target
             );
         }
-        targets.entry(target).or_insert_with(|| (node.id.clone(), explicitly_mapped));
+        targets
+            .entry(target)
+            .or_insert_with(|| (node.id.clone(), explicitly_mapped));
     }
     Ok(())
 }
@@ -1327,86 +1417,178 @@ fn validate_settings(settings: &CharacterSettings) -> Result<()> {
         );
     }
     if let Some(nodes) = &settings.rig.selected_nodes {
-        ensure!(nodes.len() <= 4096 && nodes.iter().all(|id| valid_node_id(id)), "Invalid selected bones");
+        ensure!(
+            nodes.len() <= 4096 && nodes.iter().all(|id| valid_node_id(id)),
+            "Invalid selected bones"
+        );
     }
     if let Some(grouping) = &settings.rig.bone_grouping {
         use crate::management::DEFAULT_BONE_GROUP;
-        ensure!(grouping.groups.len() <= 65 && grouping.primary.len() <= 4096, "Too many bone groups or assignments");
+        ensure!(
+            grouping.groups.len() <= 65 && grouping.primary.len() <= 4096,
+            "Too many bone groups or assignments"
+        );
         let mut ids = std::collections::HashSet::new();
         ids.insert(DEFAULT_BONE_GROUP);
         let mut count = 0_usize;
         for group in &grouping.groups {
-            ensure!(!group.id.trim().is_empty() && group.id.len() <= 96 && ids.insert(&group.id), "Invalid or duplicate bone group ID");
-            ensure!(!group.name.trim().is_empty() && group.name.len() <= 128, "Invalid bone group name");
-            ensure!(!group.auto_humanoid || group.node_ids.is_empty(), "Automatic body groups cannot contain explicit bone IDs");
+            ensure!(
+                !group.id.trim().is_empty() && group.id.len() <= 96 && ids.insert(&group.id),
+                "Invalid or duplicate bone group ID"
+            );
+            ensure!(
+                !group.name.trim().is_empty() && group.name.len() <= 128,
+                "Invalid bone group name"
+            );
+            ensure!(
+                !group.auto_humanoid || group.node_ids.is_empty(),
+                "Automatic body groups cannot contain explicit bone IDs"
+            );
             count = count.saturating_add(group.node_ids.len());
             let mut nodes = std::collections::HashSet::new();
-            ensure!(count <= 4096 && group.node_ids.iter().all(|id| valid_node_id(id) && nodes.insert(id)), "Invalid or excessive bone group membership");
+            ensure!(
+                count <= 4096
+                    && group
+                        .node_ids
+                        .iter()
+                        .all(|id| valid_node_id(id) && nodes.insert(id)),
+                "Invalid or excessive bone group membership"
+            );
         }
         for (node, group) in &grouping.primary {
-            ensure!(valid_node_id(node) && ids.contains(group.as_str()), "Invalid primary bone group");
-            ensure!(group == DEFAULT_BONE_GROUP || grouping.groups.iter().any(|g| g.id == *group && g.node_ids.contains(node)), "Primary bone group must contain the bone");
+            ensure!(
+                valid_node_id(node) && ids.contains(group.as_str()),
+                "Invalid primary bone group"
+            );
+            ensure!(
+                group == DEFAULT_BONE_GROUP
+                    || grouping
+                        .groups
+                        .iter()
+                        .any(|g| g.id == *group && g.node_ids.contains(node)),
+                "Primary bone group must contain the bone"
+            );
         }
         let mut pairs = std::collections::HashSet::new();
         for pair in &grouping.collisions {
-            ensure!(ids.contains(pair.first.as_str()) && ids.contains(pair.second.as_str()), "Unknown collision group");
-            let key = if pair.first <= pair.second { (&pair.first, &pair.second) } else { (&pair.second, &pair.first) };
+            ensure!(
+                ids.contains(pair.first.as_str()) && ids.contains(pair.second.as_str()),
+                "Unknown collision group"
+            );
+            let key = if pair.first <= pair.second {
+                (&pair.first, &pair.second)
+            } else {
+                (&pair.second, &pair.first)
+            };
             ensure!(pairs.insert(key), "Duplicate collision group pair");
         }
     }
     if let Some(organization) = &settings.rig.organization {
-        ensure!(organization.groups.len() <= 64 && organization.assignments.len() <= 4096, "Too many organization groups or assignments");
+        ensure!(
+            organization.groups.len() <= 64 && organization.assignments.len() <= 4096,
+            "Too many organization groups or assignments"
+        );
         let mut ids = std::collections::HashSet::new();
         for group in &organization.groups {
-            ensure!(!group.id.trim().is_empty() && group.id.len() <= 96 && ids.insert(group.id.as_str()), "Invalid or duplicate organization group ID");
-            ensure!(!group.name.trim().is_empty() && group.name.len() <= 128, "Invalid organization group name");
+            ensure!(
+                !group.id.trim().is_empty()
+                    && group.id.len() <= 96
+                    && ids.insert(group.id.as_str()),
+                "Invalid or duplicate organization group ID"
+            );
+            ensure!(
+                !group.name.trim().is_empty() && group.name.len() <= 128,
+                "Invalid organization group name"
+            );
         }
         for (node, group) in &organization.assignments {
-            ensure!(valid_node_id(node) && ids.contains(group.as_str()), "Invalid organization assignment");
+            ensure!(
+                valid_node_id(node) && ids.contains(group.as_str()),
+                "Invalid organization assignment"
+            );
         }
     }
     for (node, owner) in &settings.rig.motion_owners {
-        let known_owner = settings.rig.spring_groups.iter().any(|group| group.id == *owner)
-            || settings.rig.organization.as_ref().is_some_and(|organization| {
-                organization.groups.iter().any(|group| group.id == *owner)
-            });
-        ensure!(valid_node_id(node) && (known_owner || owner == crate::management::DEFAULT_BONE_GROUP), "Invalid motion owner assignment");
+        let known_owner = settings
+            .rig
+            .spring_groups
+            .iter()
+            .any(|group| group.id == *owner)
+            || settings
+                .rig
+                .organization
+                .as_ref()
+                .is_some_and(|organization| {
+                    organization.groups.iter().any(|group| group.id == *owner)
+                });
+        ensure!(
+            valid_node_id(node) && (known_owner || owner == crate::management::DEFAULT_BONE_GROUP),
+            "Invalid motion owner assignment"
+        );
     }
-    ensure!(settings.rig.mapping_overrides.len() <= 4096, "Too many manual bone mappings");
+    ensure!(
+        settings.rig.mapping_overrides.len() <= 4096,
+        "Too many manual bone mappings"
+    );
     let mut mapped_targets = std::collections::HashSet::new();
     for (node, mapping) in &settings.rig.mapping_overrides {
         ensure!(valid_node_id(node), "Invalid manual mapping source node");
         if let Some(mapping) = mapping {
             let target = match companion_joints::JointId::parse(mapping) {
                 Ok(companion_joints::JointId::Canonical(joint)) => joint.as_str().to_owned(),
-                Ok(companion_joints::JointId::Chain { base, instance, index })
-                    if companion_joints::JointId::is_standardized_chain_base(&base) =>
-                {
+                Ok(companion_joints::JointId::Chain {
+                    base,
+                    instance,
+                    index,
+                }) if companion_joints::JointId::is_standardized_chain_base(&base) => {
                     match instance {
                         Some(instance) => format!("{base}.{instance}.{index}"),
                         None => format!("{base}.{index}"),
                     }
                 }
-                _ => anyhow::bail!("Manual mapping must target a canonical joint or standardized chain"),
+                _ => anyhow::bail!(
+                    "Manual mapping must target a canonical joint or standardized chain"
+                ),
             };
-            ensure!(mapped_targets.insert(target.clone()), "Conflicting manual assignment for target {target}");
+            ensure!(
+                mapped_targets.insert(target.clone()),
+                "Conflicting manual assignment for target {target}"
+            );
         }
     }
     if let Some(filter) = &settings.rig.collision_filter {
         ensure!(filter.groups.len() <= 65, "Too many collision categories");
         let mut ids = std::collections::HashSet::from([crate::management::DEFAULT_BONE_GROUP]);
         for group in &filter.groups {
-            ensure!(!group.id.trim().is_empty() && group.id.len() <= 96 && ids.insert(group.id.as_str()), "Invalid collision category");
-            ensure!(group.node_ids.len() <= 4096 && group.node_ids.iter().all(|id| valid_node_id(id)), "Invalid collision category membership");
+            ensure!(
+                !group.id.trim().is_empty()
+                    && group.id.len() <= 96
+                    && ids.insert(group.id.as_str()),
+                "Invalid collision category"
+            );
+            ensure!(
+                group.node_ids.len() <= 4096 && group.node_ids.iter().all(|id| valid_node_id(id)),
+                "Invalid collision category membership"
+            );
         }
         let mut pairs = std::collections::HashSet::new();
         for pair in &filter.collisions {
-            ensure!(ids.contains(pair.first.as_str()) && ids.contains(pair.second.as_str()), "Unknown collision category");
-            let key = if pair.first <= pair.second { (&pair.first, &pair.second) } else { (&pair.second, &pair.first) };
+            ensure!(
+                ids.contains(pair.first.as_str()) && ids.contains(pair.second.as_str()),
+                "Unknown collision category"
+            );
+            let key = if pair.first <= pair.second {
+                (&pair.first, &pair.second)
+            } else {
+                (&pair.second, &pair.first)
+            };
             ensure!(pairs.insert(key), "Duplicate collision relationship");
         }
     }
-    ensure!(settings.rig.spring_groups.len() <= 65, "Too many secondary-motion groups");
+    ensure!(
+        settings.rig.spring_groups.len() <= 65,
+        "Too many secondary-motion groups"
+    );
     let mut total_spring_nodes = 0_usize;
     let mut group_ids = std::collections::HashSet::new();
     for group in &settings.rig.spring_groups {
@@ -1419,11 +1601,16 @@ fn validate_settings(settings: &CharacterSettings) -> Result<()> {
                 && group.preset_id.len() <= 160,
             "Secondary-motion group identity is invalid"
         );
-        ensure!(group_ids.insert(group.id.as_str()), "Duplicate secondary-motion group ID");
+        ensure!(
+            group_ids.insert(group.id.as_str()),
+            "Duplicate secondary-motion group ID"
+        );
         if let Some(grouping) = &settings.rig.bone_grouping {
-            ensure!(group.id == crate::management::DEFAULT_BONE_GROUP
-                || grouping.groups.iter().any(|entry| entry.id == group.id),
-                "Physics settings reference an unknown bone group");
+            ensure!(
+                group.id == crate::management::DEFAULT_BONE_GROUP
+                    || grouping.groups.iter().any(|entry| entry.id == group.id),
+                "Physics settings reference an unknown bone group"
+            );
         }
         ensure!(
             (settings.rig.organization.is_some()
@@ -1459,8 +1646,11 @@ fn validate_settings(settings: &CharacterSettings) -> Result<()> {
 }
 
 fn valid_node_id(id: &str) -> bool {
-    id.strip_prefix("n:")
-        .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()) && index.parse::<u32>().is_ok())
+    id.strip_prefix("n:").is_some_and(|index| {
+        !index.is_empty()
+            && index.bytes().all(|byte| byte.is_ascii_digit())
+            && index.parse::<u32>().is_ok()
+    })
 }
 
 pub(crate) fn run() -> Result<()> {
@@ -1475,26 +1665,48 @@ pub(crate) fn run() -> Result<()> {
     );
     let mut request = serde_json::from_slice::<Request>(&input)?;
     if let Request::CameraSample { path, time_seconds } = &request {
-        let sample = emotes::load_camera_track_cached(path)
-            .map(|track| track.editor_sample(*time_seconds));
+        let sample =
+            emotes::load_camera_track_cached(path).map(|track| track.editor_sample(*time_seconds));
         println!("{}", serde_json::json!({ "cameraSample": sample }));
         return Ok(());
     }
-    if let Request::RootMotionReview { emote_id, character_ids, slot_assignments } = &request {
+    if let Request::RootMotionReview {
+        emote_id,
+        character_ids,
+        slot_assignments,
+    } = &request
+    {
         let store = Store::user()?;
         let library = emotes::load_library(&store)?;
-        let emote = library.emotes.iter().find(|emote| emote.id == *emote_id).context("Emote not found")?;
+        let emote = library
+            .emotes
+            .iter()
+            .find(|emote| emote.id == *emote_id)
+            .context("Emote not found")?;
         let cfg = configuration(&store)?;
         let mut performers = resolve_emote_performers(emote, &cfg, character_ids, slot_assignments);
         if performers.is_empty() {
-            let ids: Vec<_> = (0..emote.slots.len().max(1)).map(|i| format!("review:{i}")).collect();
-            let slots = ids.iter().zip(&emote.slots).map(|(id, slot)| (id.clone(), slot.id.clone())).collect();
+            let ids: Vec<_> = (0..emote.slots.len().max(1))
+                .map(|i| format!("review:{i}"))
+                .collect();
+            let slots = ids
+                .iter()
+                .zip(&emote.slots)
+                .map(|(id, slot)| (id.clone(), slot.id.clone()))
+                .collect();
             performers = emotes::assign_performers(emote, &ids, &slots, 1.0).unwrap_or_default();
         }
-        let review = super::root_motion::resolve(&emote.root_motion, &performers,
-            emote.camera_motion_path.as_deref(), emote.formation == crate::management::FormationPreset::None,
-            emote.motion_loop || emote.looping);
-        println!("{}", serde_json::json!({ "rows": review.rows, "roles": review.roles, "cameraStatus": review.camera_status }));
+        let review = super::root_motion::resolve(
+            &emote.root_motion,
+            &performers,
+            emote.camera_motion_path.as_deref(),
+            emote.formation == crate::management::FormationPreset::None,
+            emote.motion_loop || emote.looping,
+        );
+        println!(
+            "{}",
+            serde_json::json!({ "rows": review.rows, "roles": review.roles, "cameraStatus": review.camera_status })
+        );
         return Ok(());
     }
     if matches!(&request, Request::DanceStatus) {
@@ -1550,7 +1762,10 @@ pub(crate) fn run() -> Result<()> {
             "emoteLibrary": library,
             "emoteAssetStatuses": statuses,
         });
-        if let (Some(obj), Some(extra_obj)) = (response.as_object_mut(), extra.as_ref().and_then(|v| v.as_object())) {
+        if let (Some(obj), Some(extra_obj)) = (
+            response.as_object_mut(),
+            extra.as_ref().and_then(|v| v.as_object()),
+        ) {
             for (k, v) in extra_obj {
                 obj.insert(k.clone(), v.clone());
             }
@@ -1561,7 +1776,10 @@ pub(crate) fn run() -> Result<()> {
     if let Request::SetCharacterZDepth { id, z_depth } = &request {
         let mut store = Store::user()?;
         set_character_z_depth(&mut store, id, *z_depth)?;
-        println!("{}", serde_json::json!({ "ok": true, "id": id, "zDepth": z_depth.clamp(-10.0, 10.0) }));
+        println!(
+            "{}",
+            serde_json::json!({ "ok": true, "id": id, "zDepth": z_depth.clamp(-10.0, 10.0) })
+        );
         return Ok(());
     }
     let rig_character_id = match &request {
@@ -1585,7 +1803,11 @@ pub(crate) fn run() -> Result<()> {
             language: state.language,
             drag_hit_area: state.drag_hit_area,
             render_mode: state.render_mode,
-            render_scale: if state.render_scale > 0.0 { state.render_scale } else { 1.0 },
+            render_scale: if state.render_scale > 0.0 {
+                state.render_scale
+            } else {
+                1.0
+            },
             graphics_adapters: super::rendering::enumerate_graphics_adapters(),
             model_gpu: state.model_gpu.clone(),
             model_gpu_status: store
@@ -1624,15 +1846,18 @@ pub(crate) fn run() -> Result<()> {
             store.set(OVERLAY_PAUSED, &true)?;
             let selection = crate::hosts::implementation::pick_wander_area();
             store.set(OVERLAY_PAUSED, &paused)?;
-            request = selection.map_err(anyhow::Error::msg)?
+            request = selection
+                .map_err(anyhow::Error::msg)?
                 .map_or(Request::Snapshot, |area| Request::SetWanderArea { area });
         }
         #[cfg(not(target_os = "linux"))]
         anyhow::bail!("Desktop area selection is currently available on Linux");
     }
     if let Request::SetWanderArea { area } = &request {
-        ensure!((160..=8192).contains(&area.width) && (180..=8192).contains(&area.height),
-            "Choose an area between 160 × 180 and 8192 × 8192 logical pixels");
+        ensure!(
+            (160..=8192).contains(&area.width) && (180..=8192).contains(&area.height),
+            "Choose an area between 160 × 180 and 8192 × 8192 logical pixels"
+        );
         #[cfg(target_os = "linux")]
         crate::hosts::implementation::validate_wander_area(*area)?;
     }
@@ -1711,7 +1936,9 @@ pub(crate) fn run() -> Result<()> {
     #[cfg(target_os = "linux")]
     let is_render_mode_change = matches!(
         &request,
-        Request::SetRenderMode { .. } | Request::SetRenderScale { .. } | Request::SetModelGpu { .. }
+        Request::SetRenderMode { .. }
+            | Request::SetRenderScale { .. }
+            | Request::SetModelGpu { .. }
     );
     #[cfg(target_os = "linux")]
     let explicit_start = matches!(
@@ -1739,11 +1966,7 @@ pub(crate) fn run() -> Result<()> {
                     "This PMX file appears to be a camera rig, not a character model. Attach it in Emotes → Camera instead."
                 );
             }
-            providers::validate_model_import(
-                &identity.provider,
-                model_path,
-                &store,
-            )?;
+            providers::validate_model_import(&identity.provider, model_path, &store)?;
         }
     }
     if let Request::Save { identity, id: _ } = &mut request {
@@ -1755,7 +1978,12 @@ pub(crate) fn run() -> Result<()> {
         }
     }
     let removed_performer = match &request {
-        Request::Remove { id } | Request::Update { id, enabled: Some(false), .. } => Some(id.clone()),
+        Request::Remove { id }
+        | Request::Update {
+            id,
+            enabled: Some(false),
+            ..
+        } => Some(id.clone()),
         _ => None,
     };
     let mut dance = handle_dance_control(&store, &request)?;
@@ -1807,7 +2035,10 @@ pub(crate) fn run() -> Result<()> {
                 Request::SetDragHitArea { mode } => state.drag_hit_area = mode,
                 Request::SetRenderMode { mode } => state.render_mode = mode,
                 Request::SetRenderScale { scale } => {
-                    ensure!(scale.is_finite() && (0.5..=1.5).contains(&scale), "Render scale must be between 0.5 and 1.5");
+                    ensure!(
+                        scale.is_finite() && (0.5..=1.5).contains(&scale),
+                        "Render scale must be between 0.5 and 1.5"
+                    );
                     state.render_scale = scale;
                 }
                 Request::SetModelGpu { adapter } => {
@@ -1815,7 +2046,10 @@ pub(crate) fn run() -> Result<()> {
                         .map(|s| s.trim().to_owned())
                         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"));
                 }
-                Request::SetPaused { .. } | Request::DanceControl { .. } | Request::EmoteLibrary { .. } | Request::SetCharacterZDepth { .. } => {}
+                Request::SetPaused { .. }
+                | Request::DanceControl { .. }
+                | Request::EmoteLibrary { .. }
+                | Request::SetCharacterZDepth { .. } => {}
                 Request::SetPauseProcesses { processes } => {
                     let mut normalized = Vec::new();
                     for process in processes {
@@ -1838,7 +2072,10 @@ pub(crate) fn run() -> Result<()> {
                 Request::SetEnvironment { environment } => state.environment = environment,
                 Request::SetPickingDebug { enabled } => state.environment.picking_debug = enabled,
                 Request::ReleaseWindow { id } => {
-                    let character = state.companions.iter_mut().find(|item| item.id == id)
+                    let character = state
+                        .companions
+                        .iter_mut()
+                        .find(|item| item.id == id)
                         .context("Character no longer exists")?;
                     character.taskbar_placement = None;
                     character.position_revision = character.position_revision.wrapping_add(1);
@@ -1854,16 +2091,25 @@ pub(crate) fn run() -> Result<()> {
                     };
                 }
                 Request::SyncCharacter { id } => {
-                    let character = state.companions.iter_mut().find(|item| item.id == id)
+                    let character = state
+                        .companions
+                        .iter_mut()
+                        .find(|item| item.id == id)
                         .context("Character no longer exists")?;
                     character.overrides = Some(Overrides::default());
                     character.scale_override = None;
                 }
                 Request::SetCharacterScale { id, scale } => {
                     if let Some(scale) = scale {
-                        ensure!((25..=200).contains(&scale.percent), "Size must be between 25% and 200%");
+                        ensure!(
+                            (25..=200).contains(&scale.percent),
+                            "Size must be between 25% and 200%"
+                        );
                     }
-                    let character = state.companions.iter_mut().find(|item| item.id == id)
+                    let character = state
+                        .companions
+                        .iter_mut()
+                        .find(|item| item.id == id)
                         .context("Character no longer exists")?;
                     character.scale_override = scale;
                 }
@@ -1897,7 +2143,10 @@ pub(crate) fn run() -> Result<()> {
                         next.dance_lock_y = None;
                         next.dance_lock_z = None;
                         next.wander_mode = None;
-                        if item.overrides.as_ref().is_none_or(|current| !current.is_independent())
+                        if item
+                            .overrides
+                            .as_ref()
+                            .is_none_or(|current| !current.is_independent())
                             && next.resolve(&state.defaults) == state.defaults
                         {
                             *next = Overrides::default();
@@ -1935,10 +2184,18 @@ pub(crate) fn run() -> Result<()> {
                     overrides.follow_cursor = Some(follow);
                 }
                 Request::SetCanvasPosition { id, position } => {
-                    ensure!(position.x.is_finite() && position.y.is_finite()
-                        && position.x.abs() <= 100_000.0 && position.y.abs() <= 100_000.0
-                        && (-10.0..=10.0).contains(&position.z), "Invalid canvas position");
-                    let item = state.companions.iter_mut().find(|item| item.id == id)
+                    ensure!(
+                        position.x.is_finite()
+                            && position.y.is_finite()
+                            && position.x.abs() <= 100_000.0
+                            && position.y.abs() <= 100_000.0
+                            && (-10.0..=10.0).contains(&position.z),
+                        "Invalid canvas position"
+                    );
+                    let item = state
+                        .companions
+                        .iter_mut()
+                        .find(|item| item.id == id)
                         .context("Character no longer exists")?;
                     item.canvas_position = Some(position);
                     item.taskbar_placement = None;
@@ -1979,9 +2236,14 @@ pub(crate) fn run() -> Result<()> {
         }
         if let Some(mut preview) = emotes::load_preview(&store)? {
             let count = preview.performers.len();
-            preview.performers.retain(|performer| performer.character_id != id);
+            preview
+                .performers
+                .retain(|performer| performer.character_id != id);
             if preview.performers.len() != count {
-                emotes::save_preview(&store, &Some(preview).filter(|preview| !preview.performers.is_empty()))?;
+                emotes::save_preview(
+                    &store,
+                    &Some(preview).filter(|preview| !preview.performers.is_empty()),
+                )?;
             }
         }
     }
@@ -2034,54 +2296,78 @@ pub(crate) fn run() -> Result<()> {
         rig_character_id
             .as_deref()
             .map(|id| {
-            let character = state
-                .companions
-                .iter()
-                .find(|character| character.id == id)
-                .context("Character no longer exists")?;
-            let mut rig = providers::rig_tree(
-                &character.identity.provider,
-                Path::new(&character.identity.model),
-                &store,
-            )?;
-            rig.mapping_targets = canonical_mapping_targets();
-            for node in &mut rig.nodes {
-                if let Some(mapping) = character.settings.rig.mapping_overrides.get(&node.id) {
-                    node.canonical_id = mapping.clone();
-                }
-            }
-            if character.settings.shared.bone_assignment_policy == crate::management::BoneAssignmentPolicy::Auto {
-                use crate::app::animation::secondary_auto::{self, Node};
-                let config = &character.settings.rig;
-                let candidates: Vec<_> = rig.nodes.iter().map(|node| Node {
-                    id: &node.id,
-                    name: &node.name,
-                    parent: node.parent_id.as_deref(),
-                    eligible: node.canonical_id.is_none()
-                        && node.spring_default.is_none()
-                        && !config.mapping_overrides.contains_key(&node.id),
-                }).collect();
-                let mut groups = std::collections::BTreeMap::<_, crate::management::SpringGroupSettings>::new();
-                for edge in secondary_auto::detect(&candidates) {
-                    if config.motion_owners.contains_key(&edge.node)
-                        || config.bone_grouping.as_ref().is_some_and(|group| group.primary_group(&edge.node)
-                            != crate::management::DEFAULT_BONE_GROUP)
-                    { continue; }
-                    let (id, name, preset) = edge.family.settings();
-                    let Some(preset) = providers::secondary_motion_preset(preset) else { continue; };
-                    let group = groups.entry(id).or_insert_with(|| crate::management::SpringGroupSettings {
-                        id: id.into(), name: name.into(), node_ids: Vec::new(), preset_id: preset.id,
-                        enabled: true, damping: preset.damping, influence: 0.65, gravity_scale: 1.0,
-                        collision_enabled: true, collision_scale: 1.0,
-                    });
-                    if !group.node_ids.contains(&edge.node) {
-                        group.node_ids.push(edge.node);
+                let character = state
+                    .companions
+                    .iter()
+                    .find(|character| character.id == id)
+                    .context("Character no longer exists")?;
+                let mut rig = providers::rig_tree(
+                    &character.identity.provider,
+                    Path::new(&character.identity.model),
+                    &store,
+                )?;
+                rig.mapping_targets = canonical_mapping_targets();
+                for node in &mut rig.nodes {
+                    if let Some(mapping) = character.settings.rig.mapping_overrides.get(&node.id) {
+                        node.canonical_id = mapping.clone();
                     }
                 }
-                rig.automatic_springs = groups.into_values().collect();
-            }
-            Ok::<_, anyhow::Error>(rig)
-        })
+                if character.settings.shared.bone_assignment_policy
+                    == crate::management::BoneAssignmentPolicy::Auto
+                {
+                    use crate::app::animation::secondary_auto::{self, Node};
+                    let config = &character.settings.rig;
+                    let candidates: Vec<_> = rig
+                        .nodes
+                        .iter()
+                        .map(|node| Node {
+                            id: &node.id,
+                            name: &node.name,
+                            parent: node.parent_id.as_deref(),
+                            eligible: node.canonical_id.is_none()
+                                && node.spring_default.is_none()
+                                && !config.mapping_overrides.contains_key(&node.id),
+                        })
+                        .collect();
+                    let mut groups = std::collections::BTreeMap::<
+                        _,
+                        crate::management::SpringGroupSettings,
+                    >::new();
+                    for edge in secondary_auto::detect(&candidates) {
+                        if config.motion_owners.contains_key(&edge.node)
+                            || config.bone_grouping.as_ref().is_some_and(|group| {
+                                group.primary_group(&edge.node)
+                                    != crate::management::DEFAULT_BONE_GROUP
+                            })
+                        {
+                            continue;
+                        }
+                        let (id, name, preset) = edge.family.settings();
+                        let Some(preset) = providers::secondary_motion_preset(preset) else {
+                            continue;
+                        };
+                        let group = groups.entry(id).or_insert_with(|| {
+                            crate::management::SpringGroupSettings {
+                                id: id.into(),
+                                name: name.into(),
+                                node_ids: Vec::new(),
+                                preset_id: preset.id,
+                                enabled: true,
+                                damping: preset.damping,
+                                influence: 0.65,
+                                gravity_scale: 1.0,
+                                collision_enabled: true,
+                                collision_scale: 1.0,
+                            }
+                        });
+                        if !group.node_ids.contains(&edge.node) {
+                            group.node_ids.push(edge.node);
+                        }
+                    }
+                    rig.automatic_springs = groups.into_values().collect();
+                }
+                Ok::<_, anyhow::Error>(rig)
+            })
             .transpose()?
     };
     let emote_library = emotes::load_library(&store)?;
@@ -2098,7 +2384,11 @@ pub(crate) fn run() -> Result<()> {
         language: state.language,
         drag_hit_area: state.drag_hit_area,
         render_mode: state.render_mode,
-        render_scale: if state.render_scale > 0.0 { state.render_scale } else { 1.0 },
+        render_scale: if state.render_scale > 0.0 {
+            state.render_scale
+        } else {
+            1.0
+        },
         graphics_adapters: super::rendering::enumerate_graphics_adapters(),
         model_gpu: state.model_gpu.clone(),
         model_gpu_status: store
@@ -2151,18 +2441,27 @@ mod tests {
         use crate::management::CameraProjection;
 
         let store = Store::open(Path::new(":memory:"))?;
-        assert_eq!(environment(&store)?.camera_projection, CameraProjection::Perspective);
+        assert_eq!(
+            environment(&store)?.camera_projection,
+            CameraProjection::Perspective
+        );
 
         let state: Configuration = serde_json::from_value(serde_json::json!({
             "next_id": 1, "companions": [], "environment": {"alwaysOnTop": true}
         }))?;
-        assert_eq!(state.environment.camera_projection, CameraProjection::Perspective);
+        assert_eq!(
+            state.environment.camera_projection,
+            CameraProjection::Perspective
+        );
 
         let state: Configuration = serde_json::from_value(serde_json::json!({
             "next_id": 1, "companions": [], "environment": {"cameraProjection": "orthographic"}
         }))?;
         store.set(STATE, &state)?;
-        assert_eq!(environment(&store)?.camera_projection, CameraProjection::Orthographic);
+        assert_eq!(
+            environment(&store)?.camera_projection,
+            CameraProjection::Orthographic
+        );
         Ok(())
     }
 
@@ -2188,7 +2487,12 @@ mod tests {
             formation: FormationPreset::Circle,
             ..Default::default()
         };
-        handle_emote_library(&mut store, &EmoteLibraryCommand::Save { emote: emote.clone() })?;
+        handle_emote_library(
+            &mut store,
+            &EmoteLibraryCommand::Save {
+                emote: emote.clone(),
+            },
+        )?;
         let request = Request::DanceControl {
             character_id: "1".into(),
             command: DanceCommand::StartPerformance {
@@ -2202,11 +2506,17 @@ mod tests {
         let active = handle_dance_control(&store, &request)?.expect("performance started");
         assert_eq!(active.formation, FormationPreset::Circle);
         assert_eq!(active.performers[0].offset_z, 0.0);
-        assert_eq!(emotes::load_sessions(&store)?[0].formation, FormationPreset::Circle);
+        assert_eq!(
+            emotes::load_sessions(&store)?[0].formation,
+            FormationPreset::Circle
+        );
 
         emote.formation = FormationPreset::None;
         handle_emote_library(&mut store, &EmoteLibraryCommand::Save { emote })?;
-        assert_eq!(emotes::load_sessions(&store)?[0].formation, FormationPreset::None);
+        assert_eq!(
+            emotes::load_sessions(&store)?[0].formation,
+            FormationPreset::None
+        );
         Ok(())
     }
 
@@ -2278,7 +2588,12 @@ mod tests {
         };
 
         assert!(handle_dance_control(&store, &request).unwrap().is_none());
-        assert!(store.get::<DancePlayback>(DANCE_PLAYBACK).unwrap().is_none());
+        assert!(
+            store
+                .get::<DancePlayback>(DANCE_PLAYBACK)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
@@ -2335,7 +2650,11 @@ mod tests {
                 clip: "dance.vrma".into(),
             },
         };
-        assert!(handle_dance_control(&store, &blocked_play).unwrap().is_none());
+        assert!(
+            handle_dance_control(&store, &blocked_play)
+                .unwrap()
+                .is_none()
+        );
 
         let play_all = Request::DanceControl {
             character_id: "1".into(),
@@ -2366,18 +2685,21 @@ mod tests {
     #[test]
     fn rig_settings_accept_stable_node_ids_and_reject_malformed_references() {
         let mut settings = default_settings();
-        settings.rig.spring_groups.push(crate::management::SpringGroupSettings {
-            id: "cape".into(),
-            name: "Cape".into(),
-            node_ids: vec!["n:4".into(), "n:5".into()],
-            preset_id: "standard.cape".into(),
-            enabled: true,
-            influence: 0.8,
-            damping: 0.4,
-            gravity_scale: 1.0,
-            collision_enabled: true,
-            collision_scale: 1.0,
-        });
+        settings
+            .rig
+            .spring_groups
+            .push(crate::management::SpringGroupSettings {
+                id: "cape".into(),
+                name: "Cape".into(),
+                node_ids: vec!["n:4".into(), "n:5".into()],
+                preset_id: "standard.cape".into(),
+                enabled: true,
+                influence: 0.8,
+                damping: 0.4,
+                gravity_scale: 1.0,
+                collision_enabled: true,
+                collision_scale: 1.0,
+            });
         assert!(validate_settings(&settings).is_ok());
         settings.rig.spring_groups[0].node_ids[1] = "bone:5".into();
         assert!(validate_settings(&settings).is_err());
@@ -2387,34 +2709,67 @@ mod tests {
     fn motion_ownership_can_precede_physics_tuning_for_an_organization_group() {
         let mut settings = default_settings();
         settings.rig.organization = Some(crate::management::BoneOrganization {
-            groups: vec![crate::management::OrganizationGroup { id: "hair".into(), name: "Hair".into() }],
+            groups: vec![crate::management::OrganizationGroup {
+                id: "hair".into(),
+                name: "Hair".into(),
+            }],
             assignments: [("n:4".into(), "hair".into())].into_iter().collect(),
         });
-        settings.rig.motion_owners.insert("n:4".into(), "hair".into());
+        settings
+            .rig
+            .motion_owners
+            .insert("n:4".into(), "hair".into());
         assert!(validate_settings(&settings).is_ok());
-        settings.rig.motion_owners.insert("n:4".into(), "missing".into());
+        settings
+            .rig
+            .motion_owners
+            .insert("n:4".into(), "missing".into());
         assert!(validate_settings(&settings).is_err());
     }
 
     #[test]
     fn manual_mapping_accepts_canonical_and_chain_targets_but_rejects_custom_targets() {
         let mut settings = default_settings();
-        settings.rig.mapping_overrides.insert("n:4".into(), Some("Hips".into()));
+        settings
+            .rig
+            .mapping_overrides
+            .insert("n:4".into(), Some("Hips".into()));
         assert!(validate_settings(&settings).is_ok());
-        settings.rig.mapping_overrides.insert("n:4".into(), Some("Tail.0".into()));
+        settings
+            .rig
+            .mapping_overrides
+            .insert("n:4".into(), Some("Tail.0".into()));
         assert!(validate_settings(&settings).is_ok());
-        settings.rig.mapping_overrides.insert("n:5".into(), Some("Tail.0".into()));
+        settings
+            .rig
+            .mapping_overrides
+            .insert("n:5".into(), Some("Tail.0".into()));
         assert!(validate_settings(&settings).is_err());
         settings.rig.mapping_overrides.remove("n:5");
-        settings.rig.mapping_overrides.insert("n:5".into(), Some("Tail.Left.0".into()));
+        settings
+            .rig
+            .mapping_overrides
+            .insert("n:5".into(), Some("Tail.Left.0".into()));
         assert!(validate_settings(&settings).is_ok());
-        settings.rig.mapping_overrides.insert("n:5".into(), Some("randomName.0".into()));
+        settings
+            .rig
+            .mapping_overrides
+            .insert("n:5".into(), Some("randomName.0".into()));
         assert!(validate_settings(&settings).is_err());
         settings.rig.mapping_overrides.remove("n:5");
-        settings.rig.mapping_overrides.insert("n:4".into(), Some("randomName".into()));
+        settings
+            .rig
+            .mapping_overrides
+            .insert("n:4".into(), Some("randomName".into()));
         assert!(validate_settings(&settings).is_err());
-        settings.rig.mapping_overrides.insert("n:4".into(), Some("Hips".into()));
-        settings.rig.mapping_overrides.insert("n:5".into(), Some("Hips".into()));
+        settings
+            .rig
+            .mapping_overrides
+            .insert("n:4".into(), Some("Hips".into()));
+        settings
+            .rig
+            .mapping_overrides
+            .insert("n:5".into(), Some("Hips".into()));
         assert!(validate_settings(&settings).is_err());
         settings.rig.mapping_overrides.remove("n:5");
         settings.rig.mapping_overrides.insert("n:4".into(), None);
@@ -2430,12 +2785,20 @@ mod tests {
             cycle_diagnostics: 0,
             nodes: vec![
                 crate::management::RigNodeSnapshot {
-                    id: "n:1".into(), name: "hips".into(), parent_id: None,
-                    canonical_id: Some("Hips".into()), depth: 0, spring_default: None,
+                    id: "n:1".into(),
+                    name: "hips".into(),
+                    parent_id: None,
+                    canonical_id: Some("Hips".into()),
+                    depth: 0,
+                    spring_default: None,
                 },
                 crate::management::RigNodeSnapshot {
-                    id: "n:2".into(), name: "pelvis".into(), parent_id: None,
-                    canonical_id: None, depth: 0, spring_default: None,
+                    id: "n:2".into(),
+                    name: "pelvis".into(),
+                    parent_id: None,
+                    canonical_id: None,
+                    depth: 0,
+                    spring_default: None,
                 },
             ],
         };
@@ -2444,7 +2807,8 @@ mod tests {
         let overrides = [("n:2".into(), Some("Spine".into()))].into_iter().collect();
         assert!(validate_effective_mappings(&rig, &overrides).is_ok());
         let overrides = [("n:1".into(), None), ("n:2".into(), Some("Hips".into()))]
-            .into_iter().collect();
+            .into_iter()
+            .collect();
         assert!(validate_effective_mappings(&rig, &overrides).is_ok());
     }
 
@@ -2461,13 +2825,35 @@ mod tests {
         state.resolve();
         let rig = &state.companions[0].settings.rig;
         let organization = rig.organization.as_ref().unwrap();
-        assert_eq!(organization.assignments.get("n:2").map(String::as_str), Some("hair"));
-        assert_eq!(organization.assignments.get("n:1").map(String::as_str), Some("cape"));
-        assert_eq!(rig.motion_owners.get("n:2").map(String::as_str), Some("hair"));
+        assert_eq!(
+            organization.assignments.get("n:2").map(String::as_str),
+            Some("hair")
+        );
+        assert_eq!(
+            organization.assignments.get("n:1").map(String::as_str),
+            Some("cape")
+        );
+        assert_eq!(
+            rig.motion_owners.get("n:2").map(String::as_str),
+            Some("hair")
+        );
         let filter = rig.collision_filter.as_ref().unwrap();
         assert!(filter.groups.iter().any(|group| group.auto_humanoid));
-        assert!(filter.collisions.iter().any(|pair| pair.first == "cape" && pair.second == "hair"));
-        assert!(filter.groups.iter().find(|group| group.id == "cape").unwrap().node_ids.contains(&"n:2".into()));
+        assert!(
+            filter
+                .collisions
+                .iter()
+                .any(|pair| pair.first == "cape" && pair.second == "hair")
+        );
+        assert!(
+            filter
+                .groups
+                .iter()
+                .find(|group| group.id == "cape")
+                .unwrap()
+                .node_ids
+                .contains(&"n:2".into())
+        );
     }
 
     #[test]
@@ -2516,11 +2902,25 @@ mod tests {
             ["one.vrma", "two.vrma"]
         );
 
-        assert!(state.companions[0].overrides.as_ref().unwrap().idle_playlist.is_some());
+        assert!(
+            state.companions[0]
+                .overrides
+                .as_ref()
+                .unwrap()
+                .idle_playlist
+                .is_some()
+        );
         let restored: Configuration =
             serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
         assert_eq!(restored.drag_hit_area, DragHitArea::Bounds);
-        assert!(restored.companions[0].overrides.as_ref().unwrap().idle_playlist.is_some());
+        assert!(
+            restored.companions[0]
+                .overrides
+                .as_ref()
+                .unwrap()
+                .idle_playlist
+                .is_some()
+        );
     }
 
     #[test]
@@ -2534,18 +2934,23 @@ mod tests {
                     "debugIk": true, "debugSkeleton": false, "debugGaze": false},
                 "overrides": {"size": 125, "wanderMode": "offScreen"}
             }]
-        })).unwrap();
+        }))
+        .unwrap();
 
         state.resolve();
         assert_eq!(state.companions[0].settings.shared.size, 125);
-        assert_eq!(state.companions[0].settings.shared.wander_mode, state.defaults.wander_mode);
+        assert_eq!(
+            state.companions[0].settings.shared.wander_mode,
+            state.defaults.wander_mode
+        );
         state.companions[0].overrides = Some(Overrides::default());
         state.companions[0].scale_override = None;
         state.resolve();
         assert_eq!(state.companions[0].settings.shared.size, 150);
         assert!(state.companions[0].settings.debug_ik);
 
-        let mut restored: Configuration = serde_json::from_value(serde_json::to_value(state).unwrap()).unwrap();
+        let mut restored: Configuration =
+            serde_json::from_value(serde_json::to_value(state).unwrap()).unwrap();
         restored.defaults.size = 100;
         restored.defaults.foot_ik = false;
         restored.resolve();
@@ -2576,8 +2981,17 @@ mod tests {
         }))?;
         state.resolve();
         assert_eq!(state.companions[0].settings.shared.size, 125);
-        assert_eq!(state.companions[0].settings.shared.scale_mode, ScaleMode::FitToHeight);
-        assert!(!state.companions[0].overrides.as_ref().unwrap().is_independent());
+        assert_eq!(
+            state.companions[0].settings.shared.scale_mode,
+            ScaleMode::FitToHeight
+        );
+        assert!(
+            !state.companions[0]
+                .overrides
+                .as_ref()
+                .unwrap()
+                .is_independent()
+        );
         assert_eq!(state.companions[1].settings.shared.size, 150);
 
         state.defaults.scale_mode = ScaleMode::ModelScale;
@@ -2587,15 +3001,24 @@ mod tests {
         assert_eq!(state.companions[0].settings.shared.size, 125);
         assert!(state.companions[0].settings.shared.foot_ik);
         assert_eq!(state.companions[1].settings.shared.size, 170);
-        assert_eq!(state.companions[1].settings.shared.scale_mode, ScaleMode::ModelScale);
+        assert_eq!(
+            state.companions[1].settings.shared.scale_mode,
+            ScaleMode::ModelScale
+        );
         assert!(state.companions[1].settings.shared.follow_cursor);
 
         let first = &mut state.companions[0];
-        first.scale_override = Some(CharacterScale { mode: ScaleMode::ModelScale, percent: 137 });
+        first.scale_override = Some(CharacterScale {
+            mode: ScaleMode::ModelScale,
+            percent: 137,
+        });
         let mut reloaded: Configuration = serde_json::from_value(serde_json::to_value(state)?)?;
         reloaded.resolve();
         assert_eq!(reloaded.companions[0].settings.shared.size, 137);
-        reloaded.companions[1].scale_override = Some(CharacterScale { mode: ScaleMode::FitToHeight, percent: 135 });
+        reloaded.companions[1].scale_override = Some(CharacterScale {
+            mode: ScaleMode::FitToHeight,
+            percent: 135,
+        });
         reloaded.resolve();
         assert_eq!(reloaded.companions[1].settings.shared.size, 135);
         reloaded.companions[1].scale_override = None;
@@ -2636,7 +3059,10 @@ mod tests {
             for settings in [&actor.settings, &single.settings] {
                 assert_eq!(settings.wander_area.unwrap().x, 140);
                 assert_eq!(settings.wander_area.unwrap().width, 640);
-                assert_eq!(settings.shared.wander_mode, crate::management::WanderMode::InArea);
+                assert_eq!(
+                    settings.shared.wander_mode,
+                    crate::management::WanderMode::InArea
+                );
             }
             assert_eq!(actor.overrides.unwrap().is_independent(), actor.id == "2");
         }
@@ -2655,7 +3081,8 @@ mod tests {
                 "overrides": {"danceLockX": false, "danceLockY": true, "danceLockZ": false,
                     "size": 125, "behavior": "idle"}
             }]
-        })).unwrap();
+        }))
+        .unwrap();
 
         state.resolve();
         let character = &state.companions[0];
@@ -2712,37 +3139,59 @@ mod tests {
         use crate::management::{PerformerMode, PerformerSlotDefinition, PlacementMode};
 
         let mut store = Store::open(Path::new(":memory:"))?;
-        let companions = ["1", "2"].map(|id| serde_json::json!({
-            "id": id, "name": id, "model": "a.vrm", "provider": "vrm", "enabled": true,
-            "settings": {"roamingWidth": 1920, "roamingHeight": 1080,
-                "debugIk": false, "debugSkeleton": false, "debugGaze": false},
-            "overrides": {}
-        }));
-        let state: Configuration = serde_json::from_value(serde_json::json!({ "next_id": 3, "companions": companions }))?;
+        let companions = ["1", "2"].map(|id| {
+            serde_json::json!({
+                "id": id, "name": id, "model": "a.vrm", "provider": "vrm", "enabled": true,
+                "settings": {"roamingWidth": 1920, "roamingHeight": 1080,
+                    "debugIk": false, "debugSkeleton": false, "debugGaze": false},
+                "overrides": {}
+            })
+        });
+        let state: Configuration =
+            serde_json::from_value(serde_json::json!({ "next_id": 3, "companions": companions }))?;
         store.set(STATE, &state)?;
         let emote = EmoteDefinition {
             id: "fixed-test".into(),
             name: "Fixed test".into(),
             shared_motion_path: Some("motion.vmd".into()),
             performer_mode: PerformerMode::FixedSlots,
-            slots: vec![PerformerSlotDefinition { id: "lead".into(), ..Default::default() }],
+            slots: vec![PerformerSlotDefinition {
+                id: "lead".into(),
+                ..Default::default()
+            }],
             ..Default::default()
         };
-        handle_emote_library(&mut store, &EmoteLibraryCommand::Save { emote: emote.clone() })?;
-        let command = |command| Request::DanceControl { character_id: String::new(), command };
-        let started = handle_dance_control(&store, &command(DanceCommand::StartPerformance {
-            emote_id: emote.id,
-            character_ids: vec!["1".into()],
-            slot_assignments: [("1".into(), "lead".into())].into(),
-            placement_mode: PlacementMode::Automatic,
-            preview_only: false,
-        }))?.context("performance started")?;
+        handle_emote_library(
+            &mut store,
+            &EmoteLibraryCommand::Save {
+                emote: emote.clone(),
+            },
+        )?;
+        let command = |command| Request::DanceControl {
+            character_id: String::new(),
+            command,
+        };
+        let started = handle_dance_control(
+            &store,
+            &command(DanceCommand::StartPerformance {
+                emote_id: emote.id,
+                character_ids: vec!["1".into()],
+                slot_assignments: [("1".into(), "lead".into())].into(),
+                placement_mode: PlacementMode::Automatic,
+                preview_only: false,
+            }),
+        )?
+        .context("performance started")?;
 
-        let updated = handle_dance_control(&store, &command(DanceCommand::SetPerformers {
-            session_id: started.session_id.clone(),
-            character_ids: vec!["2".into(), "1".into()],
-            slot_assignments: [("2".into(), "lead".into())].into(),
-        }))?.context("performance continued")?;
+        let updated = handle_dance_control(
+            &store,
+            &command(DanceCommand::SetPerformers {
+                session_id: started.session_id.clone(),
+                character_ids: vec!["2".into(), "1".into()],
+                slot_assignments: [("2".into(), "lead".into())].into(),
+            }),
+        )?
+        .context("performance continued")?;
         assert_eq!(updated.session_id, started.session_id);
         assert_eq!(updated.anchor_monotonic_ms, started.anchor_monotonic_ms);
         assert_eq!(updated.audio_owner_id, "2");

@@ -34,10 +34,17 @@ pub struct MorphTrack {
 
 impl MorphTrack {
     pub fn sample(&self, seconds: f32) -> f32 {
-        let index = self.times.partition_point(|time| *time <= seconds).saturating_sub(1);
+        let index = self
+            .times
+            .partition_point(|time| *time <= seconds)
+            .saturating_sub(1);
         let next = (index + 1).min(self.times.len() - 1);
         let dt = self.times[next] - self.times[index];
-        let t = if dt > 0.0 { ((seconds - self.times[index]) / dt).clamp(0.0, 1.0) } else { 0.0 };
+        let t = if dt > 0.0 {
+            ((seconds - self.times[index]) / dt).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         self.weights[index] + (self.weights[next] - self.weights[index]) * t
     }
 }
@@ -60,11 +67,21 @@ pub struct NamedTrack {
 
 impl NamedTrack {
     pub fn sample(&self, seconds: f32) -> (Vec3, Quat) {
-        let index = self.times.partition_point(|time| *time <= seconds).saturating_sub(1);
+        let index = self
+            .times
+            .partition_point(|time| *time <= seconds)
+            .saturating_sub(1);
         let next = (index + 1).min(self.times.len() - 1);
         let dt = self.times[next] - self.times[index];
-        let t = if dt > 0.0 { ((seconds - self.times[index]) / dt).clamp(0.0, 1.0) } else { 0.0 };
-        (self.translations[index].lerp(self.translations[next], t), self.rotations[index].slerp(self.rotations[next], t))
+        let t = if dt > 0.0 {
+            ((seconds - self.times[index]) / dt).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (
+            self.translations[index].lerp(self.translations[next], t),
+            self.rotations[index].slerp(self.rotations[next], t),
+        )
     }
 
     pub fn has_motion(&self) -> bool {
@@ -165,40 +182,108 @@ impl Clip {
     }
 
     /// Installs validated named morph curves sharing a timeline.
-    pub fn set_morph_tracks(&mut self, times: Vec<f32>, tracks: Vec<SampledMorphTrack>) -> Result<()> {
-        ensure!(!times.is_empty() && times.iter().all(|t| t.is_finite()) && times.windows(2).all(|w| w[0] < w[1]), "invalid morph timeline");
-        ensure!(times.len().saturating_mul(tracks.len()) <= 4_000_000, "morph motion exceeds sample limit");
+    pub fn set_morph_tracks(
+        &mut self,
+        times: Vec<f32>,
+        tracks: Vec<SampledMorphTrack>,
+    ) -> Result<()> {
+        ensure!(
+            !times.is_empty()
+                && times.iter().all(|t| t.is_finite())
+                && times.windows(2).all(|w| w[0] < w[1]),
+            "invalid morph timeline"
+        );
+        ensure!(
+            times.len().saturating_mul(tracks.len()) <= 4_000_000,
+            "morph motion exceeds sample limit"
+        );
         let mut names = std::collections::HashSet::new();
         for track in &tracks {
-            ensure!(!track.name.trim().is_empty() && track.name.len() <= 1024 && names.insert(&track.name), "invalid or duplicate morph name");
-            ensure!(track.weights.len() == times.len() && track.weights.iter().all(|value| value.is_finite() && (0.0..=1.0).contains(value)), "invalid morph weights");
+            ensure!(
+                !track.name.trim().is_empty()
+                    && track.name.len() <= 1024
+                    && names.insert(&track.name),
+                "invalid or duplicate morph name"
+            );
+            ensure!(
+                track.weights.len() == times.len()
+                    && track
+                        .weights
+                        .iter()
+                        .all(|value| value.is_finite() && (0.0..=1.0).contains(value)),
+                "invalid morph weights"
+            );
         }
         let times: Arc<[f32]> = times.into();
-        self.morph_tracks = tracks.into_iter().map(|track| MorphTrack {
-            name: track.name, times: Arc::clone(&times), weights: track.weights,
-        }).collect();
+        self.morph_tracks = tracks
+            .into_iter()
+            .map(|track| MorphTrack {
+                name: track.name,
+                times: Arc::clone(&times),
+                weights: track.weights,
+            })
+            .collect();
         Ok(())
     }
 
     /// Adds model-specific channels sharing a validated timeline.
-    pub fn set_named_tracks(&mut self, times: Vec<f32>, tracks: Vec<NamedSampledTrack>) -> Result<()> {
-        ensure!(!times.is_empty() && times.iter().all(|t| t.is_finite()) && times.windows(2).all(|w| w[0] < w[1]), "invalid named track timeline");
-        ensure!(times.len().saturating_mul(tracks.len()) <= 4_000_000, "named motion exceeds sample limit");
+    pub fn set_named_tracks(
+        &mut self,
+        times: Vec<f32>,
+        tracks: Vec<NamedSampledTrack>,
+    ) -> Result<()> {
+        ensure!(
+            !times.is_empty()
+                && times.iter().all(|t| t.is_finite())
+                && times.windows(2).all(|w| w[0] < w[1]),
+            "invalid named track timeline"
+        );
+        ensure!(
+            times.len().saturating_mul(tracks.len()) <= 4_000_000,
+            "named motion exceeds sample limit"
+        );
         let mut names = std::collections::HashSet::new();
         for track in &tracks {
-            ensure!(!track.name.trim().is_empty() && track.name.len() <= 1024 && names.insert(&track.name), "invalid or duplicate named track");
-            ensure!(track.translations.len() == times.len() && track.rotations.len() == times.len(), "invalid named track sample count");
-            ensure!(track.translations.iter().all(|v| Vec3::from_array(*v).is_finite()) && track.rotations.iter().all(|v| {
-                let q = Quat::from_array(*v); q.is_finite() && q.length_squared() > 1e-8
-            }), "invalid named track transform");
+            ensure!(
+                !track.name.trim().is_empty()
+                    && track.name.len() <= 1024
+                    && names.insert(&track.name),
+                "invalid or duplicate named track"
+            );
+            ensure!(
+                track.translations.len() == times.len() && track.rotations.len() == times.len(),
+                "invalid named track sample count"
+            );
+            ensure!(
+                track
+                    .translations
+                    .iter()
+                    .all(|v| Vec3::from_array(*v).is_finite())
+                    && track.rotations.iter().all(|v| {
+                        let q = Quat::from_array(*v);
+                        q.is_finite() && q.length_squared() > 1e-8
+                    }),
+                "invalid named track transform"
+            );
         }
         let times: Arc<[f32]> = times.into();
-        self.named_tracks = tracks.into_iter().map(|track| NamedTrack {
-            name: track.name,
-            times: Arc::clone(&times),
-            translations: track.translations.into_iter().map(Vec3::from_array).collect(),
-            rotations: track.rotations.into_iter().map(|q| Quat::from_array(q).normalize()).collect(),
-        }).collect();
+        self.named_tracks = tracks
+            .into_iter()
+            .map(|track| NamedTrack {
+                name: track.name,
+                times: Arc::clone(&times),
+                translations: track
+                    .translations
+                    .into_iter()
+                    .map(Vec3::from_array)
+                    .collect(),
+                rotations: track
+                    .rotations
+                    .into_iter()
+                    .map(|q| Quat::from_array(q).normalize())
+                    .collect(),
+            })
+            .collect();
         Ok(())
     }
 

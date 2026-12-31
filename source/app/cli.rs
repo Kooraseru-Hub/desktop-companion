@@ -300,7 +300,10 @@ pub(crate) fn state_command() -> Result<bool> {
                 .restore(&root()?.join("workshop/collections").join(name))?;
         }
         "--diagnose-vmd" => {
-            ensure!(args.len() >= 2, "--diagnose-vmd requires a .vmd path [seconds]");
+            ensure!(
+                args.len() >= 2,
+                "--diagnose-vmd requires a .vmd path [seconds]"
+            );
             let seconds = args
                 .get(2)
                 .and_then(|s| s.to_str())

@@ -113,8 +113,14 @@ pub fn import(path: &Path) -> Result<Asset> {
         }
     }
     if let (Some(hips), Some(spine)) = (
-        bindings.iter().find(|binding| binding.bone == Bone::Hips).map(|binding| binding.node),
-        bindings.iter().find(|binding| binding.bone == Bone::Spine).map(|binding| binding.node),
+        bindings
+            .iter()
+            .find(|binding| binding.bone == Bone::Hips)
+            .map(|binding| binding.node),
+        bindings
+            .iter()
+            .find(|binding| binding.bone == Bone::Spine)
+            .map(|binding| binding.node),
     ) && !is_descendant(&nodes, spine, hips)
         && !is_descendant(&nodes, hips, spine)
     {
@@ -145,9 +151,18 @@ pub fn import(path: &Path) -> Result<Asset> {
         .collect();
     let unsupported_morphs = source.morphs.morphs.len().saturating_sub(morphs.len());
     if unsupported_morphs > 0 {
-        let examples = source.morphs.morphs.iter().filter(|morph| !matches!(morph.morph_data, MorphData::Vertex(_)))
-            .take(12).map(|morph| format!("{} ({:?})", morph.name, morph.morph_data)).collect::<Vec<_>>().join(", ");
-        eprintln!("PMX facial import: {unsupported_morphs} non-vertex morphs are not supported: {examples}");
+        let examples = source
+            .morphs
+            .morphs
+            .iter()
+            .filter(|morph| !matches!(morph.morph_data, MorphData::Vertex(_)))
+            .take(12)
+            .map(|morph| format!("{} ({:?})", morph.name, morph.morph_data))
+            .collect::<Vec<_>>()
+            .join(", ");
+        eprintln!(
+            "PMX facial import: {unsupported_morphs} non-vertex morphs are not supported: {examples}"
+        );
     }
     ensure!(
         count.saturating_mul(morphs.len()) <= 16_000_000,
@@ -361,11 +376,22 @@ pub fn import(path: &Path) -> Result<Asset> {
     // repeats a name, one expression drives all targets with that name.
     let mut expression_map = std::collections::BTreeMap::<String, Vec<MorphBinding>>::new();
     for (i, (name, _)) in morphs.iter().enumerate() {
-        let name = if name.trim().is_empty() { format!("Unnamed morph {}", i + 1) } else { name.to_string() };
+        let name = if name.trim().is_empty() {
+            format!("Unnamed morph {}", i + 1)
+        } else {
+            name.to_string()
+        };
         let bindings = expression_map.entry(name).or_default();
-        bindings.extend(mesh_nodes.iter().map(|&node| MorphBinding { node, target: i as u32, weight: 1. }));
+        bindings.extend(mesh_nodes.iter().map(|&node| MorphBinding {
+            node,
+            target: i as u32,
+            weight: 1.,
+        }));
     }
-    let expressions = expression_map.into_iter().map(|(name, morphs)| Expression { name, morphs }).collect();
+    let expressions = expression_map
+        .into_iter()
+        .map(|(name, morphs)| Expression { name, morphs })
+        .collect();
     let asset = Asset {
         model: Some(Model {
             nodes,
@@ -499,8 +525,8 @@ fn pmx_joint_table() -> &'static companion_joints::MappingTable {
 }
 
 fn canonical_to_vca_bone(joint: companion_joints::CanonicalJoint) -> Option<Bone> {
-    use companion_joints::CanonicalJoint as J;
     use Bone::*;
+    use companion_joints::CanonicalJoint as J;
     Some(match joint {
         J::Hips => Hips,
         J::Spine => Spine,

@@ -78,17 +78,34 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Clip> {
         });
     }
     let mut clip = Clip::from_sampled_tracks(sampled.duration, sampled.times.clone(), tracks);
-    clip.authored_face_bones = sampled.authored_face_bones.into_iter().map(to_human_bone).collect();
-    clip.set_named_tracks(sampled.times.clone(), sampled.named_tracks.into_iter().map(|track| {
-        crate::app::clip::NamedSampledTrack {
-            name: track.name,
-            translations: track.translations,
-            rotations: track.rotations,
-        }
-    }).collect())?;
-    clip.set_morph_tracks(sampled.times, sampled.morph_tracks.into_iter().map(|track| {
-        crate::app::clip::SampledMorphTrack { name: track.name, weights: track.weights }
-    }).collect())?;
+    clip.authored_face_bones = sampled
+        .authored_face_bones
+        .into_iter()
+        .map(to_human_bone)
+        .collect();
+    clip.set_named_tracks(
+        sampled.times.clone(),
+        sampled
+            .named_tracks
+            .into_iter()
+            .map(|track| crate::app::clip::NamedSampledTrack {
+                name: track.name,
+                translations: track.translations,
+                rotations: track.rotations,
+            })
+            .collect(),
+    )?;
+    clip.set_morph_tracks(
+        sampled.times,
+        sampled
+            .morph_tracks
+            .into_iter()
+            .map(|track| crate::app::clip::SampledMorphTrack {
+                name: track.name,
+                weights: track.weights,
+            })
+            .collect(),
+    )?;
     Ok(clip)
 }
 
@@ -163,11 +180,22 @@ mod tests {
         }
         bytes.extend_from_slice(&[0u8; 12]);
         let clip = decode(&bytes).unwrap();
-        let motion = crate::app::animation::canonical::Motion::compile("test".into(), &clip, None).unwrap();
-        let restored = crate::app::animation::canonical::Motion::decode(&motion.encode().unwrap()).unwrap().into_clip();
-        let tail = restored.named_tracks.iter().find(|track| track.name == "Tail").unwrap();
+        let motion =
+            crate::app::animation::canonical::Motion::compile("test".into(), &clip, None).unwrap();
+        let restored = crate::app::animation::canonical::Motion::decode(&motion.encode().unwrap())
+            .unwrap()
+            .into_clip();
+        let tail = restored
+            .named_tracks
+            .iter()
+            .find(|track| track.name == "Tail")
+            .unwrap();
         assert!((tail.sample(restored.duration).0.x - 0.16).abs() < 1e-5);
-        let mouth = restored.morph_tracks.iter().find(|track| track.name == "あ").unwrap();
+        let mouth = restored
+            .morph_tracks
+            .iter()
+            .find(|track| track.name == "あ")
+            .unwrap();
         assert!((mouth.sample(0.5) - 0.5).abs() < 1e-5);
         assert!((mouth.sample(1.0) - 1.0).abs() < 1e-5);
     }

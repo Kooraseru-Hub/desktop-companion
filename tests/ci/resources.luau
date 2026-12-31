@@ -70,7 +70,8 @@ const decodeCases: (Serde.Format, string) -> { ResourceCase } = Serde.decode
 const resourceCases = decodeCases("json", Fs.readFile("tests/ci/resource-cases.json"))
 
 for _, case in resourceCases do
-	local success, failure = pcall(preservesBaseline, { files = case.files, defaults = case.defaults })
+	local input: Input = { files = case.files, defaults = case.defaults, valid = false }
+	local success, failure = pcall(preservesBaseline, input)
 	assert(success, case.name .. ": " .. tostring(failure))
 	print("PASS: " .. case.name)
 end

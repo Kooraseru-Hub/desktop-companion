@@ -4,9 +4,7 @@ use anyhow::{Context, Result};
 use raw_window_handle::{
     RawDisplayHandle, RawWindowHandle, WaylandDisplayHandle, WaylandWindowHandle,
 };
-use smithay_client_toolkit::shell::{
-    WaylandSurface, wlr_layer::LayerSurface, xdg::window::Window,
-};
+use smithay_client_toolkit::shell::{WaylandSurface, wlr_layer::LayerSurface, xdg::window::Window};
 use std::ptr::NonNull;
 use wayland_client::{Connection, Proxy};
 
@@ -51,12 +49,8 @@ impl LayerGpuSurface {
         connection: Connection,
         layer: LayerSurface,
     ) -> Result<Self> {
-        let surface = create_wayland_surface(
-            instance,
-            &connection,
-            layer.wl_surface(),
-            "layer-shell",
-        )?;
+        let surface =
+            create_wayland_surface(instance, &connection, layer.wl_surface(), "layer-shell")?;
         Ok(Self {
             surface,
             _layer: layer,
@@ -83,17 +77,9 @@ impl XdgGpuSurface {
     ///
     /// # Errors
     /// Reports unavailable native handles or GPU surface creation failure.
-    pub fn new(
-        instance: &wgpu::Instance,
-        connection: Connection,
-        window: Window,
-    ) -> Result<Self> {
-        let surface = create_wayland_surface(
-            instance,
-            &connection,
-            window.wl_surface(),
-            "xdg-toplevel",
-        )?;
+    pub fn new(instance: &wgpu::Instance, connection: Connection, window: Window) -> Result<Self> {
+        let surface =
+            create_wayland_surface(instance, &connection, window.wl_surface(), "xdg-toplevel")?;
         Ok(Self {
             surface,
             _window: window,

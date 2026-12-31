@@ -4,8 +4,8 @@ use super::{AvatarCamera, Renderer, SharedWorldRenderer};
 use bevy::{
     camera::{RenderTarget, visibility::RenderLayers},
     prelude::{
-        Assets, Camera, Camera3d, Children, Mesh3d, ClearColorConfig, Color, Entity, GlobalTransform, Image, Msaa, On, Projection,
-        ResMut, Resource, Transform, With,
+        Assets, Camera, Camera3d, Children, ClearColorConfig, Color, Entity, GlobalTransform,
+        Image, Mesh3d, Msaa, On, Projection, ResMut, Resource, Transform, With,
     },
     render::{
         render_resource::TextureFormat,
@@ -40,10 +40,16 @@ impl Renderer {
         let enabled = enabled && self.ready();
         let width = WIDTH as f32 * width_ratio;
         let scale = (1024.0 / width).min(1.0);
-        update_hit_capture_world(self.app.world_mut(), enabled, now, (
-            (width * scale).round() as u32,
-            (HEIGHT as f32 * scale).round().max(1.0) as u32,
-        ), RenderLayers::default());
+        update_hit_capture_world(
+            self.app.world_mut(),
+            enabled,
+            now,
+            (
+                (width * scale).round() as u32,
+                (HEIGHT as f32 * scale).round().max(1.0) as u32,
+            ),
+            RenderLayers::default(),
+        );
     }
 
     pub(crate) fn take_hit_capture(&mut self) -> (Option<RgbaImage>, bool) {
@@ -55,7 +61,8 @@ impl Renderer {
 impl SharedWorldRenderer {
     pub(crate) fn hit_camera(&mut self) -> Option<(Camera, GlobalTransform)> {
         let world = self.app.world_mut();
-        world.query_filtered::<(&Camera, &GlobalTransform), With<AvatarCamera>>()
+        world
+            .query_filtered::<(&Camera, &GlobalTransform), With<AvatarCamera>>()
             .iter(world)
             .next()
             .map(|(camera, transform)| (camera.clone(), *transform))
@@ -71,7 +78,10 @@ impl SharedWorldRenderer {
             if world.get::<Mesh3d>(entity).is_none() {
                 continue;
             }
-            let layers = world.get::<RenderLayers>(entity).cloned().unwrap_or_default();
+            let layers = world
+                .get::<RenderLayers>(entity)
+                .cloned()
+                .unwrap_or_default();
             if layers.iter().any(|layer| layer == INTERACTIVE_LAYER) != interactive {
                 let layers = if interactive {
                     layers.with(INTERACTIVE_LAYER)
@@ -82,7 +92,6 @@ impl SharedWorldRenderer {
             }
         }
     }
-
 
     pub(crate) fn update_hit_capture(
         &mut self,
@@ -97,8 +106,18 @@ impl SharedWorldRenderer {
             capture.result = None;
             capture.geometry_revision = capture.geometry_revision.wrapping_add(1);
         }
-        let mask_size = super::world_target_size(extent.0, extent.1, 320.0 / extent.0.max(extent.1).max(1) as f32);
-        update_hit_capture_world(self.app.world_mut(), enabled, now, mask_size, RenderLayers::layer(INTERACTIVE_LAYER));
+        let mask_size = super::world_target_size(
+            extent.0,
+            extent.1,
+            320.0 / extent.0.max(extent.1).max(1) as f32,
+        );
+        update_hit_capture_world(
+            self.app.world_mut(),
+            enabled,
+            now,
+            mask_size,
+            RenderLayers::layer(INTERACTIVE_LAYER),
+        );
     }
 
     pub(crate) fn hit_mask(&self) -> Option<&RgbaImage> {
@@ -116,134 +135,132 @@ fn update_hit_capture_world(
     (mask_w, mask_h): (u32, u32),
     layers: RenderLayers,
 ) {
-        world.init_resource::<HitCapture>();
-        world.resource_scope::<HitCapture, _>(|world, mut capture| {
-            if capture.size != (mask_w, mask_h) {
-                if let Some((request, _)) = capture.pending.take() {
-                    world.despawn(request);
+    world.init_resource::<HitCapture>();
+    world.resource_scope::<HitCapture, _>(|world, mut capture| {
+        if capture.size != (mask_w, mask_h) {
+            if let Some((request, _)) = capture.pending.take() {
+                world.despawn(request);
+            }
+            if let Some(camera) = capture.camera.take() {
+                if let Some(RenderTarget::Image(target)) = world.get::<RenderTarget>(camera) {
+                    let id = target.handle.id();
+                    world.resource_mut::<Assets<Image>>().remove(id);
                 }
-                if let Some(camera) = capture.camera.take() {
-                    if let Some(RenderTarget::Image(target)) = world.get::<RenderTarget>(camera) {
-                        let id = target.handle.id();
-                        world.resource_mut::<Assets<Image>>().remove(id);
-                    }
-                    world.despawn(camera);
-                }
-                capture.result = None;
-                capture.next = None;
-                capture.size = (mask_w, mask_h);
+                world.despawn(camera);
             }
-            if let Some(camera) = capture.camera {
-                world.get_mut::<Camera>(camera).unwrap().is_active = false;
-            }
-            if capture
-                .pending
-                .is_some_and(|(_, started)| now - started >= TIMEOUT)
-            {
-                capture.pending = None;
-                capture.result = None;
-                capture.failed = true;
-                eprintln!(
-                    "Character silhouette capture timed out; the overlay remains click-through"
-                );
-            }
-            if !enabled
-                || capture.failed
-                || capture.pending.is_some()
-                || capture.next.is_some_and(|next| now < next)
-            {
+            capture.result = None;
+            capture.next = None;
+            capture.size = (mask_w, mask_h);
+        }
+        if let Some(camera) = capture.camera {
+            world.get_mut::<Camera>(camera).unwrap().is_active = false;
+        }
+        if capture
+            .pending
+            .is_some_and(|(_, started)| now - started >= TIMEOUT)
+        {
+            capture.pending = None;
+            capture.result = None;
+            capture.failed = true;
+            eprintln!("Character silhouette capture timed out; the overlay remains click-through");
+        }
+        if !enabled
+            || capture.failed
+            || capture.pending.is_some()
+            || capture.next.is_some_and(|next| now < next)
+        {
+            return;
+        }
+        let target = {
+            let Some((transform, projection)) = world
+                .query_filtered::<(&Transform, &Projection), With<AvatarCamera>>()
+                .iter(world)
+                .next()
+                .map(|(transform, projection)| (*transform, projection.clone()))
+            else {
                 return;
-            }
-            let target = {
-                let Some((transform, projection)) = world
-                    .query_filtered::<(&Transform, &Projection), With<AvatarCamera>>()
-                    .iter(world)
-                    .next()
-                    .map(|(transform, projection)| (*transform, projection.clone()))
-                else {
-                    return;
-                };
-                let camera = match capture.camera {
-                    Some(camera) => {
-                        world.entity_mut(camera).insert((transform, projection));
-                        camera
+            };
+            let camera = match capture.camera {
+                Some(camera) => {
+                    world.entity_mut(camera).insert((transform, projection));
+                    camera
+                }
+                None => {
+                    let target =
+                        world
+                            .resource_mut::<Assets<Image>>()
+                            .add(Image::new_target_texture(
+                                mask_w,
+                                mask_h,
+                                TextureFormat::Rgba8UnormSrgb,
+                                None,
+                            ));
+                    let camera = world
+                        .spawn((
+                            Camera3d::default(),
+                            Camera {
+                                order: -1,
+                                clear_color: ClearColorConfig::Custom(Color::NONE),
+                                ..Default::default()
+                            },
+                            RenderTarget::Image(target.into()),
+                            projection,
+                            transform,
+                            bevy::core_pipeline::tonemapping::Tonemapping::None,
+                            bevy::core_pipeline::tonemapping::DebandDither::Disabled,
+                            Msaa::Off,
+                            layers,
+                        ))
+                        .id();
+                    capture.camera = Some(camera);
+                    camera
+                }
+            };
+            world.get_mut::<Camera>(camera).unwrap().is_active = true;
+            let RenderTarget::Image(target) = world.get::<RenderTarget>(camera).unwrap() else {
+                unreachable!("the hit capture camera targets an image");
+            };
+            target.handle.clone()
+        };
+        let geometry_revision = capture.geometry_revision;
+        let request = world
+            .spawn(Screenshot::image(target))
+            .observe(
+                move |event: On<ScreenshotCaptured>, mut capture: ResMut<HitCapture>| {
+                    if !capture
+                        .pending
+                        .is_some_and(|(entity, _)| entity == event.entity)
+                    {
+                        return;
                     }
-                    None => {
-                        let target =
-                            world
-                                .resource_mut::<Assets<Image>>()
-                                .add(Image::new_target_texture(
+                    capture.pending = None;
+                    if capture.geometry_revision != geometry_revision {
+                        return;
+                    }
+                    match event.image.clone().try_into_dynamic() {
+                        Ok(image) => {
+                            let image = image.into_rgba8();
+                            capture.result = Some(if image.dimensions() == (mask_w, mask_h) {
+                                image
+                            } else {
+                                image::imageops::resize(
+                                    &image,
                                     mask_w,
                                     mask_h,
-                                    TextureFormat::Rgba8UnormSrgb,
-                                    None,
-                                ));
-                        let camera = world
-                            .spawn((
-                                Camera3d::default(),
-                                Camera {
-                                    order: -1,
-                                    clear_color: ClearColorConfig::Custom(Color::NONE),
-                                    ..Default::default()
-                                },
-                                RenderTarget::Image(target.into()),
-                                projection,
-                                transform,
-                                bevy::core_pipeline::tonemapping::Tonemapping::None,
-                                bevy::core_pipeline::tonemapping::DebandDither::Disabled,
-                                Msaa::Off,
-                                layers,
-                            ))
-                            .id();
-                        capture.camera = Some(camera);
-                        camera
+                                    image::imageops::FilterType::Triangle,
+                                )
+                            });
+                        }
+                        Err(error) => {
+                            capture.result = None;
+                            capture.failed = true;
+                            eprintln!("Could not read character silhouette: {error}");
+                        }
                     }
-                };
-                world.get_mut::<Camera>(camera).unwrap().is_active = true;
-                let RenderTarget::Image(target) = world.get::<RenderTarget>(camera).unwrap() else {
-                    unreachable!("the hit capture camera targets an image");
-                };
-                target.handle.clone()
-            };
-            let geometry_revision = capture.geometry_revision;
-            let request = world
-                .spawn(Screenshot::image(target))
-                .observe(
-                    move |event: On<ScreenshotCaptured>, mut capture: ResMut<HitCapture>| {
-                        if !capture
-                            .pending
-                            .is_some_and(|(entity, _)| entity == event.entity)
-                        {
-                            return;
-                        }
-                        capture.pending = None;
-                        if capture.geometry_revision != geometry_revision {
-                            return;
-                        }
-                        match event.image.clone().try_into_dynamic() {
-                            Ok(image) => {
-                                let image = image.into_rgba8();
-                                capture.result = Some(if image.dimensions() == (mask_w, mask_h) {
-                                    image
-                                } else {
-                                    image::imageops::resize(
-                                        &image,
-                                        mask_w,
-                                        mask_h,
-                                        image::imageops::FilterType::Triangle,
-                                    )
-                                });
-                            }
-                            Err(error) => {
-                                capture.result = None;
-                                capture.failed = true;
-                                eprintln!("Could not read character silhouette: {error}");
-                            }
-                        }
-                    },
-                )
-                .id();
-            capture.pending = Some((request, now));
-            capture.next = Some(now + INTERVAL);
-        });
+                },
+            )
+            .id();
+        capture.pending = Some((request, now));
+        capture.next = Some(now + INTERVAL);
+    });
 }

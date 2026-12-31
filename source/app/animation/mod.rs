@@ -13,12 +13,12 @@ pub(crate) mod vmd;
 
 pub(crate) use crate::app::clip::Clip;
 use crate::app::clip::PoseValue;
+#[cfg(test)]
+use bevy::prelude::GlobalTransform;
 use bevy::{
     math::{Mat4, Quat, Vec3},
     prelude::{ChildOf, Component, Entity, Name, Resource, Transform, World},
 };
-#[cfg(test)]
-use bevy::prelude::GlobalTransform;
 use serde_vrm::vrm1::vrmc_vrm::humanoid::HumanBoneName as Bone;
 use std::collections::{HashMap, HashSet};
 
@@ -75,49 +75,57 @@ pub(crate) struct CompiledAppendSchedule {
 
 impl CompiledAppendSchedule {
     pub(crate) fn compile(constraints: Vec<CompiledAppendConstraint>) -> Self {
-        let sort_phase = |mut items: Vec<CompiledAppendConstraint>| -> (Vec<CompiledAppendConstraint>, usize) {
-            items.sort_by_key(|c| (c.deform_layer, c.source_index));
-            let target_set: HashMap<Entity, usize> = items
-                .iter()
-                .enumerate()
-                .map(|(i, c)| (c.target, i))
-                .collect();
-            let mut visited = vec![0u8; items.len()]; // 0=unvisited, 1=visiting, 2=done
-            let mut ordered = Vec::with_capacity(items.len());
-            let mut cycles = 0usize;
+        let sort_phase =
+            |mut items: Vec<CompiledAppendConstraint>| -> (Vec<CompiledAppendConstraint>, usize) {
+                items.sort_by_key(|c| (c.deform_layer, c.source_index));
+                let target_set: HashMap<Entity, usize> = items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| (c.target, i))
+                    .collect();
+                let mut visited = vec![0u8; items.len()]; // 0=unvisited, 1=visiting, 2=done
+                let mut ordered = Vec::with_capacity(items.len());
+                let mut cycles = 0usize;
 
-            fn visit(
-                idx: usize,
-                items: &[CompiledAppendConstraint],
-                target_set: &HashMap<Entity, usize>,
-                visited: &mut [u8],
-                ordered: &mut Vec<usize>,
-                cycles: &mut usize,
-            ) {
-                match visited[idx] {
-                    2 => return,
-                    1 => {
-                        *cycles += 1;
-                        return;
+                fn visit(
+                    idx: usize,
+                    items: &[CompiledAppendConstraint],
+                    target_set: &HashMap<Entity, usize>,
+                    visited: &mut [u8],
+                    ordered: &mut Vec<usize>,
+                    cycles: &mut usize,
+                ) {
+                    match visited[idx] {
+                        2 => return,
+                        1 => {
+                            *cycles += 1;
+                            return;
+                        }
+                        _ => {}
                     }
-                    _ => {}
+                    visited[idx] = 1;
+                    if let Some(&dep) = target_set.get(&items[idx].source)
+                        && dep != idx
+                    {
+                        visit(dep, items, target_set, visited, ordered, cycles);
+                    }
+                    visited[idx] = 2;
+                    ordered.push(idx);
                 }
-                visited[idx] = 1;
-                if let Some(&dep) = target_set.get(&items[idx].source)
-                    && dep != idx
-                {
-                    visit(dep, items, target_set, visited, ordered, cycles);
-                }
-                visited[idx] = 2;
-                ordered.push(idx);
-            }
 
-            for i in 0..items.len() {
-                visit(i, &items, &target_set, &mut visited, &mut ordered, &mut cycles);
-            }
-            let result = ordered.into_iter().map(|i| items[i].clone()).collect();
-            (result, cycles)
-        };
+                for i in 0..items.len() {
+                    visit(
+                        i,
+                        &items,
+                        &target_set,
+                        &mut visited,
+                        &mut ordered,
+                        &mut cycles,
+                    );
+                }
+                let result = ordered.into_iter().map(|i| items[i].clone()).collect();
+                (result, cycles)
+            };
 
         let (pre_raw, post_raw): (Vec<_>, Vec<_>) =
             constraints.into_iter().partition(|c| !c.after_physics);
@@ -223,13 +231,16 @@ impl Rig {
     }
 
     fn current_feet(&self, world: &World) -> [Vec3; 2] {
-        self.feet
-            .map(|point| self.current_root_point(world, point))
+        self.feet.map(|point| self.current_root_point(world, point))
     }
 }
 
 /// Bind only unique model node names; ambiguous names cannot identify a target safely.
-fn bind_named_joints(world: &World, root: Option<Entity>, humanoid: &HashMap<Bone, Joint>) -> HashMap<String, Joint> {
+fn bind_named_joints(
+    world: &World,
+    root: Option<Entity>,
+    humanoid: &HashMap<Bone, Joint>,
+) -> HashMap<String, Joint> {
     let humanoid_entities: HashSet<_> = humanoid.values().map(|joint| joint.entity).collect();
     let entities: Vec<_> = if let Some(root) = root {
         let mut stack = vec![root];
@@ -247,22 +258,40 @@ fn bind_named_joints(world: &World, root: Option<Entity>, humanoid: &HashMap<Bon
     let mut named = HashMap::new();
     let mut duplicates = HashSet::new();
     for entity in entities {
-        let (Some(name), Some(rest)) = (world.get::<bevy::prelude::Name>(entity), world.get::<Transform>(entity)) else { continue };
+        let (Some(name), Some(rest)) = (
+            world.get::<bevy::prelude::Name>(entity),
+            world.get::<Transform>(entity),
+        ) else {
+            continue;
+        };
         let name = name.as_str();
-        if duplicates.contains(name) { continue; }
+        if duplicates.contains(name) {
+            continue;
+        }
         if named.contains_key(name) {
             named.remove(name);
             duplicates.insert(name.to_owned());
             continue;
         }
-        named.insert(name.to_owned(), Joint { entity, rest: *rest, world: matrix(world, entity), dynamics: PoseDynamics::new(*rest) });
+        named.insert(
+            name.to_owned(),
+            Joint {
+                entity,
+                rest: *rest,
+                world: matrix(world, entity),
+                dynamics: PoseDynamics::new(*rest),
+            },
+        );
     }
     named.retain(|_, joint| !humanoid_entities.contains(&joint.entity));
     named
 }
 
 /// Bind every importer-indexed model node and retain VRM spring-chain settings.
-fn bind_model_nodes(world: &World, root: Option<Entity>) -> (HashMap<String, Joint>, Vec<SpringBinding>) {
+fn bind_model_nodes(
+    world: &World,
+    root: Option<Entity>,
+) -> (HashMap<String, Joint>, Vec<SpringBinding>) {
     let entities: Vec<_> = if let Some(root) = root {
         let mut stack = vec![root];
         let mut entities = Vec::new();
@@ -282,18 +311,25 @@ fn bind_model_nodes(world: &World, root: Option<Entity>) -> (HashMap<String, Joi
         let index = world
             .get::<ModelNodeIndex>(*entity)
             .map(|index| index.0 as usize)
-            .or_else(|| world.get::<bevy_vrm::extensions::GltfNodeIndex>(*entity).map(|index| index.0));
+            .or_else(|| {
+                world
+                    .get::<bevy_vrm::extensions::GltfNodeIndex>(*entity)
+                    .map(|index| index.0)
+            });
         let (Some(index), Some(rest)) = (index, world.get::<Transform>(*entity).copied()) else {
             continue;
         };
         let id = format!("n:{index}");
         ids.insert(*entity, id.clone());
-        nodes.insert(id, Joint {
-            entity: *entity,
-            rest,
-            world: matrix(world, *entity),
-            dynamics: PoseDynamics::new(rest),
-        });
+        nodes.insert(
+            id,
+            Joint {
+                entity: *entity,
+                rest,
+                world: matrix(world, *entity),
+                dynamics: PoseDynamics::new(rest),
+            },
+        );
     }
 
     let mut springs = Vec::new();
@@ -303,7 +339,8 @@ fn bind_model_nodes(world: &World, root: Option<Entity>) -> (HashMap<String, Joi
         };
         for chain in &chains.0 {
             for joint in &chain.joints {
-                let (Some(node_id), Some(tail_id)) = (ids.get(&joint.bone), ids.get(&joint.tail)) else {
+                let (Some(node_id), Some(tail_id)) = (ids.get(&joint.bone), ids.get(&joint.tail))
+                else {
                     continue;
                 };
                 springs.push(SpringBinding {
@@ -352,7 +389,8 @@ impl<T: Copy> DiagnosticInput<T> {
         let now = std::time::Instant::now();
         (self.active.load(std::sync::atomic::Ordering::Acquire)
             && now < *self.expires.lock().unwrap()
-            && self.until.is_none_or(|until| now < until)).then_some(self.value)
+            && self.until.is_none_or(|until| now < until))
+        .then_some(self.value)
     }
 }
 
@@ -425,7 +463,9 @@ impl Playback {
             }
             return (None, None);
         }
-        self.clip.as_ref().map_or((None, None), |clip| (Some(self.seconds), Some(clip.duration)))
+        self.clip.as_ref().map_or((None, None), |clip| {
+            (Some(self.seconds), Some(clip.duration))
+        })
     }
 
     #[cfg(target_os = "linux")]
@@ -440,22 +480,42 @@ impl Playback {
     #[cfg(target_os = "linux")]
     pub(crate) fn diagnostics_rig(&self, world: &World) -> Vec<crate::diagnostics::BoneSummary> {
         use crate::diagnostics::BoneSummary;
-        let Some(rig) = &self.rig else { return Vec::new() };
-        let ids: HashMap<_, _> = rig.nodes.iter().map(|(id, joint)| (joint.entity, id)).collect();
-        let mut bones: Vec<_> = rig.nodes.iter().map(|(id, joint)| {
-            let name = world.get::<bevy::prelude::Name>(joint.entity)
-                .map_or_else(|| id.clone(), |name| name.as_str().into());
-            let parent_id = world.get::<ChildOf>(joint.entity).and_then(|parent| ids.get(&parent.parent()))
-                .map(|id| (*id).clone());
-            BoneSummary { id: id.clone(), parent_id, name }
-        }).collect();
+        let Some(rig) = &self.rig else {
+            return Vec::new();
+        };
+        let ids: HashMap<_, _> = rig
+            .nodes
+            .iter()
+            .map(|(id, joint)| (joint.entity, id))
+            .collect();
+        let mut bones: Vec<_> = rig
+            .nodes
+            .iter()
+            .map(|(id, joint)| {
+                let name = world
+                    .get::<bevy::prelude::Name>(joint.entity)
+                    .map_or_else(|| id.clone(), |name| name.as_str().into());
+                let parent_id = world
+                    .get::<ChildOf>(joint.entity)
+                    .and_then(|parent| ids.get(&parent.parent()))
+                    .map(|id| (*id).clone());
+                BoneSummary {
+                    id: id.clone(),
+                    parent_id,
+                    name,
+                }
+            })
+            .collect();
         bones.sort_by(|a, b| a.id.cmp(&b.id));
         bones
     }
 
     #[cfg(target_os = "linux")]
     pub(crate) fn diagnostics_bone(
-        &self, world: &World, id: &str, sample: crate::diagnostics::Sample,
+        &self,
+        world: &World,
+        id: &str,
+        sample: crate::diagnostics::Sample,
     ) -> Option<crate::diagnostics::BoneState> {
         use crate::diagnostics::{BoneState, Space, Vector3};
         let rig = self.rig.as_ref()?;
@@ -463,10 +523,18 @@ impl Playback {
         let world_point = position(world, entity);
         let model_position = rig.bind_root.map(|(root, _)| Vector3 {
             space: Space::ModelLocal,
-            value: matrix(world, root).inverse().transform_point3(world_point).to_array(),
+            value: matrix(world, root)
+                .inverse()
+                .transform_point3(world_point)
+                .to_array(),
         });
-        Some(BoneState { sample, model_position,
-            world_position: Vector3 { space: Space::World, value: world_point.to_array() },
+        Some(BoneState {
+            sample,
+            model_position,
+            world_position: Vector3 {
+                space: Space::World,
+                value: world_point.to_array(),
+            },
             parent_local_rotation_xyzw: world.get::<Transform>(entity)?.rotation.to_array(),
         })
     }
@@ -682,9 +750,14 @@ fn diagnostic_pose(playback: &mut Playback) -> Option<RegularPose> {
         }
     }
     Some((
-        playback.managed_idle.replace((std::sync::Arc::clone(&active.clip), active.time)),
-        playback.live.take(), playback.reference.take(), playback.facial_overlay.take(),
-        playback.travel.take(), std::mem::replace(&mut playback.dancing, true),
+        playback
+            .managed_idle
+            .replace((std::sync::Arc::clone(&active.clip), active.time)),
+        playback.live.take(),
+        playback.reference.take(),
+        playback.facial_overlay.take(),
+        playback.travel.take(),
+        std::mem::replace(&mut playback.dancing, true),
     ))
 }
 
@@ -742,7 +815,11 @@ pub(crate) fn debug_snapshot(world: &World, playback: &Playback, root: Entity) -
         playback.skeleton.len(),
         playback.legs.len(),
         joints.join("; "),
-        playback.unmatched_morphs.iter().take(24).collect::<Vec<_>>(),
+        playback
+            .unmatched_morphs
+            .iter()
+            .take(24)
+            .collect::<Vec<_>>(),
         playback.error
     )
 }
@@ -752,588 +829,683 @@ pub(crate) fn animate_playback(
     playback: &mut Playback,
     scope_root: Option<Entity>,
 ) {
-        if playback.error.is_some() {
-            return;
-        }
-        if playback.rig.is_none() {
-            // Bind only after the scene supplies the required humanoid joints.
-            // Local rest transforms and world calibration remain separate.
-            let joints: HashMap<Bone, Joint> = if let Some(root) = scope_root {
-                let mut found = HashMap::new();
-                let mut stack = vec![root];
-                while let Some(e) = stack.pop() {
-                    if let (Some(bone), Some(rest)) = (
-                        world.get::<Bone>(e).copied(),
-                        world.get::<Transform>(e).copied(),
-                    ) {
-                        found.insert(
-                            bone,
-                            Joint {
-                                entity: e,
-                                rest,
-                                world: matrix(world, e),
-                                dynamics: PoseDynamics::new(rest),
-                            },
-                        );
-                    }
-                    if let Some(children) = world.get::<bevy::prelude::Children>(e) {
-                        stack.extend(children.iter());
-                    }
+    if playback.error.is_some() {
+        return;
+    }
+    if playback.rig.is_none() {
+        // Bind only after the scene supplies the required humanoid joints.
+        // Local rest transforms and world calibration remain separate.
+        let joints: HashMap<Bone, Joint> = if let Some(root) = scope_root {
+            let mut found = HashMap::new();
+            let mut stack = vec![root];
+            while let Some(e) = stack.pop() {
+                if let (Some(bone), Some(rest)) = (
+                    world.get::<Bone>(e).copied(),
+                    world.get::<Transform>(e).copied(),
+                ) {
+                    found.insert(
+                        bone,
+                        Joint {
+                            entity: e,
+                            rest,
+                            world: matrix(world, e),
+                            dynamics: PoseDynamics::new(rest),
+                        },
+                    );
                 }
-                found
-            } else {
-                let bones: Vec<_> = world
-                    .query::<(Entity, &Bone, &Transform)>()
-                    .iter(world)
-                    .map(|(entity, bone, rest)| (entity, *bone, *rest))
-                    .collect();
-                bones.into_iter()
-                    .map(|(entity, bone, rest)| {
-                        (
-                            bone,
-                            Joint {
-                                entity,
-                                rest,
-                                world: matrix(world, entity),
-                                dynamics: PoseDynamics::new(rest),
-                            },
-                        )
-                    })
-                    .collect()
-            };
-            let (nodes, imported_springs) = bind_model_nodes(world, scope_root);
-            let ids_by_entity: HashMap<_, _> = nodes.iter()
-                .map(|(id, joint)| (joint.entity, id.as_str())).collect();
-            let protected: HashSet<_> = joints.values().map(|joint| joint.entity).collect();
-            let springs: HashSet<_> = imported_springs.iter().map(|spring| spring.node_id.as_str()).collect();
-            let candidates: Vec<_> = nodes.iter().map(|(id, joint)| secondary_auto::Node {
+                if let Some(children) = world.get::<bevy::prelude::Children>(e) {
+                    stack.extend(children.iter());
+                }
+            }
+            found
+        } else {
+            let bones: Vec<_> = world
+                .query::<(Entity, &Bone, &Transform)>()
+                .iter(world)
+                .map(|(entity, bone, rest)| (entity, *bone, *rest))
+                .collect();
+            bones
+                .into_iter()
+                .map(|(entity, bone, rest)| {
+                    (
+                        bone,
+                        Joint {
+                            entity,
+                            rest,
+                            world: matrix(world, entity),
+                            dynamics: PoseDynamics::new(rest),
+                        },
+                    )
+                })
+                .collect()
+        };
+        let (nodes, imported_springs) = bind_model_nodes(world, scope_root);
+        let ids_by_entity: HashMap<_, _> = nodes
+            .iter()
+            .map(|(id, joint)| (joint.entity, id.as_str()))
+            .collect();
+        let protected: HashSet<_> = joints.values().map(|joint| joint.entity).collect();
+        let springs: HashSet<_> = imported_springs
+            .iter()
+            .map(|spring| spring.node_id.as_str())
+            .collect();
+        let candidates: Vec<_> = nodes
+            .iter()
+            .map(|(id, joint)| secondary_auto::Node {
                 id,
                 name: world.get::<Name>(joint.entity).map_or("", Name::as_str),
-                parent: world.get::<ChildOf>(joint.entity)
+                parent: world
+                    .get::<ChildOf>(joint.entity)
                     .and_then(|parent| ids_by_entity.get(&parent.parent()).copied()),
                 eligible: !protected.contains(&joint.entity) && !springs.contains(id.as_str()),
-            }).collect();
-            playback.automatic_edges = secondary_auto::detect(&candidates);
+            })
+            .collect();
+        playback.automatic_edges = secondary_auto::detect(&candidates);
 
-            if let Some(reference) = &playback.reference {
-                let max = reference
-                    .rest()
-                    .iter()
-                    .filter_map(|(bone, source)| {
-                        joints.get(bone).map(|target| {
-                            source
-                                .translation
-                                .distance(target.rest.translation)
-                                .max(source.rotation.angle_between(target.rest.rotation))
-                        })
+        if let Some(reference) = &playback.reference {
+            let max = reference
+                .rest()
+                .iter()
+                .filter_map(|(bone, source)| {
+                    joints.get(bone).map(|target| {
+                        source
+                            .translation
+                            .distance(target.rest.translation)
+                            .max(source.rotation.angle_between(target.rest.rotation))
                     })
-                    .fold(0.0_f32, f32::max);
-                if max >= 0.001 {
-                    playback.error = Some(format!("reference rig bind mismatch: {max}"));
-                    return;
-                }
-                eprintln!("Original-rig reference bind error: {max:.8}");
-            }
-            if joints.is_empty() && nodes.is_empty() {
+                })
+                .fold(0.0_f32, f32::max);
+            if max >= 0.001 {
+                playback.error = Some(format!("reference rig bind mismatch: {max}"));
                 return;
             }
-            let hips = joints.get(&Bone::Hips);
-            let position = hips.map_or(Vec3::ZERO, |hips| hips.world.transform_point3(Vec3::ZERO));
-            // The shared scene can place an actor below the desktop origin.
-            // Rig dimensions must be measured relative to its root, not the screen.
-            let hips_height = hips.map_or(0.1, |_| {
-                scope_root.map_or(position.y, |root| {
+            eprintln!("Original-rig reference bind error: {max:.8}");
+        }
+        if joints.is_empty() && nodes.is_empty() {
+            return;
+        }
+        let hips = joints.get(&Bone::Hips);
+        let position = hips.map_or(Vec3::ZERO, |hips| hips.world.transform_point3(Vec3::ZERO));
+        // The shared scene can place an actor below the desktop origin.
+        // Rig dimensions must be measured relative to its root, not the screen.
+        let hips_height = hips.map_or(0.1, |_| {
+            scope_root
+                .map_or(position.y, |root| {
                     position.y - matrix(world, root).transform_point3(Vec3::ZERO).y
-                }).abs().max(0.1)
-            });
-            // A hip is the only required animation anchor. Feet, arms, hands,
-            // toes and all other mapped bones participate when present.
-            let feet = [Bone::LeftFoot, Bone::RightFoot].map(|bone| {
-                joints.get(&bone).map_or(position, |joint| joint.world.transform_point3(Vec3::ZERO))
-            });
-            eprintln!(
-                "Humanoid ready: {} mapped bones; idle with foot IK={}",
-                joints.len(),
-                playback.foot_ik
-            );
-            let mut arm_calibration = [Quat::IDENTITY; 2];
-            if world.contains_resource::<CalibrateArms>() {
-                for (index, (upper, lower)) in [
-                    (Bone::LeftUpperArm, Bone::LeftLowerArm),
-                    (Bone::RightUpperArm, Bone::RightLowerArm),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    if let (Some(upper), Some(lower)) = (joints.get(&upper), joints.get(&lower)) {
-                        let direction =
-                            lower.world.w_axis.truncate() - upper.world.w_axis.truncate();
-                        if let Some(from) = direction.try_normalize()
-                            && from.x.abs() > 0.5
-                        {
-                            arm_calibration[index] =
-                                Quat::from_rotation_arc(from, Vec3::X * from.x.signum());
-                        }
+                })
+                .abs()
+                .max(0.1)
+        });
+        // A hip is the only required animation anchor. Feet, arms, hands,
+        // toes and all other mapped bones participate when present.
+        let feet = [Bone::LeftFoot, Bone::RightFoot].map(|bone| {
+            joints
+                .get(&bone)
+                .map_or(position, |joint| joint.world.transform_point3(Vec3::ZERO))
+        });
+        eprintln!(
+            "Humanoid ready: {} mapped bones; idle with foot IK={}",
+            joints.len(),
+            playback.foot_ik
+        );
+        let mut arm_calibration = [Quat::IDENTITY; 2];
+        if world.contains_resource::<CalibrateArms>() {
+            for (index, (upper, lower)) in [
+                (Bone::LeftUpperArm, Bone::LeftLowerArm),
+                (Bone::RightUpperArm, Bone::RightLowerArm),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if let (Some(upper), Some(lower)) = (joints.get(&upper), joints.get(&lower)) {
+                    let direction = lower.world.w_axis.truncate() - upper.world.w_axis.truncate();
+                    if let Some(from) = direction.try_normalize()
+                        && from.x.abs() > 0.5
+                    {
+                        arm_calibration[index] =
+                            Quat::from_rotation_arc(from, Vec3::X * from.x.signum());
                     }
                 }
             }
-            playback.rig = Some(Rig {
-                named: bind_named_joints(world, scope_root, &joints),
-                nodes,
-                imported_springs,
-                joints,
-                bind_root: scope_root.map(|root| (root, matrix(world, root))),
-                hips_height,
-                feet,
-                max_error: 0.0,
-                arm_calibration,
-            });
-            playback.face_meshes = face::bind(world, scope_root);
         }
-        if let Some(walk) = playback.managed_walk.clone()
-            && playback.rig.as_ref().is_some_and(|rig| {
-                rig.joints.contains_key(&Bone::LeftFoot) && rig.joints.contains_key(&Bone::RightFoot)
-            })
-            && !playback
-                .contacts
-                .as_ref()
-                .is_some_and(|contacts| contacts.matches(&walk))
-        {
-            let rig = playback.rig.as_ref().expect("initialized rig");
-            let contacts = plant::WalkContacts::analyze(walk, rig, world);
-            if let Some(stride) = contacts.stride {
-                eprintln!("Foot contacts: inferred stride {stride:.3}m per cycle");
-            } else {
-                eprintln!("Foot contacts: no reliable stance windows; height correction only");
-            }
-            playback.contacts = Some(contacts);
-            playback.clear_foot_plants();
-        }
-        if playback.travel.is_some_and(|travel| travel.reset_plants)
-            || (playback.foot_ik && !playback.last_foot_ik && playback.ik_weight <= 0.001)
-        {
-            playback.clear_foot_plants();
-        }
-        playback.last_foot_ik = playback.foot_ik;
+        playback.rig = Some(Rig {
+            named: bind_named_joints(world, scope_root, &joints),
+            nodes,
+            imported_springs,
+            joints,
+            bind_root: scope_root.map(|root| (root, matrix(world, root))),
+            hips_height,
+            feet,
+            max_error: 0.0,
+            arm_calibration,
+        });
+        playback.face_meshes = face::bind(world, scope_root);
+    }
+    if let Some(walk) = playback.managed_walk.clone()
+        && playback.rig.as_ref().is_some_and(|rig| {
+            rig.joints.contains_key(&Bone::LeftFoot) && rig.joints.contains_key(&Bone::RightFoot)
+        })
+        && !playback
+            .contacts
+            .as_ref()
+            .is_some_and(|contacts| contacts.matches(&walk))
+    {
         let rig = playback.rig.as_ref().expect("initialized rig");
-        let travel = playback.travel.unwrap_or_default();
-        // Providers own authored evaluation; navigation retains desktop placement.
-        // A failed provider never partially updates the scene's joint transforms.
-        let (mut idle, walking) = if let Some(live) = &playback.live {
-            let request = companion_plugin_api::motion::MotionSample {
-                idle_time: playback.seconds,
-                walk_time: travel.cycle * live.walk_duration(),
-                blend: travel.blend,
-                direction: travel.direction,
-                foot_ik: playback.foot_ik,
-            };
-            let pose = live.sample(request).and_then(provider_pose);
-            match pose {
-                Ok(pose) => (pose.clone(), pose),
-                Err(error) => {
-                    playback.error = Some(format!("live motion provider failed: {error:#}"));
-                    return;
-                }
-            }
-        } else if let Some(reference) = &playback.reference {
-            (
-                reference.idle(playback.seconds),
-                reference.sample(
-                    travel.cycle * reference.walk_duration(),
-                    true,
-                    travel.direction,
-                ),
-            )
+        let contacts = plant::WalkContacts::analyze(walk, rig, world);
+        if let Some(stride) = contacts.stride {
+            eprintln!("Foot contacts: inferred stride {stride:.3}m per cycle");
         } else {
-            let idle_clip = playback
-                .managed_idle
-                .as_ref()
-                .map(|(clip, time)| (clip.as_ref(), *time))
-                .or_else(|| playback.clip.as_ref().map(|clip| (clip, playback.seconds)));
-            let walk = playback
+            eprintln!("Foot contacts: no reliable stance windows; height correction only");
+        }
+        playback.contacts = Some(contacts);
+        playback.clear_foot_plants();
+    }
+    if playback.travel.is_some_and(|travel| travel.reset_plants)
+        || (playback.foot_ik && !playback.last_foot_ik && playback.ik_weight <= 0.001)
+    {
+        playback.clear_foot_plants();
+    }
+    playback.last_foot_ik = playback.foot_ik;
+    let rig = playback.rig.as_ref().expect("initialized rig");
+    let travel = playback.travel.unwrap_or_default();
+    // Providers own authored evaluation; navigation retains desktop placement.
+    // A failed provider never partially updates the scene's joint transforms.
+    let (mut idle, walking) = if let Some(live) = &playback.live {
+        let request = companion_plugin_api::motion::MotionSample {
+            idle_time: playback.seconds,
+            walk_time: travel.cycle * live.walk_duration(),
+            blend: travel.blend,
+            direction: travel.direction,
+            foot_ik: playback.foot_ik,
+        };
+        let pose = live.sample(request).and_then(provider_pose);
+        match pose {
+            Ok(pose) => (pose.clone(), pose),
+            Err(error) => {
+                playback.error = Some(format!("live motion provider failed: {error:#}"));
+                return;
+            }
+        }
+    } else if let Some(reference) = &playback.reference {
+        (
+            reference.idle(playback.seconds),
+            reference.sample(
+                travel.cycle * reference.walk_duration(),
+                true,
+                travel.direction,
+            ),
+        )
+    } else {
+        let idle_clip = playback
+            .managed_idle
+            .as_ref()
+            .map(|(clip, time)| (clip.as_ref(), *time))
+            .or_else(|| playback.clip.as_ref().map(|clip| (clip, playback.seconds)));
+        let walk = playback
+            .managed_walk
+            .as_deref()
+            .unwrap_or(&playback.walk_clip);
+        idle_clip.map_or_else(
+            || (HashMap::new(), HashMap::new()),
+            |(clip, idle_time)| {
+                (
+                    sample_with_root(
+                        clip,
+                        if playback.dancing {
+                            idle_time.clamp(0.0, clip.duration)
+                        } else {
+                            idle_time.rem_euclid(clip.duration)
+                        },
+                        rig,
+                        playback.vmd_stage_travel.filter(|_| playback.dancing),
+                        playback
+                            .desktop_root
+                            .as_ref()
+                            .filter(|_| playback.dancing)
+                            .map(|(curve, _, _)| curve.as_ref()),
+                    ),
+                    sample(walk, travel.cycle * walk.duration, rig, false),
+                )
+            },
+        )
+    };
+    if let Some((clip, time)) = &playback.facial_overlay {
+        let face_pose = sample(clip, *time, rig, false);
+        for bone in &clip.authored_face_bones {
+            if let Some(transform) = face_pose.get(bone) {
+                idle.insert(*bone, *transform);
+            }
+        }
+    }
+    let (mut named_idle, named_walk) = if playback.live.is_some() || playback.reference.is_some() {
+        (HashMap::new(), HashMap::new())
+    } else {
+        let (idle_clip, idle_time) = playback
+            .managed_idle
+            .as_ref()
+            .map(|(clip, time)| (clip.as_ref(), *time))
+            .or_else(|| playback.clip.as_ref().map(|clip| (clip, playback.seconds)))
+            .map_or((None, 0.0), |(clip, time)| (Some(clip), time));
+        let walk_clip = playback
+            .managed_walk
+            .as_deref()
+            .unwrap_or(&playback.walk_clip);
+        idle_clip.map_or_else(
+            || (HashMap::new(), HashMap::new()),
+            |idle_clip| {
+                (
+                    sample_named(
+                        idle_clip,
+                        if playback.dancing {
+                            idle_time.clamp(0.0, idle_clip.duration)
+                        } else {
+                            idle_time.rem_euclid(idle_clip.duration)
+                        },
+                    ),
+                    sample_named(walk_clip, travel.cycle * walk_clip.duration),
+                )
+            },
+        )
+    };
+    if let Some((clip, time)) = &playback.facial_overlay {
+        for track in &clip.named_tracks {
+            if track.has_motion() {
+                named_idle.insert(track.name.clone(), track.sample(*time));
+            }
+        }
+    }
+    let mut facial_samples = HashMap::<String, f32>::new();
+    if playback.live.is_none() && playback.reference.is_none() {
+        let idle_clip = playback
+            .managed_idle
+            .as_ref()
+            .map(|(clip, time)| (clip.as_ref(), *time))
+            .or_else(|| playback.clip.as_ref().map(|clip| (clip, playback.seconds)));
+        let blend = if playback.dancing {
+            0.0
+        } else {
+            travel.blend.clamp(0.0, 1.0)
+        };
+        if let Some((clip, time)) = idle_clip {
+            for track in &clip.morph_tracks {
+                let time = if playback.dancing {
+                    time.clamp(0.0, clip.duration)
+                } else {
+                    time.rem_euclid(clip.duration)
+                };
+                facial_samples.insert(track.name.clone(), track.sample(time) * (1.0 - blend));
+            }
+        }
+        if let Some((clip, time)) = &playback.facial_overlay {
+            for track in &clip.morph_tracks {
+                facial_samples.insert(track.name.clone(), track.sample(*time));
+            }
+        }
+        if blend > 0.0 {
+            let clip = playback
                 .managed_walk
                 .as_deref()
                 .unwrap_or(&playback.walk_clip);
-            idle_clip.map_or_else(
-                || (HashMap::new(), HashMap::new()),
-                |(clip, idle_time)| (
-                    sample_with_root(
-                        clip,
-                        if playback.dancing { idle_time.clamp(0.0, clip.duration) } else { idle_time.rem_euclid(clip.duration) },
-                        rig,
-                        playback.vmd_stage_travel.filter(|_| playback.dancing),
-                        playback.desktop_root.as_ref().filter(|_| playback.dancing).map(|(curve, _, _)| curve.as_ref()),
-                    ),
-                    sample(walk, travel.cycle * walk.duration, rig, false),
-                ),
-            )
-        };
-        if let Some((clip, time)) = &playback.facial_overlay {
-            let face_pose = sample(clip, *time, rig, false);
-            for bone in &clip.authored_face_bones {
-                if let Some(transform) = face_pose.get(bone) {
-                    idle.insert(*bone, *transform);
-                }
+            for track in &clip.morph_tracks {
+                *facial_samples.entry(track.name.clone()).or_default() +=
+                    track.sample(travel.cycle * clip.duration) * blend;
             }
         }
-        let (mut named_idle, named_walk) = if playback.live.is_some() || playback.reference.is_some() {
-            (HashMap::new(), HashMap::new())
-        } else {
-            let (idle_clip, idle_time) = playback.managed_idle.as_ref()
-                .map(|(clip, time)| (clip.as_ref(), *time))
-                .or_else(|| playback.clip.as_ref().map(|clip| (clip, playback.seconds)))
-                .map_or((None, 0.0), |(clip, time)| (Some(clip), time));
-            let walk_clip = playback.managed_walk.as_deref().unwrap_or(&playback.walk_clip);
-            idle_clip.map_or_else(
-                || (HashMap::new(), HashMap::new()),
-                |idle_clip| (
-                    sample_named(idle_clip, if playback.dancing { idle_time.clamp(0.0, idle_clip.duration) } else { idle_time.rem_euclid(idle_clip.duration) }),
-                    sample_named(walk_clip, travel.cycle * walk_clip.duration),
-                ),
-            )
-        };
-        if let Some((clip, time)) = &playback.facial_overlay {
-            for track in &clip.named_tracks {
-                if track.has_motion() {
-                    named_idle.insert(track.name.clone(), track.sample(*time));
-                }
-            }
+    }
+    let facial_samples: Vec<_> = facial_samples.into_iter().collect();
+    let unmatched = face::apply(world, &playback.face_meshes, &facial_samples);
+    if unmatched != playback.unmatched_morphs {
+        if !unmatched.is_empty() {
+            eprintln!(
+                "Unmatched facial tracks ({}): {}",
+                unmatched.len(),
+                unmatched
+                    .iter()
+                    .take(12)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
         }
-        let mut facial_samples = HashMap::<String, f32>::new();
-        if playback.live.is_none() && playback.reference.is_none() {
-            let idle_clip = playback.managed_idle.as_ref()
-                .map(|(clip, time)| (clip.as_ref(), *time))
-                .or_else(|| playback.clip.as_ref().map(|clip| (clip, playback.seconds)));
-            let blend = if playback.dancing { 0.0 } else { travel.blend.clamp(0.0, 1.0) };
-            if let Some((clip, time)) = idle_clip {
-                for track in &clip.morph_tracks {
-                    let time = if playback.dancing { time.clamp(0.0, clip.duration) } else { time.rem_euclid(clip.duration) };
-                    facial_samples.insert(track.name.clone(), track.sample(time) * (1.0 - blend));
-                }
-            }
-            if let Some((clip, time)) = &playback.facial_overlay {
-                for track in &clip.morph_tracks {
-                    facial_samples.insert(track.name.clone(), track.sample(*time));
-                }
-            }
-            if blend > 0.0 {
-                let clip = playback.managed_walk.as_deref().unwrap_or(&playback.walk_clip);
-                for track in &clip.morph_tracks {
-                    *facial_samples.entry(track.name.clone()).or_default() += track.sample(travel.cycle * clip.duration) * blend;
-                }
-            }
+        playback.unmatched_morphs = unmatched;
+    }
+    let dt = if playback.emote_hold {
+        0.0
+    } else {
+        (playback.seconds - playback.last).clamp(0.0, 0.1)
+    };
+    playback.last = playback.seconds;
+    if playback.dragging || playback.snapping || playback.dancing {
+        playback.ik_weight = 0.0;
+        playback.ik_velocity = 0.0;
+    }
+    // Fade correction strength with continuous velocity when IK is toggled.
+    let goal = if playback.foot_ik
+        && !playback.dragging
+        && !playback.snapping
+        && !playback.ragdoll.is_active()
+        && !playback.dancing
+    {
+        1.0
+    } else {
+        0.0
+    };
+    let offset = playback.ik_weight - goal;
+    let change = (playback.ik_velocity + 18.0 * offset) * dt;
+    let decay = (-18.0 * dt).exp();
+    playback.ik_weight = (goal + (offset + change) * decay).clamp(0.0, 1.0);
+    playback.ik_velocity = (playback.ik_velocity - 18.0 * change) * decay;
+    let ik_weight = playback.ik_weight;
+    let foot_ik = ik_weight > 0.0001;
+    let native_reference = playback.reference.is_some();
+    let live = playback.live.is_some();
+    let dancing = playback.dancing;
+    let dance_locks = playback.dance_locks;
+    let dragging = playback.dragging;
+    let snapping = playback.snapping;
+    let sway = playback.ragdoll.sway;
+    let auto_secondary = playback.auto_secondary;
+    let authored = dragging || snapping;
+    let pixel_scale = playback.plant_pixels_per_meter;
+    playback.dance_root_offset = Vec3::ZERO;
+    let Playback {
+        rig,
+        named_active,
+        contacts,
+        plants,
+        plant_metrics,
+        spring_groups,
+        bone_grouping,
+        motion_owners,
+        collision_filter,
+        spring_tails,
+        seat_height,
+        dance_root_offset,
+        automatic_edges,
+        ..
+    } = &mut *playback;
+    let rig = rig.as_mut().expect("initialized rig");
+    // Start each frame from the imported base pose. This prevents an
+    // untracked bone's simulated rotation from accumulating as its rest pose.
+    for joint in rig.nodes.values() {
+        if let Some(mut local) = world.get_mut::<Transform>(joint.entity) {
+            *local = joint.rest;
         }
-        let facial_samples: Vec<_> = facial_samples.into_iter().collect();
-        let unmatched = face::apply(world, &playback.face_meshes, &facial_samples);
-        if unmatched != playback.unmatched_morphs {
-            if !unmatched.is_empty() {
-                eprintln!("Unmatched facial tracks ({}): {}", unmatched.len(), unmatched.iter().take(12).cloned().collect::<Vec<_>>().join(", "));
-            }
-            playback.unmatched_morphs = unmatched;
-        }
-        let dt = if playback.emote_hold { 0.0 } else {
-            (playback.seconds - playback.last).clamp(0.0, 0.1)
-        };
-        playback.last = playback.seconds;
-        if playback.dragging || playback.snapping || playback.dancing {
-            playback.ik_weight = 0.0;
-            playback.ik_velocity = 0.0;
-        }
-        // Fade correction strength with continuous velocity when IK is toggled.
-        let goal = if playback.foot_ik && !playback.dragging && !playback.snapping
-            && !playback.ragdoll.is_active() && !playback.dancing {
-            1.0
-        } else {
-            0.0
-        };
-        let offset = playback.ik_weight - goal;
-        let change = (playback.ik_velocity + 18.0 * offset) * dt;
-        let decay = (-18.0 * dt).exp();
-        playback.ik_weight = (goal + (offset + change) * decay).clamp(0.0, 1.0);
-        playback.ik_velocity = (playback.ik_velocity - 18.0 * change) * decay;
-        let ik_weight = playback.ik_weight;
-        let foot_ik = ik_weight > 0.0001;
-        let native_reference = playback.reference.is_some();
-        let live = playback.live.is_some();
-        let dancing = playback.dancing;
-        let dance_locks = playback.dance_locks;
-        let dragging = playback.dragging;
-        let snapping = playback.snapping;
-        let sway = playback.ragdoll.sway;
-        let auto_secondary = playback.auto_secondary;
-        let authored = dragging || snapping;
-        let pixel_scale = playback.plant_pixels_per_meter;
-        playback.dance_root_offset = Vec3::ZERO;
-        let Playback {
-            rig,
-            named_active,
-            contacts,
-            plants,
-            plant_metrics,
-            spring_groups,
-            bone_grouping,
-            motion_owners,
-            collision_filter,
-            spring_tails,
-            seat_height,
-            dance_root_offset,
-            automatic_edges,
-            ..
-        } = &mut *playback;
-        let rig = rig.as_mut().expect("initialized rig");
-        // Start each frame from the imported base pose. This prevents an
-        // untracked bone's simulated rotation from accumulating as its rest pose.
-        for joint in rig.nodes.values() {
-            if let Some(mut local) = world.get_mut::<Transform>(joint.entity) {
-                *local = joint.rest;
-            }
-        }
-        for (bone, joint) in &mut rig.joints {
-            let a = idle.get(bone).unwrap_or(&joint.rest);
-            let b = walking.get(bone).unwrap_or(&joint.rest);
-            if let Some(mut local) = world.get_mut::<Transform>(joint.entity) {
-                *local = joint.rest;
-                let mut target =
-                    Transform::from_translation(a.translation.lerp(b.translation, travel.blend))
-                        .with_rotation(a.rotation.slerp(b.rotation, travel.blend))
-                        .with_scale(joint.rest.scale);
-                if dragging && !snapping && *bone == Bone::Hips {
-                    target.translation = joint.rest.translation;
-                }
-                *local = if dancing || authored {
-                    // Dance clips are already time-interpolated. Filtering each
-                    // sampled pose adds a second spring to authored root and
-                    // limb motion, causing visible drift after the source stops.
-                    joint.dynamics = PoseDynamics::new(target);
-                    target
-                } else {
-                    joint.dynamics.advance(target, dt)
-                };
-            }
-        }
-        for (name, joint) in &mut rig.named {
-            let mapped_target = world.get::<MappedJointTarget>(joint.entity);
-            let a = named_track_sample(&named_idle, name, mapped_target);
-            let b = named_track_sample(&named_walk, name, mapped_target);
-            if a.is_none() && b.is_none() {
-                if named_active.remove(name) {
-                    if let Some(mut local) = world.get_mut::<Transform>(joint.entity) {
-                        *local = joint.rest;
-                    }
-                    joint.dynamics = PoseDynamics::new(joint.rest);
-                }
-                continue;
-            }
-            named_active.insert(name.clone());
-            let (a_position, a_rotation) = a.copied().unwrap_or((Vec3::ZERO, Quat::IDENTITY));
-            let (b_position, b_rotation) = b.copied().unwrap_or((Vec3::ZERO, Quat::IDENTITY));
-            if let Some(mut local) = world.get_mut::<Transform>(joint.entity) {
-                let target = Transform::from_translation(joint.rest.translation + a_position.lerp(b_position, travel.blend))
-                    .with_rotation((joint.rest.rotation * a_rotation.slerp(b_rotation, travel.blend)).normalize())
+    }
+    for (bone, joint) in &mut rig.joints {
+        let a = idle.get(bone).unwrap_or(&joint.rest);
+        let b = walking.get(bone).unwrap_or(&joint.rest);
+        if let Some(mut local) = world.get_mut::<Transform>(joint.entity) {
+            *local = joint.rest;
+            let mut target =
+                Transform::from_translation(a.translation.lerp(b.translation, travel.blend))
+                    .with_rotation(a.rotation.slerp(b.rotation, travel.blend))
                     .with_scale(joint.rest.scale);
-                *local = if dancing || authored {
-                    joint.dynamics = PoseDynamics::new(target);
-                    target
-                } else {
-                    joint.dynamics.advance(target, dt)
-                };
+            if dragging && !snapping && *bone == Bone::Hips {
+                target.translation = joint.rest.translation;
             }
+            *local = if dancing || authored {
+                // Dance clips are already time-interpolated. Filtering each
+                // sampled pose adds a second spring to authored root and
+                // limb motion, causing visible drift after the source stops.
+                joint.dynamics = PoseDynamics::new(target);
+                target
+            } else {
+                joint.dynamics.advance(target, dt)
+            };
         }
-        // Live providers blend authored directional clips, including heading.
-        // Native forward-facing VRMA tracks still need the controller's turn.
-        let facing = if live || dancing || authored {
-            Quat::IDENTITY
-        } else {
-            Quat::from_rotation_y(travel.yaw)
-        };
-        if let Some(hips) = rig.joints.get(&Bone::Hips) {
-            let current_feet = rig.current_feet(world);
-            let parent = parent_matrix(world, hips.entity);
-            let (_, rotation, mut position) =
-                matrix(world, hips.entity).to_scale_rotation_translation();
-            // Root placement owns the floor. Retargeted hips translation must
-            // not make the entire avatar chase an unrelated source rig's Y.
-            let (rest_lowest, lowest) = [Bone::LeftFoot, Bone::RightFoot]
-                .iter().enumerate().filter_map(|(side, bone)| {
-                    rig.joints.get(bone).map(|joint| (current_feet[side].y, self::position(world, joint.entity).y))
-                }).fold((f32::INFINITY, f32::INFINITY), |(rest_lowest, lowest), (rest, current)| {
-                    (rest_lowest.min(rest), lowest.min(current))
-                });
-            if !native_reference && !live && !dancing && !authored && lowest.is_finite() {
-                position.y += rest_lowest - lowest;
+    }
+    for (name, joint) in &mut rig.named {
+        let mapped_target = world.get::<MappedJointTarget>(joint.entity);
+        let a = named_track_sample(&named_idle, name, mapped_target);
+        let b = named_track_sample(&named_walk, name, mapped_target);
+        if a.is_none() && b.is_none() {
+            if named_active.remove(name) {
+                if let Some(mut local) = world.get_mut::<Transform>(joint.entity) {
+                    *local = joint.rest;
+                }
+                joint.dynamics = PoseDynamics::new(joint.rest);
             }
-            if dancing {
-                let rest_world_hips = rig.current_root_point(world, hips.world.w_axis.truncate());
-                position = lock_dance_axes(position, rest_world_hips, dance_locks);
-                *dance_root_offset = position - rest_world_hips;
-            }
-            let (_, parent_rotation, _) = parent.to_scale_rotation_translation();
-            let pivot = rig.bind_root.map_or(Vec3::ZERO, |(root, _)| matrix(world, root).transform_point3(Vec3::ZERO));
-            if let Some(mut local) = world.get_mut::<Transform>(hips.entity) {
-                local.translation = parent
-                    .inverse()
-                    .transform_point3(pivot + facing * (position - pivot) + Vec3::X * travel.x);
-                let lean = if snapping || dancing { Quat::IDENTITY } else {
-                    Quat::from_rotation_z(sway[0]) * Quat::from_rotation_x(sway[1])
-                };
-                local.rotation = (parent_rotation.inverse() * lean * facing * rotation).normalize();
-            }
+            continue;
         }
-        *seat_height = if snapping {
-            rig.joints.get(&Bone::Hips).map(|hips| {
-                let floor = rig.current_feet(world).iter().map(|foot| foot.y).fold(f32::INFINITY, f32::min);
-                position(world, hips.entity).y - floor - rig.hips_height * 0.12
-            })
-        } else {
-            None
-        };
-        evaluate_append_constraints(world, scope_root, false);
-        apply_secondary_motion(world, rig, spring_groups, bone_grouping.as_ref(), motion_owners, collision_filter.as_ref(), spring_tails, dt, authored,
-            if auto_secondary { automatic_edges } else { &[] });
-        if authored {
-            evaluate_append_constraints(world, scope_root, true);
-            playback.legs.clear();
-            return;
+        named_active.insert(name.clone());
+        let (a_position, a_rotation) = a.copied().unwrap_or((Vec3::ZERO, Quat::IDENTITY));
+        let (b_position, b_rotation) = b.copied().unwrap_or((Vec3::ZERO, Quat::IDENTITY));
+        if let Some(mut local) = world.get_mut::<Transform>(joint.entity) {
+            let target = Transform::from_translation(
+                joint.rest.translation + a_position.lerp(b_position, travel.blend),
+            )
+            .with_rotation(
+                (joint.rest.rotation * a_rotation.slerp(b_rotation, travel.blend)).normalize(),
+            )
+            .with_scale(joint.rest.scale);
+            *local = if dancing || authored {
+                joint.dynamics = PoseDynamics::new(target);
+                target
+            } else {
+                joint.dynamics.advance(target, dt)
+            };
         }
-        // IK is a correction of the already-sampled pose, never a gait source.
-        // Ground correction keeps authored X/Z and lifted feet. Rest-pose foot
-        // locks would force every idle gesture into the same stance.
+    }
+    // Live providers blend authored directional clips, including heading.
+    // Native forward-facing VRMA tracks still need the controller's turn.
+    let facing = if live || dancing || authored {
+        Quat::IDENTITY
+    } else {
+        Quat::from_rotation_y(travel.yaw)
+    };
+    if let Some(hips) = rig.joints.get(&Bone::Hips) {
         let current_feet = rig.current_feet(world);
-        let targets: [Option<Vec3>; 2] = std::array::from_fn(|side| {
-            let bone = [Bone::LeftFoot, Bone::RightFoot][side];
-            let foot = rig.joints.get(&bone)?;
-            // The bundled procedural VRMA idle has no authored stance tracks;
-            // retain its established planted-foot behavior. Original-rig clips
-            // supply their own stance and must never inherit this fallback lock.
-            if !native_reference
-                && !live
-                && travel.blend <= f32::EPSILON
-                && travel.yaw.abs() < 0.0001
-            {
-                return Some(current_feet[side] + Vec3::X * travel.x);
-            }
-            let mut target = position(world, foot.entity);
-            target.y = target.y.max(current_feet[side].y);
-            Some(target)
-        });
-        let stance_floor = rig.bind_root.map_or(0.0, |(entity, _)| position(world, entity).y);
-        let mut debug_legs = Vec::with_capacity(2);
-        {
-            let mut max_error = 0.0_f32;
-            for (side, chain) in [
-                [Bone::LeftUpperLeg, Bone::LeftLowerLeg, Bone::LeftFoot],
-                [Bone::RightUpperLeg, Bone::RightLowerLeg, Bone::RightFoot],
-            ]
+        let parent = parent_matrix(world, hips.entity);
+        let (_, rotation, mut position) =
+            matrix(world, hips.entity).to_scale_rotation_translation();
+        // Root placement owns the floor. Retargeted hips translation must
+        // not make the entire avatar chase an unrelated source rig's Y.
+        let (rest_lowest, lowest) = [Bone::LeftFoot, Bone::RightFoot]
             .iter()
             .enumerate()
-            {
-                let Some(upper) = rig.joints.get(&chain[0]) else {
-                    continue;
-                };
-                let Some(lower) = rig.joints.get(&chain[1]) else {
-                    continue;
-                };
-                let Some(foot) = rig.joints.get(&chain[2]) else {
-                    continue;
-                };
-                let root = position(world, upper.entity);
-                let middle = position(world, lower.entity);
-                let end = position(world, foot.entity);
-                let foot_transform = matrix(world, foot.entity);
-                let (_, authored_orientation, _) = foot_transform.to_scale_rotation_translation();
-                let upper_length = (middle - root).length();
-                let lower_length = (end - middle).length();
-                let Some(mut expected) = targets[side] else { continue };
-                let mut anchor = None;
-                let mut stance_weight = 0.0;
-                let mut sole_offset = Vec3::ZERO;
-                let mut sole_points = None;
-                if let Some(contacts) = contacts {
-                    let offsets = contacts.footprints[side].0
-                        .map(|point| foot_transform.transform_vector3(point));
-                    if travel.blend > f32::EPSILON && !dancing {
-                        expected.y = end.y.max(stance_floor - offsets[0].y.min(offsets[1].y));
-                    }
-                    // Delay new contacts until facing is close to the direction of travel.
-                    // Release existing ones through their normal fade when returning to idle.
-                    let contact = contacts.stride.is_some()
-                        && travel.plant
-                        && travel.blend >= 0.8
-                        && travel.yaw.abs() >= 1.1
-                        && contacts.at(side, travel.cycle);
-                    (anchor, sole_offset, stance_weight) = plants[side].correction(
-                        contact,
-                        foot_ik,
-                        offsets,
-                        end,
-                        root,
-                        (
-                            (upper_length - lower_length).abs() + 0.001,
-                            (upper_length + lower_length - 0.001).max(0.0),
-                        ),
-                        dt,
-                    );
-                    if let Some(pin) = anchor {
-                        expected = expected.lerp(pin - sole_offset, stance_weight);
-                    }
-                    if travel.blend > f32::EPSILON && !dancing {
-                        expected.y = expected.y.max(stance_floor - offsets[0].y.min(offsets[1].y));
-                    }
-                    sole_points = Some(offsets);
-                }
-                let target = end.lerp(expected, ik_weight);
-                let pole = plants[side].pole(root, target, middle, end, facing * Vec3::Z, dt);
-                if let Some(knee) = crate::app::animation::ik::knee(
-                    root,
-                    target,
-                    pole,
-                    upper_length,
-                    lower_length,
-                )
-                .filter(|_| foot_ik && target.distance(end) > 0.000001)
-                {
-                    rotate_towards(world, upper.entity, middle - root, knee - root);
-                    let knee = position(world, lower.entity);
-                    let end = position(world, foot.entity);
-                    rotate_towards(world, lower.entity, end - knee, target - knee);
-                    let (_, parent_orientation, _) =
-                        parent_matrix(world, foot.entity).to_scale_rotation_translation();
-                    if let Some(mut transform) = world.get_mut::<Transform>(foot.entity) {
-                        transform.rotation =
-                            (parent_orientation.inverse() * authored_orientation).normalize();
-                    }
-                    max_error = max_error.max(position(world, foot.entity).distance(target));
-                }
-                if let Some(anchor) = anchor
-                    && stance_weight >= 0.999
-                    && (ik_weight >= 0.999 || ik_weight <= 0.001)
-                {
-                    let actual = position(world, foot.entity) + sole_offset;
-                    plant_metrics[usize::from(foot_ik)].observe(anchor, actual, pixel_scale);
-                }
-                let solved_foot = position(world, foot.entity);
-                debug_legs.push(LegDebug {
-                    anchor: anchor.filter(|_| foot_ik && stance_weight > 0.01),
-                    fk: [root, middle, end],
-                    solved: [
-                        position(world, upper.entity),
-                        position(world, lower.entity),
-                        solved_foot,
-                    ],
-                    target,
-                    sole: sole_points.map(|points| points.map(|offset| solved_foot + offset)),
-                });
-            }
-            {
-                if max_error > rig.max_error + 0.001 {
-                    eprintln!("Foot IK target error: {max_error:.5}m");
-                }
-                rig.max_error = rig.max_error.max(max_error);
-            }
+            .filter_map(|(side, bone)| {
+                rig.joints
+                    .get(bone)
+                    .map(|joint| (current_feet[side].y, self::position(world, joint.entity).y))
+            })
+            .fold(
+                (f32::INFINITY, f32::INFINITY),
+                |(rest_lowest, lowest), (rest, current)| {
+                    (rest_lowest.min(rest), lowest.min(current))
+                },
+            );
+        if !native_reference && !live && !dancing && !authored && lowest.is_finite() {
+            position.y += rest_lowest - lowest;
         }
-        playback.legs = debug_legs;
-        evaluate_append_constraints(world, scope_root, false);
+        if dancing {
+            let rest_world_hips = rig.current_root_point(world, hips.world.w_axis.truncate());
+            position = lock_dance_axes(position, rest_world_hips, dance_locks);
+            *dance_root_offset = position - rest_world_hips;
+        }
+        let (_, parent_rotation, _) = parent.to_scale_rotation_translation();
+        let pivot = rig.bind_root.map_or(Vec3::ZERO, |(root, _)| {
+            matrix(world, root).transform_point3(Vec3::ZERO)
+        });
+        if let Some(mut local) = world.get_mut::<Transform>(hips.entity) {
+            local.translation = parent
+                .inverse()
+                .transform_point3(pivot + facing * (position - pivot) + Vec3::X * travel.x);
+            let lean = if snapping || dancing {
+                Quat::IDENTITY
+            } else {
+                Quat::from_rotation_z(sway[0]) * Quat::from_rotation_x(sway[1])
+            };
+            local.rotation = (parent_rotation.inverse() * lean * facing * rotation).normalize();
+        }
+    }
+    *seat_height = if snapping {
+        rig.joints.get(&Bone::Hips).map(|hips| {
+            let floor = rig
+                .current_feet(world)
+                .iter()
+                .map(|foot| foot.y)
+                .fold(f32::INFINITY, f32::min);
+            position(world, hips.entity).y - floor - rig.hips_height * 0.12
+        })
+    } else {
+        None
+    };
+    evaluate_append_constraints(world, scope_root, false);
+    apply_secondary_motion(
+        world,
+        rig,
+        spring_groups,
+        bone_grouping.as_ref(),
+        motion_owners,
+        collision_filter.as_ref(),
+        spring_tails,
+        dt,
+        authored,
+        if auto_secondary { automatic_edges } else { &[] },
+    );
+    if authored {
         evaluate_append_constraints(world, scope_root, true);
+        playback.legs.clear();
+        return;
+    }
+    // IK is a correction of the already-sampled pose, never a gait source.
+    // Ground correction keeps authored X/Z and lifted feet. Rest-pose foot
+    // locks would force every idle gesture into the same stance.
+    let current_feet = rig.current_feet(world);
+    let targets: [Option<Vec3>; 2] = std::array::from_fn(|side| {
+        let bone = [Bone::LeftFoot, Bone::RightFoot][side];
+        let foot = rig.joints.get(&bone)?;
+        // The bundled procedural VRMA idle has no authored stance tracks;
+        // retain its established planted-foot behavior. Original-rig clips
+        // supply their own stance and must never inherit this fallback lock.
+        if !native_reference && !live && travel.blend <= f32::EPSILON && travel.yaw.abs() < 0.0001 {
+            return Some(current_feet[side] + Vec3::X * travel.x);
+        }
+        let mut target = position(world, foot.entity);
+        target.y = target.y.max(current_feet[side].y);
+        Some(target)
+    });
+    let stance_floor = rig
+        .bind_root
+        .map_or(0.0, |(entity, _)| position(world, entity).y);
+    let mut debug_legs = Vec::with_capacity(2);
+    {
+        let mut max_error = 0.0_f32;
+        for (side, chain) in [
+            [Bone::LeftUpperLeg, Bone::LeftLowerLeg, Bone::LeftFoot],
+            [Bone::RightUpperLeg, Bone::RightLowerLeg, Bone::RightFoot],
+        ]
+        .iter()
+        .enumerate()
+        {
+            let Some(upper) = rig.joints.get(&chain[0]) else {
+                continue;
+            };
+            let Some(lower) = rig.joints.get(&chain[1]) else {
+                continue;
+            };
+            let Some(foot) = rig.joints.get(&chain[2]) else {
+                continue;
+            };
+            let root = position(world, upper.entity);
+            let middle = position(world, lower.entity);
+            let end = position(world, foot.entity);
+            let foot_transform = matrix(world, foot.entity);
+            let (_, authored_orientation, _) = foot_transform.to_scale_rotation_translation();
+            let upper_length = (middle - root).length();
+            let lower_length = (end - middle).length();
+            let Some(mut expected) = targets[side] else {
+                continue;
+            };
+            let mut anchor = None;
+            let mut stance_weight = 0.0;
+            let mut sole_offset = Vec3::ZERO;
+            let mut sole_points = None;
+            if let Some(contacts) = contacts {
+                let offsets = contacts.footprints[side]
+                    .0
+                    .map(|point| foot_transform.transform_vector3(point));
+                if travel.blend > f32::EPSILON && !dancing {
+                    expected.y = end.y.max(stance_floor - offsets[0].y.min(offsets[1].y));
+                }
+                // Delay new contacts until facing is close to the direction of travel.
+                // Release existing ones through their normal fade when returning to idle.
+                let contact = contacts.stride.is_some()
+                    && travel.plant
+                    && travel.blend >= 0.8
+                    && travel.yaw.abs() >= 1.1
+                    && contacts.at(side, travel.cycle);
+                (anchor, sole_offset, stance_weight) = plants[side].correction(
+                    contact,
+                    foot_ik,
+                    offsets,
+                    end,
+                    root,
+                    (
+                        (upper_length - lower_length).abs() + 0.001,
+                        (upper_length + lower_length - 0.001).max(0.0),
+                    ),
+                    dt,
+                );
+                if let Some(pin) = anchor {
+                    expected = expected.lerp(pin - sole_offset, stance_weight);
+                }
+                if travel.blend > f32::EPSILON && !dancing {
+                    expected.y = expected
+                        .y
+                        .max(stance_floor - offsets[0].y.min(offsets[1].y));
+                }
+                sole_points = Some(offsets);
+            }
+            let target = end.lerp(expected, ik_weight);
+            let pole = plants[side].pole(root, target, middle, end, facing * Vec3::Z, dt);
+            if let Some(knee) =
+                crate::app::animation::ik::knee(root, target, pole, upper_length, lower_length)
+                    .filter(|_| foot_ik && target.distance(end) > 0.000001)
+            {
+                rotate_towards(world, upper.entity, middle - root, knee - root);
+                let knee = position(world, lower.entity);
+                let end = position(world, foot.entity);
+                rotate_towards(world, lower.entity, end - knee, target - knee);
+                let (_, parent_orientation, _) =
+                    parent_matrix(world, foot.entity).to_scale_rotation_translation();
+                if let Some(mut transform) = world.get_mut::<Transform>(foot.entity) {
+                    transform.rotation =
+                        (parent_orientation.inverse() * authored_orientation).normalize();
+                }
+                max_error = max_error.max(position(world, foot.entity).distance(target));
+            }
+            if let Some(anchor) = anchor
+                && stance_weight >= 0.999
+                && (ik_weight >= 0.999 || ik_weight <= 0.001)
+            {
+                let actual = position(world, foot.entity) + sole_offset;
+                plant_metrics[usize::from(foot_ik)].observe(anchor, actual, pixel_scale);
+            }
+            let solved_foot = position(world, foot.entity);
+            debug_legs.push(LegDebug {
+                anchor: anchor.filter(|_| foot_ik && stance_weight > 0.01),
+                fk: [root, middle, end],
+                solved: [
+                    position(world, upper.entity),
+                    position(world, lower.entity),
+                    solved_foot,
+                ],
+                target,
+                sole: sole_points.map(|points| points.map(|offset| solved_foot + offset)),
+            });
+        }
+        {
+            if max_error > rig.max_error + 0.001 {
+                eprintln!("Foot IK target error: {max_error:.5}m");
+            }
+            rig.max_error = rig.max_error.max(max_error);
+        }
+    }
+    playback.legs = debug_legs;
+    evaluate_append_constraints(world, scope_root, false);
+    evaluate_append_constraints(world, scope_root, true);
 }
 
 fn named_track_sample<'a, T>(
@@ -1341,9 +1513,9 @@ fn named_track_sample<'a, T>(
     source_name: &str,
     mapped_target: Option<&MappedJointTarget>,
 ) -> Option<&'a T> {
-    tracks.get(source_name).or_else(|| {
-        mapped_target.and_then(|target| tracks.get(target.0.as_str()))
-    })
+    tracks
+        .get(source_name)
+        .or_else(|| mapped_target.and_then(|target| tracks.get(target.0.as_str())))
 }
 
 /// Navigation snapshot consumed by animation, with heading in radians and normalized phase.
@@ -1373,12 +1545,20 @@ impl From<&crate::app::navigation::Walk> for Travel {
     }
 }
 
-fn sample(clip: &Clip, seconds: f32, rig: &Rig, vmd_stage_travel: bool) -> HashMap<Bone, Transform> {
+fn sample(
+    clip: &Clip,
+    seconds: f32,
+    rig: &Rig,
+    vmd_stage_travel: bool,
+) -> HashMap<Bone, Transform> {
     sample_with_root(clip, seconds, rig, vmd_stage_travel.then_some(1.0), None)
 }
 
 fn sample_with_root(
-    clip: &Clip, seconds: f32, rig: &Rig, vmd_stage_travel: Option<f32>,
+    clip: &Clip,
+    seconds: f32,
+    rig: &Rig,
+    vmd_stage_travel: Option<f32>,
     root: Option<&crate::app::root_motion::RootCurve>,
 ) -> HashMap<Bone, Transform> {
     let mut pose = HashMap::with_capacity(clip.tracks.len());
@@ -1388,17 +1568,25 @@ fn sample_with_root(
         };
         let local = pose.entry(track.bone).or_insert(joint.rest);
         let value = if let Some(root) = root.filter(|_| track.bone == Bone::Hips) {
-            root.sample(seconds, |time, heading, delta| match track.sample(time) {
-                PoseValue::Hips(position) => {
-                    let unit = companion_pmx::vmd::CANONICAL_HIPS_HEIGHT;
-                    PoseValue::Hips(position + delta * (clip.hips_height / unit))
-                }
-                PoseValue::Rotation(rotation) => PoseValue::Rotation((heading * rotation).normalize()),
-            }, |a, b, t| match (a, b) {
-                (PoseValue::Hips(a), PoseValue::Hips(b)) => PoseValue::Hips(a.lerp(b, t)),
-                (PoseValue::Rotation(a), PoseValue::Rotation(b)) => PoseValue::Rotation(a.slerp(b, t)),
-                (a, _) => a,
-            })
+            root.sample(
+                seconds,
+                |time, heading, delta| match track.sample(time) {
+                    PoseValue::Hips(position) => {
+                        let unit = companion_pmx::vmd::CANONICAL_HIPS_HEIGHT;
+                        PoseValue::Hips(position + delta * (clip.hips_height / unit))
+                    }
+                    PoseValue::Rotation(rotation) => {
+                        PoseValue::Rotation((heading * rotation).normalize())
+                    }
+                },
+                |a, b, t| match (a, b) {
+                    (PoseValue::Hips(a), PoseValue::Hips(b)) => PoseValue::Hips(a.lerp(b, t)),
+                    (PoseValue::Rotation(a), PoseValue::Rotation(b)) => {
+                        PoseValue::Rotation(a.slerp(b, t))
+                    }
+                    (a, _) => a,
+                },
+            )
         } else {
             track.sample(seconds)
         };
@@ -1429,9 +1617,9 @@ fn sample_with_root(
                     // playback applies the avatar's current world transform.
                     let height = companion_pmx::vmd::CANONICAL_HIPS_HEIGHT * scale;
                     let horizontal = Vec3::new(offset.x, 0.0, offset.z) * height;
-                    let horizontal = rig.bind_root.map_or(horizontal, |(_, bind)| {
-                        bind.transform_vector3(horizontal)
-                    });
+                    let horizontal = rig
+                        .bind_root
+                        .map_or(horizontal, |(_, bind)| bind.transform_vector3(horizontal));
                     travel = horizontal + Vec3::Y * travel.y;
                 }
                 let destination = joint.world.transform_point3(Vec3::ZERO) + travel;
@@ -1444,7 +1632,10 @@ fn sample_with_root(
 }
 
 fn sample_named(clip: &Clip, seconds: f32) -> HashMap<String, (Vec3, Quat)> {
-    clip.named_tracks.iter().map(|track| (track.name.clone(), track.sample(seconds))).collect()
+    clip.named_tracks
+        .iter()
+        .map(|track| (track.name.clone(), track.sample(seconds)))
+        .collect()
 }
 
 #[derive(Clone)]
@@ -1466,16 +1657,32 @@ struct CollisionRules {
 }
 
 const BODY_COLLIDER_BONES: [Bone; 15] = [
-    Bone::Hips, Bone::Spine, Bone::Chest, Bone::Neck, Bone::Head,
-    Bone::LeftUpperLeg, Bone::LeftLowerLeg, Bone::LeftFoot,
-    Bone::RightUpperLeg, Bone::RightLowerLeg, Bone::RightFoot,
-    Bone::LeftUpperArm, Bone::LeftLowerArm, Bone::RightUpperArm, Bone::RightLowerArm,
+    Bone::Hips,
+    Bone::Spine,
+    Bone::Chest,
+    Bone::Neck,
+    Bone::Head,
+    Bone::LeftUpperLeg,
+    Bone::LeftLowerLeg,
+    Bone::LeftFoot,
+    Bone::RightUpperLeg,
+    Bone::RightLowerLeg,
+    Bone::RightFoot,
+    Bone::LeftUpperArm,
+    Bone::LeftLowerArm,
+    Bone::RightUpperArm,
+    Bone::RightLowerArm,
 ];
 
 fn humanoid_body_nodes(rig: &Rig) -> Vec<String> {
-    let entities: HashSet<_> = BODY_COLLIDER_BONES.iter()
-        .filter_map(|bone| rig.joints.get(bone).map(|joint| joint.entity)).collect();
-    rig.nodes.iter().filter_map(|(id, joint)| entities.contains(&joint.entity).then_some(id.clone())).collect()
+    let entities: HashSet<_> = BODY_COLLIDER_BONES
+        .iter()
+        .filter_map(|bone| rig.joints.get(bone).map(|joint| joint.entity))
+        .collect();
+    rig.nodes
+        .iter()
+        .filter_map(|(id, joint)| entities.contains(&joint.entity).then_some(id.clone()))
+        .collect()
 }
 
 impl CollisionRules {
@@ -1487,33 +1694,54 @@ impl CollisionRules {
         }
         let mut allowed = [0u128; 66];
         for pair in &grouping.collisions {
-            if let (Some(&a), Some(&b)) = (indices.get(pair.first.as_str()), indices.get(pair.second.as_str())) {
+            if let (Some(&a), Some(&b)) = (
+                indices.get(pair.first.as_str()),
+                indices.get(pair.second.as_str()),
+            ) {
                 allowed[a] |= 1u128 << b;
                 allowed[b] |= 1u128 << a;
             }
         }
-        let mut memberships: HashMap<String, u128> = rig.nodes.keys().map(|id| (id.clone(), 1)).collect();
+        let mut memberships: HashMap<String, u128> =
+            rig.nodes.keys().map(|id| (id.clone(), 1)).collect();
         let body_nodes = humanoid_body_nodes(rig);
         for group in &grouping.groups {
-            let Some(&index) = indices.get(group.id.as_str()) else { continue };
-            let nodes = if group.auto_humanoid { &body_nodes } else { &group.node_ids };
+            let Some(&index) = indices.get(group.id.as_str()) else {
+                continue;
+            };
+            let nodes = if group.auto_humanoid {
+                &body_nodes
+            } else {
+                &group.node_ids
+            };
             for node in nodes {
-                if let Some(mask) = memberships.get_mut(node) { *mask |= 1u128 << index; }
+                if let Some(mask) = memberships.get_mut(node) {
+                    *mask |= 1u128 << index;
+                }
             }
         }
-        let masks = memberships.into_iter().map(|(node, membership)| {
-            let mut permitted = 0u128;
-            for (index, targets) in allowed.iter().enumerate() {
-                if membership & (1u128 << index) != 0 { permitted |= targets; }
-            }
-            (node, (membership, permitted))
-        }).collect();
+        let masks = memberships
+            .into_iter()
+            .map(|(node, membership)| {
+                let mut permitted = 0u128;
+                for (index, targets) in allowed.iter().enumerate() {
+                    if membership & (1u128 << index) != 0 {
+                        permitted |= targets;
+                    }
+                }
+                (node, (membership, permitted))
+            })
+            .collect();
         Self { masks }
     }
 
     fn collides(&self, first: &str, second: &str) -> bool {
-        first != second && self.masks.get(first).zip(self.masks.get(second))
-            .is_some_and(|(a, b)| a.1 & b.0 != 0)
+        first != second
+            && self
+                .masks
+                .get(first)
+                .zip(self.masks.get(second))
+                .is_some_and(|(a, b)| a.1 & b.0 != 0)
     }
 }
 
@@ -1530,14 +1758,21 @@ fn apply_secondary_motion(
     automatic_edges: &[secondary_auto::Edge],
 ) {
     let legacy_collision_filter = grouping.map(crate::management::BoneGrouping::collision_filter);
-    let collision_rules = collision_filter.or(legacy_collision_filter.as_ref())
+    let collision_rules = collision_filter
+        .or(legacy_collision_filter.as_ref())
         .map(|filter| CollisionRules::new(filter, rig));
-    let node_entities: HashMap<Entity, &str> = rig.nodes.iter().map(|(id, joint)| (joint.entity, id.as_str())).collect();
+    let node_entities: HashMap<Entity, &str> = rig
+        .nodes
+        .iter()
+        .map(|(id, joint)| (joint.entity, id.as_str()))
+        .collect();
     let mut neighbors = HashSet::new();
     for &entity in node_entities.keys() {
         let mut ancestor = entity;
         for _ in 0..256 {
-            let Some(parent) = world.get::<ChildOf>(ancestor) else { break };
+            let Some(parent) = world.get::<ChildOf>(ancestor) else {
+                break;
+            };
             ancestor = parent.parent();
             if node_entities.contains_key(&ancestor) {
                 neighbors.insert((entity, ancestor));
@@ -1568,60 +1803,105 @@ fn apply_secondary_motion(
     for edge in automatic_edges {
         if configs.contains_key(&edge.node)
             || motion_owners.contains_key(&edge.node)
-            || grouping.is_some_and(|group| group.primary_group(&edge.node) != crate::management::DEFAULT_BONE_GROUP)
+            || grouping.is_some_and(|group| {
+                group.primary_group(&edge.node) != crate::management::DEFAULT_BONE_GROUP
+            })
         {
             continue;
         }
         let (group, _, preset) = edge.family.settings();
         let custom = groups.iter().find(|item| item.id == group);
-        if custom.is_some_and(|item| !item.enabled) { continue; }
+        if custom.is_some_and(|item| !item.enabled) {
+            continue;
+        }
         let Some(preset) = crate::app::content::providers::secondary_motion_preset(
-            custom.map_or(preset, |item| item.preset_id.as_str())
-        ) else { continue; };
-        configs.insert(edge.node.clone(), (group.into(), SpringConfig {
-            tail_id: Some(edge.tail.clone()),
-            stiffness: preset.stiffness,
-            damping: custom.map_or(preset.damping, |item| item.damping),
-            gravity_power: preset.gravity_power * custom.map_or(1.0, |item| item.gravity_scale),
-            gravity_direction: Vec3::from_array(preset.gravity_direction),
-            influence: custom.map_or(0.65, |item| item.influence),
-            collision_enabled: custom.is_none_or(|item| item.collision_enabled),
-            collision_scale: custom.map_or(1.0, |item| item.collision_scale),
-        }));
+            custom.map_or(preset, |item| item.preset_id.as_str()),
+        ) else {
+            continue;
+        };
+        configs.insert(
+            edge.node.clone(),
+            (
+                group.into(),
+                SpringConfig {
+                    tail_id: Some(edge.tail.clone()),
+                    stiffness: preset.stiffness,
+                    damping: custom.map_or(preset.damping, |item| item.damping),
+                    gravity_power: preset.gravity_power
+                        * custom.map_or(1.0, |item| item.gravity_scale),
+                    gravity_direction: Vec3::from_array(preset.gravity_direction),
+                    influence: custom.map_or(0.65, |item| item.influence),
+                    collision_enabled: custom.is_none_or(|item| item.collision_enabled),
+                    collision_scale: custom.map_or(1.0, |item| item.collision_scale),
+                },
+            ),
+        );
     }
     for group in groups {
         // Membership belongs to the rig. The node list on old physics settings
         // is retained only so old saved characters can be migrated safely.
         let mut members: Vec<String> = if !motion_owners.is_empty() {
-            rig.nodes.keys().filter(|node| motion_owners.get(*node).is_some_and(|owner| owner == &group.id)).cloned().collect()
-        } else { match grouping {
-            Some(_) if group.id == crate::management::DEFAULT_BONE_GROUP => {
-                rig.nodes.keys().cloned().collect()
+            rig.nodes
+                .keys()
+                .filter(|node| {
+                    motion_owners
+                        .get(*node)
+                        .is_some_and(|owner| owner == &group.id)
+                })
+                .cloned()
+                .collect()
+        } else {
+            match grouping {
+                Some(_) if group.id == crate::management::DEFAULT_BONE_GROUP => {
+                    rig.nodes.keys().cloned().collect()
+                }
+                Some(grouping) => grouping
+                    .groups
+                    .iter()
+                    .find(|entry| entry.id == group.id)
+                    .map_or_else(Vec::new, |entry| {
+                        if entry.auto_humanoid {
+                            humanoid_body_nodes(rig)
+                        } else {
+                            entry.node_ids.clone()
+                        }
+                    }),
+                None => group.node_ids.clone(),
             }
-            Some(grouping) => grouping.groups.iter()
-                .find(|entry| entry.id == group.id)
-                .map_or_else(Vec::new, |entry| {
-                    if entry.auto_humanoid { humanoid_body_nodes(rig) } else { entry.node_ids.clone() }
-                }),
-            None => group.node_ids.clone(),
-        }};
-        members.sort_by_key(|id| id.strip_prefix("n:").and_then(|n| n.parse::<u32>().ok()).unwrap_or(u32::MAX));
+        };
+        members.sort_by_key(|id| {
+            id.strip_prefix("n:")
+                .and_then(|n| n.parse::<u32>().ok())
+                .unwrap_or(u32::MAX)
+        });
         if !group.enabled {
             for node_id in &members {
-                if motion_owners.get(node_id).map(String::as_str)
-                    .or_else(|| grouping.map(|g| g.primary_group(node_id))) == Some(group.id.as_str()) {
+                if motion_owners
+                    .get(node_id)
+                    .map(String::as_str)
+                    .or_else(|| grouping.map(|g| g.primary_group(node_id)))
+                    == Some(group.id.as_str())
+                {
                     configs.remove(node_id);
                 }
             }
             continue;
         }
-        let Some(preset) = crate::app::content::providers::secondary_motion_preset(&group.preset_id) else {
+        let Some(preset) =
+            crate::app::content::providers::secondary_motion_preset(&group.preset_id)
+        else {
             continue;
         };
         let member_set: HashSet<&str> = members.iter().map(String::as_str).collect();
         for node_id in &members {
-            if motion_owners.get(node_id).map(String::as_str)
-                .or_else(|| grouping.map(|g| g.primary_group(node_id))).is_some_and(|owner| owner != group.id) { continue; }
+            if motion_owners
+                .get(node_id)
+                .map(String::as_str)
+                .or_else(|| grouping.map(|g| g.primary_group(node_id)))
+                .is_some_and(|owner| owner != group.id)
+            {
+                continue;
+            }
             let tail_id = rig.nodes.get(node_id.as_str()).and_then(|bone| {
                 first_descendant_node(world, bone.entity, &node_entities, Some(&member_set))
                     .or_else(|| first_descendant_node(world, bone.entity, &node_entities, None))
@@ -1651,47 +1931,94 @@ fn apply_secondary_motion(
     let mut colliders = Vec::new();
     let mut body_ids = HashSet::new();
     for (a, b, factor) in [
-        (Bone::Hips, Bone::Spine, 0.32), (Bone::Spine, Bone::Chest, 0.38),
-        (Bone::Chest, Bone::Neck, 0.36), (Bone::Neck, Bone::Head, 0.42),
-        (Bone::LeftUpperLeg, Bone::LeftLowerLeg, 0.20), (Bone::RightUpperLeg, Bone::RightLowerLeg, 0.20),
-        (Bone::LeftLowerLeg, Bone::LeftFoot, 0.14), (Bone::RightLowerLeg, Bone::RightFoot, 0.14),
-        (Bone::LeftUpperArm, Bone::LeftLowerArm, 0.14), (Bone::RightUpperArm, Bone::RightLowerArm, 0.14),
+        (Bone::Hips, Bone::Spine, 0.32),
+        (Bone::Spine, Bone::Chest, 0.38),
+        (Bone::Chest, Bone::Neck, 0.36),
+        (Bone::Neck, Bone::Head, 0.42),
+        (Bone::LeftUpperLeg, Bone::LeftLowerLeg, 0.20),
+        (Bone::RightUpperLeg, Bone::RightLowerLeg, 0.20),
+        (Bone::LeftLowerLeg, Bone::LeftFoot, 0.14),
+        (Bone::RightLowerLeg, Bone::RightFoot, 0.14),
+        (Bone::LeftUpperArm, Bone::LeftLowerArm, 0.14),
+        (Bone::RightUpperArm, Bone::RightLowerArm, 0.14),
     ] {
         if let (Some(start), Some(end)) = (rig.joints.get(&a), rig.joints.get(&b)) {
             let p = position(world, start.entity);
             let q = position(world, end.entity);
-            if p.distance_squared(q) <= 1.0e-8 { continue; }
-            let id = node_entities.get(&start.entity).copied().unwrap_or("").to_owned();
-            if grouping.is_some() && (id.is_empty() || configs.contains_key(&id)) { continue; }
+            if p.distance_squared(q) <= 1.0e-8 {
+                continue;
+            }
+            let id = node_entities
+                .get(&start.entity)
+                .copied()
+                .unwrap_or("")
+                .to_owned();
+            if grouping.is_some() && (id.is_empty() || configs.contains_key(&id)) {
+                continue;
+            }
             body_ids.insert(id.clone());
-            colliders.push(collision::Collider { node: id, group: None, start: p, end: q,
-                radius: (p.distance(q) * factor).clamp(0.015, 0.18) });
+            colliders.push(collision::Collider {
+                node: id,
+                group: None,
+                start: p,
+                end: q,
+                radius: (p.distance(q) * factor).clamp(0.015, 0.18),
+            });
         }
     }
     if let Some(rules) = &collision_rules {
         let mut nodes: Vec<_> = rig.nodes.iter().collect();
         nodes.sort_by(|a, b| a.0.cmp(b.0));
         for (id, joint) in nodes {
-            if body_ids.contains(id) || configs.contains_key(id)
-                || !rules.masks.get(id).is_some_and(|(_, allowed)| *allowed != 0) { continue; }
+            if body_ids.contains(id)
+                || configs.contains_key(id)
+                || !rules
+                    .masks
+                    .get(id)
+                    .is_some_and(|(_, allowed)| *allowed != 0)
+            {
+                continue;
+            }
             let start = position(world, joint.entity);
             let end = first_descendant_node(world, joint.entity, &node_entities, None)
-                .and_then(|child| rig.nodes.get(&child)).map_or(start, |child| position(world, child.entity));
+                .and_then(|child| rig.nodes.get(&child))
+                .map_or(start, |child| position(world, child.entity));
             let length = start.distance(end);
             // Deep hierarchy roots can span the whole avatar rather than a bone.
-            if length > rig.hips_height.max(0.1) * 2.0 { continue; }
-            colliders.push(collision::Collider { node: id.clone(), group: None, start, end,
-                radius: (length * 0.12).clamp(0.005, 0.12) });
+            if length > rig.hips_height.max(0.1) * 2.0 {
+                continue;
+            }
+            colliders.push(collision::Collider {
+                node: id.clone(),
+                group: None,
+                start,
+                end,
+                radius: (length * 0.12).clamp(0.005, 0.12),
+            });
         }
     }
-    tails.retain(|(group, node), _| configs.get(node).is_some_and(|(active_group, _)| active_group == group));
-    let mut previous: Vec<_> = tails.iter()
-        .filter(|((_, node), _)| configs.get(node).is_some_and(|(_, config)| config.collision_enabled))
+    tails.retain(|(group, node), _| {
+        configs
+            .get(node)
+            .is_some_and(|(active_group, _)| active_group == group)
+    });
+    let mut previous: Vec<_> = tails
+        .iter()
+        .filter(|((_, node), _)| {
+            configs
+                .get(node)
+                .is_some_and(|(_, config)| config.collision_enabled)
+        })
         .collect();
     previous.sort_by(|a, b| a.0.cmp(b.0));
     for ((group, node), tail) in previous {
-        colliders.push(collision::Collider { node: node.clone(), group: Some(group.clone()),
-            start: tail.origin, end: tail.current, radius: (tail.length * 0.08).clamp(0.005, 0.05) });
+        colliders.push(collision::Collider {
+            node: node.clone(),
+            group: Some(group.clone()),
+            start: tail.origin,
+            end: tail.current,
+            radius: (tail.length * 0.08).clamp(0.005, 0.05),
+        });
     }
     let collision_index = collision::CollisionIndex::new(colliders, rig.hips_height * 0.25);
     let dt = dt.clamp(0.0, 0.05);
@@ -1701,7 +2028,9 @@ fn apply_secondary_motion(
         if let Some(joint) = rig.nodes.get(node_id) {
             let mut entity = joint.entity;
             for _ in 0..256 {
-                let Some(parent) = world.get::<ChildOf>(entity) else { break };
+                let Some(parent) = world.get::<ChildOf>(entity) else {
+                    break;
+                };
                 depth = depth.saturating_add(1);
                 entity = parent.parent();
             }
@@ -1709,7 +2038,8 @@ fn apply_secondary_motion(
         (depth, group_id.clone(), node_id.clone())
     });
     for (node_id, (group_id, config)) in configs {
-        let (Some(bone), Some(tail_id)) = (rig.nodes.get(&node_id), config.tail_id.as_deref()) else {
+        let (Some(bone), Some(tail_id)) = (rig.nodes.get(&node_id), config.tail_id.as_deref())
+        else {
             continue;
         };
         if preserve_humanoid && rig.joints.values().any(|joint| joint.entity == bone.entity) {
@@ -1754,7 +2084,10 @@ fn apply_secondary_motion(
             let stiffness = rest_direction * (config.stiffness.clamp(0.0, 20.0) * 16.0 * dt * dt);
             let next = state.current + inertia + stiffness + gravity;
             let simulated = (next - origin).try_normalize().unwrap_or(rest_direction);
-            let blended = rest_direction.lerp(simulated, config.influence.clamp(0.0, 1.0)).try_normalize().unwrap_or(rest_direction);
+            let blended = rest_direction
+                .lerp(simulated, config.influence.clamp(0.0, 1.0))
+                .try_normalize()
+                .unwrap_or(rest_direction);
             let mut next_tail = origin + blended * length;
             if config.collision_enabled {
                 let own_radius = (length * 0.03).clamp(0.003, 0.02);
@@ -1763,28 +2096,45 @@ fn apply_secondary_motion(
                     let mut changed = false;
                     for index in collision_index.candidates(origin, next_tail, own_radius) {
                         let collider = &collision_index.colliders[index];
-                        if collider.node == node_id { continue; }
+                        if collider.node == node_id {
+                            continue;
+                        }
                         if let Some(other) = rig.nodes.get(&collider.node) {
-                            if neighbors.contains(&(bone.entity, other.entity)) { continue; }
+                            if neighbors.contains(&(bone.entity, other.entity)) {
+                                continue;
+                            }
                         }
                         if let Some(rules) = &collision_rules {
-                            if !rules.collides(&node_id, &collider.node) { continue; }
-                        } else if collider.group.as_deref() == Some(group_id.as_str()) { continue; }
+                            if !rules.collides(&node_id, &collider.node) {
+                                continue;
+                            }
+                        } else if collider.group.as_deref() == Some(group_id.as_str()) {
+                            continue;
+                        }
                         let radius = collider.radius * config.collision_scale + own_radius;
-                        if let Some(corrected) = collision::project(origin, next_tail, collider, radius) {
-                            let direction = (corrected - origin).try_normalize().unwrap_or(rest_direction);
+                        if let Some(corrected) =
+                            collision::project(origin, next_tail, collider, radius)
+                        {
+                            let direction = (corrected - origin)
+                                .try_normalize()
+                                .unwrap_or(rest_direction);
                             let rotation = Quat::from_rotation_arc(rest_direction, direction);
                             let angle = rotation.angle_between(Quat::IDENTITY);
                             let limit = 80_f32.to_radians();
                             next_tail = if angle > limit {
-                                origin + (Quat::IDENTITY.slerp(rotation, limit / angle) * rest_direction) * length
+                                origin
+                                    + (Quat::IDENTITY.slerp(rotation, limit / angle)
+                                        * rest_direction)
+                                        * length
                             } else {
                                 corrected
                             };
                             changed = true;
                         }
                     }
-                    if !changed { break; }
+                    if !changed {
+                        break;
+                    }
                 }
             }
             state.previous = state.current;
@@ -1821,7 +2171,8 @@ fn first_descendant_node(
     while let Some(entity) = queue.pop_front() {
         if let Some(&id) = nodes.get(&entity) {
             if members.is_none_or(|members| members.contains(id))
-                && position(world, entity).distance_squared(origin) > 1.0e-10 {
+                && position(world, entity).distance_squared(origin) > 1.0e-10
+            {
                 return Some(id.to_owned());
             }
         }
@@ -1845,7 +2196,10 @@ fn lock_dance_axes(sample: Vec3, anchor: Vec3, locks: [bool; 3]) -> Vec3 {
 fn stage_lock_z_keeps_placement_depth_and_leaves_other_motion() {
     let anchor = Vec3::new(0.0, 1.0, -2.5);
     let sampled = Vec3::new(0.4, 1.3, -1.2);
-    assert_eq!(lock_dance_axes(sampled, anchor, [false, false, true]), Vec3::new(0.4, 1.3, -2.5));
+    assert_eq!(
+        lock_dance_axes(sampled, anchor, [false, false, true]),
+        Vec3::new(0.4, 1.3, -2.5)
+    );
     assert_eq!(lock_dance_axes(sampled, anchor, [false; 3]), sampled);
 }
 
@@ -1912,13 +2266,13 @@ mod tests {
 
     #[test]
     fn named_track_resolution_prefers_source_names_and_falls_back_to_mapped_chain_ids() {
-        let tracks = HashMap::from([
-            ("Tail".to_owned(), 1_u8),
-            ("Tail.0".to_owned(), 2_u8),
-        ]);
+        let tracks = HashMap::from([("Tail".to_owned(), 1_u8), ("Tail.0".to_owned(), 2_u8)]);
         let target = MappedJointTarget("Tail.0".to_owned());
         assert_eq!(named_track_sample(&tracks, "Tail", Some(&target)), Some(&1));
-        assert_eq!(named_track_sample(&tracks, "UnknownTail", Some(&target)), Some(&2));
+        assert_eq!(
+            named_track_sample(&tracks, "UnknownTail", Some(&target)),
+            Some(&2)
+        );
         assert_eq!(named_track_sample(&tracks, "UnknownTail", None), None);
     }
 
@@ -1926,16 +2280,16 @@ mod tests {
     fn spring_preset_adds_secondary_motion_to_an_indexed_node_chain() {
         let mut world = World::new();
         let root = world.spawn(Transform::IDENTITY).id();
-        let bone = world.spawn((
-            ModelNodeIndex(0),
-            Transform::IDENTITY,
-            ChildOf(root),
-        )).id();
-        let tail = world.spawn((
-            ModelNodeIndex(1),
-            Transform::from_translation(Vec3::X),
-            ChildOf(bone),
-        )).id();
+        let bone = world
+            .spawn((ModelNodeIndex(0), Transform::IDENTITY, ChildOf(root)))
+            .id();
+        let tail = world
+            .spawn((
+                ModelNodeIndex(1),
+                Transform::from_translation(Vec3::X),
+                ChildOf(bone),
+            ))
+            .id();
         let (nodes, imported_springs) = bind_model_nodes(&world, Some(root));
         let rig = Rig {
             joints: HashMap::new(),
@@ -1965,7 +2319,18 @@ mod tests {
         for _ in 0..60 {
             *world.get_mut::<Transform>(bone).unwrap() = Transform::IDENTITY;
             *world.get_mut::<Transform>(tail).unwrap() = Transform::from_translation(Vec3::X);
-            apply_secondary_motion(&mut world, &rig, &groups, None, &Default::default(), None, &mut tails, 1.0 / 60.0, false, &[]);
+            apply_secondary_motion(
+                &mut world,
+                &rig,
+                &groups,
+                None,
+                &Default::default(),
+                None,
+                &mut tails,
+                1.0 / 60.0,
+                false,
+                &[],
+            );
         }
 
         let rotation = world.get::<Transform>(bone).unwrap().rotation;
@@ -1978,36 +2343,100 @@ mod tests {
         use crate::management::{BoneGroup, BoneGroupCollision, BoneGrouping, SpringGroupSettings};
         let mut world = World::new();
         let root = world.spawn(Transform::IDENTITY).id();
-        let bone = world.spawn((ModelNodeIndex(0), Transform::IDENTITY, ChildOf(root))).id();
-        world.spawn((ModelNodeIndex(1), Transform::from_translation(Vec3::X), ChildOf(bone)));
+        let bone = world
+            .spawn((ModelNodeIndex(0), Transform::IDENTITY, ChildOf(root)))
+            .id();
+        world.spawn((
+            ModelNodeIndex(1),
+            Transform::from_translation(Vec3::X),
+            ChildOf(bone),
+        ));
         let (nodes, imported_springs) = bind_model_nodes(&world, Some(root));
-        let rig = Rig { joints: HashMap::new(), named: HashMap::new(), nodes, imported_springs,
-            bind_root: Some((root, matrix(&world, root))), hips_height: 0.5, feet: [Vec3::ZERO; 2],
-            max_error: 0.0, arm_calibration: [Quat::IDENTITY; 2] };
-        let make = |id: &str, enabled| SpringGroupSettings { id: id.into(), name: id.into(),
-            node_ids: vec!["n:0".into()], preset_id: "standard.cape".into(), enabled,
-            influence: 1.0, damping: 0.4, gravity_scale: 1.0, collision_enabled: true, collision_scale: 1.0 };
+        let rig = Rig {
+            joints: HashMap::new(),
+            named: HashMap::new(),
+            nodes,
+            imported_springs,
+            bind_root: Some((root, matrix(&world, root))),
+            hips_height: 0.5,
+            feet: [Vec3::ZERO; 2],
+            max_error: 0.0,
+            arm_calibration: [Quat::IDENTITY; 2],
+        };
+        let make = |id: &str, enabled| SpringGroupSettings {
+            id: id.into(),
+            name: id.into(),
+            node_ids: vec!["n:0".into()],
+            preset_id: "standard.cape".into(),
+            enabled,
+            influence: 1.0,
+            damping: 0.4,
+            gravity_scale: 1.0,
+            collision_enabled: true,
+            collision_scale: 1.0,
+        };
         let groups = vec![make("cape", true), make("hair", false)];
         let mut grouping = BoneGrouping {
             groups: vec![
-                BoneGroup { id: "cape".into(), name: "Cape".into(), node_ids: vec!["n:0".into()], auto_humanoid: false },
-                BoneGroup { id: "hair".into(), name: "Hair".into(), node_ids: vec!["n:0".into(), "n:1".into()], auto_humanoid: false },
+                BoneGroup {
+                    id: "cape".into(),
+                    name: "Cape".into(),
+                    node_ids: vec!["n:0".into()],
+                    auto_humanoid: false,
+                },
+                BoneGroup {
+                    id: "hair".into(),
+                    name: "Hair".into(),
+                    node_ids: vec!["n:0".into(), "n:1".into()],
+                    auto_humanoid: false,
+                },
             ],
             primary: [("n:0".into(), "cape".into())].into_iter().collect(),
-            collisions: vec![BoneGroupCollision { first: "cape".into(), second: "hair".into() }],
+            collisions: vec![BoneGroupCollision {
+                first: "cape".into(),
+                second: "hair".into(),
+            }],
         };
         let rules = CollisionRules::new(&grouping.collision_filter(), &rig);
         for first in ["n:0", "n:1"] {
             for second in ["n:0", "n:1"] {
-                assert_eq!(rules.collides(first, second), grouping.collides(first, second));
+                assert_eq!(
+                    rules.collides(first, second),
+                    grouping.collides(first, second)
+                );
             }
         }
         let mut tails = HashMap::new();
-            apply_secondary_motion(&mut world, &rig, &groups, Some(&grouping), &Default::default(), None, &mut tails, 1.0 / 60.0, false, &[]);
+        apply_secondary_motion(
+            &mut world,
+            &rig,
+            &groups,
+            Some(&grouping),
+            &Default::default(),
+            None,
+            &mut tails,
+            1.0 / 60.0,
+            false,
+            &[],
+        );
         assert!(tails.contains_key(&("cape".into(), "n:0".into())));
         grouping.primary.insert("n:0".into(), "hair".into());
-            apply_secondary_motion(&mut world, &rig, &groups, Some(&grouping), &Default::default(), None, &mut tails, 1.0 / 60.0, false, &[]);
-        assert!(tails.is_empty(), "disabled primary group must remove the old spring");
+        apply_secondary_motion(
+            &mut world,
+            &rig,
+            &groups,
+            Some(&grouping),
+            &Default::default(),
+            None,
+            &mut tails,
+            1.0 / 60.0,
+            false,
+            &[],
+        );
+        assert!(
+            tails.is_empty(),
+            "disabled primary group must remove the old spring"
+        );
     }
 
     #[test]
@@ -2015,45 +2444,154 @@ mod tests {
         use crate::management::{BoneGroup, BoneGroupCollision, BoneGrouping, SpringGroupSettings};
         let mut world = World::new();
         let root = world.spawn(Transform::IDENTITY).id();
-        let spring = world.spawn((ModelNodeIndex(0), Transform::IDENTITY, ChildOf(root))).id();
-        world.spawn((ModelNodeIndex(1), Transform::from_translation(Vec3::X), ChildOf(spring)));
-        let obstacle = world.spawn((ModelNodeIndex(2), Transform::from_xyz(0.5, -0.2, 0.0), ChildOf(root))).id();
-        world.spawn((ModelNodeIndex(3), Transform::from_xyz(0.0, 0.4, 0.0), ChildOf(obstacle)));
+        let spring = world
+            .spawn((ModelNodeIndex(0), Transform::IDENTITY, ChildOf(root)))
+            .id();
+        world.spawn((
+            ModelNodeIndex(1),
+            Transform::from_translation(Vec3::X),
+            ChildOf(spring),
+        ));
+        let obstacle = world
+            .spawn((
+                ModelNodeIndex(2),
+                Transform::from_xyz(0.5, -0.2, 0.0),
+                ChildOf(root),
+            ))
+            .id();
+        world.spawn((
+            ModelNodeIndex(3),
+            Transform::from_xyz(0.0, 0.4, 0.0),
+            ChildOf(obstacle),
+        ));
         let (nodes, imported_springs) = bind_model_nodes(&world, Some(root));
-        let rig = Rig { joints: HashMap::new(), named: HashMap::new(), nodes, imported_springs,
-            bind_root: Some((root, matrix(&world, root))), hips_height: 0.5, feet: [Vec3::ZERO; 2],
-            max_error: 0.0, arm_calibration: [Quat::IDENTITY; 2] };
-        let groups = [SpringGroupSettings { id: "cloth".into(), name: "Cloth".into(), node_ids: vec![],
-            preset_id: "standard.cape".into(), enabled: true, influence: 0.0, damping: 0.4,
-            gravity_scale: 0.0, collision_enabled: true, collision_scale: 1.0 }];
+        let rig = Rig {
+            joints: HashMap::new(),
+            named: HashMap::new(),
+            nodes,
+            imported_springs,
+            bind_root: Some((root, matrix(&world, root))),
+            hips_height: 0.5,
+            feet: [Vec3::ZERO; 2],
+            max_error: 0.0,
+            arm_calibration: [Quat::IDENTITY; 2],
+        };
+        let groups = [SpringGroupSettings {
+            id: "cloth".into(),
+            name: "Cloth".into(),
+            node_ids: vec![],
+            preset_id: "standard.cape".into(),
+            enabled: true,
+            influence: 0.0,
+            damping: 0.4,
+            gravity_scale: 0.0,
+            collision_enabled: true,
+            collision_scale: 1.0,
+        }];
         let mut grouping = BoneGrouping {
             groups: vec![
-                BoneGroup { id: "cloth".into(), name: "Cloth".into(), node_ids: vec!["n:0".into(), "n:1".into()], auto_humanoid: false },
-                BoneGroup { id: "obstacle".into(), name: "Obstacle".into(), node_ids: vec!["n:2".into(), "n:3".into()], auto_humanoid: false },
+                BoneGroup {
+                    id: "cloth".into(),
+                    name: "Cloth".into(),
+                    node_ids: vec!["n:0".into(), "n:1".into()],
+                    auto_humanoid: false,
+                },
+                BoneGroup {
+                    id: "obstacle".into(),
+                    name: "Obstacle".into(),
+                    node_ids: vec!["n:2".into(), "n:3".into()],
+                    auto_humanoid: false,
+                },
             ],
             primary: [("n:0".into(), "cloth".into())].into_iter().collect(),
             collisions: Vec::new(),
         };
         let mut tails = HashMap::new();
-            apply_secondary_motion(&mut world, &rig, &groups, Some(&grouping), &Default::default(), None, &mut tails, 1.0 / 60.0, false, &[]);
-        assert!(world.get::<Transform>(spring).unwrap().rotation.angle_between(Quat::IDENTITY) < 1.0e-5);
-        grouping.collisions.push(BoneGroupCollision { first: "cloth".into(), second: "obstacle".into() });
-            apply_secondary_motion(&mut world, &rig, &groups, Some(&grouping), &Default::default(), None, &mut tails, 1.0 / 60.0, false, &[]);
-        assert!(world.get::<Transform>(spring).unwrap().rotation.angle_between(Quat::IDENTITY) > 0.01);
+        apply_secondary_motion(
+            &mut world,
+            &rig,
+            &groups,
+            Some(&grouping),
+            &Default::default(),
+            None,
+            &mut tails,
+            1.0 / 60.0,
+            false,
+            &[],
+        );
+        assert!(
+            world
+                .get::<Transform>(spring)
+                .unwrap()
+                .rotation
+                .angle_between(Quat::IDENTITY)
+                < 1.0e-5
+        );
+        grouping.collisions.push(BoneGroupCollision {
+            first: "cloth".into(),
+            second: "obstacle".into(),
+        });
+        apply_secondary_motion(
+            &mut world,
+            &rig,
+            &groups,
+            Some(&grouping),
+            &Default::default(),
+            None,
+            &mut tails,
+            1.0 / 60.0,
+            false,
+            &[],
+        );
+        assert!(
+            world
+                .get::<Transform>(spring)
+                .unwrap()
+                .rotation
+                .angle_between(Quat::IDENTITY)
+                > 0.01
+        );
     }
 
     #[test]
     fn selected_bones_all_highlight_and_filter_labels() {
         let mut world = World::new();
         let root = world.spawn(Transform::IDENTITY).id();
-        let first = world.spawn((ModelNodeIndex(0), Transform::IDENTITY, ChildOf(root), bevy::prelude::Name::new("first"))).id();
-        let second = world.spawn((ModelNodeIndex(1), Transform::from_xyz(0.0, 0.2, 0.0), ChildOf(first), bevy::prelude::Name::new("second"))).id();
-        world.spawn((ModelNodeIndex(2), Transform::from_xyz(0.0, 0.2, 0.0), ChildOf(second), bevy::prelude::Name::new("third")));
+        let first = world
+            .spawn((
+                ModelNodeIndex(0),
+                Transform::IDENTITY,
+                ChildOf(root),
+                bevy::prelude::Name::new("first"),
+            ))
+            .id();
+        let second = world
+            .spawn((
+                ModelNodeIndex(1),
+                Transform::from_xyz(0.0, 0.2, 0.0),
+                ChildOf(first),
+                bevy::prelude::Name::new("second"),
+            ))
+            .id();
+        world.spawn((
+            ModelNodeIndex(2),
+            Transform::from_xyz(0.0, 0.2, 0.0),
+            ChildOf(second),
+            bevy::prelude::Name::new("third"),
+        ));
         let (nodes, imported_springs) = bind_model_nodes(&world, Some(root));
         let mut playback = Playback::new(None, false);
-        playback.rig = Some(Rig { joints: HashMap::new(), named: HashMap::new(), nodes, imported_springs,
-            bind_root: Some((root, matrix(&world, root))), hips_height: 0.5, feet: [Vec3::ZERO; 2],
-            max_error: 0.0, arm_calibration: [Quat::IDENTITY; 2] });
+        playback.rig = Some(Rig {
+            joints: HashMap::new(),
+            named: HashMap::new(),
+            nodes,
+            imported_springs,
+            bind_root: Some((root, matrix(&world, root))),
+            hips_height: 0.5,
+            feet: [Vec3::ZERO; 2],
+            max_error: 0.0,
+            arm_calibration: [Quat::IDENTITY; 2],
+        });
         playback.debug_bone_names = true;
         playback.selected_nodes = vec!["n:0".into(), "n:2".into()];
         collect_playback_debug(&world, &mut playback);
@@ -2089,11 +2627,27 @@ mod tests {
     fn incomplete_rig_with_only_hips_and_one_arm_animates() {
         let mut world = World::new();
         let root = world.spawn(Transform::from_xyz(4.0, -3.0, 2.0)).id();
-        let hips = world.spawn((Bone::Hips, Transform::from_xyz(0.0, 1.0, 0.0), ChildOf(root))).id();
-        let arm = world.spawn((Bone::RightUpperArm, Transform::from_xyz(-0.5, 0.5, 0.0), ChildOf(hips))).id();
+        let hips = world
+            .spawn((
+                Bone::Hips,
+                Transform::from_xyz(0.0, 1.0, 0.0),
+                ChildOf(root),
+            ))
+            .id();
+        let arm = world
+            .spawn((
+                Bone::RightUpperArm,
+                Transform::from_xyz(-0.5, 0.5, 0.0),
+                ChildOf(hips),
+            ))
+            .id();
         let mut playback = Playback::new(Some(Clip::bundled_idle().unwrap()), true);
         playback.seconds = 0.5;
-        playback.travel = Some(Travel { yaw: 1.2, blend: 0.5, ..Default::default() });
+        playback.travel = Some(Travel {
+            yaw: 1.2,
+            blend: 0.5,
+            ..Default::default()
+        });
         animate_playback(&mut world, &mut playback, Some(root));
         assert!(playback.rig_ready());
         assert!(playback.error.is_none());
@@ -2109,17 +2663,33 @@ mod tests {
         let mut tails = Vec::new();
         for x in [-2.0, 2.0] {
             let root = world.spawn(Transform::from_xyz(x, 0.0, 0.0)).id();
-            let hips = world.spawn((Bone::Hips, Transform::from_xyz(0.0, 1.0, 0.0), ChildOf(root))).id();
-            let tail = world.spawn((bevy::prelude::Name::new("Tail"), Transform::from_xyz(0.2, 0.0, 0.0), ChildOf(hips))).id();
+            let hips = world
+                .spawn((
+                    Bone::Hips,
+                    Transform::from_xyz(0.0, 1.0, 0.0),
+                    ChildOf(root),
+                ))
+                .id();
+            let tail = world
+                .spawn((
+                    bevy::prelude::Name::new("Tail"),
+                    Transform::from_xyz(0.2, 0.0, 0.0),
+                    ChildOf(hips),
+                ))
+                .id();
             roots.push(root);
             tails.push(tail);
         }
         let mut clip = Clip::bundled_idle().unwrap();
-        clip.set_named_tracks(vec![0.0, 1.0], vec![crate::app::clip::NamedSampledTrack {
-            name: "Tail".into(),
-            translations: vec![[0.5, 0.0, 0.0]; 2],
-            rotations: vec![Quat::from_rotation_x(0.8).to_array(); 2],
-        }]).unwrap();
+        clip.set_named_tracks(
+            vec![0.0, 1.0],
+            vec![crate::app::clip::NamedSampledTrack {
+                name: "Tail".into(),
+                translations: vec![[0.5, 0.0, 0.0]; 2],
+                rotations: vec![Quat::from_rotation_x(0.8).to_array(); 2],
+            }],
+        )
+        .unwrap();
         let mut playback = Playback::new(Some(clip), false);
         playback.seconds = 0.5;
         animate_playback(&mut world, &mut playback, Some(roots[0]));
@@ -2135,9 +2705,19 @@ mod tests {
     fn duplicate_named_nodes_are_not_bound() {
         let mut world = World::new();
         let root = world.spawn(Transform::IDENTITY).id();
-        let hips = world.spawn((Bone::Hips, Transform::from_xyz(0.0, 1.0, 0.0), ChildOf(root))).id();
+        let hips = world
+            .spawn((
+                Bone::Hips,
+                Transform::from_xyz(0.0, 1.0, 0.0),
+                ChildOf(root),
+            ))
+            .id();
         for _ in 0..2 {
-            world.spawn((bevy::prelude::Name::new("Tail"), Transform::IDENTITY, ChildOf(hips)));
+            world.spawn((
+                bevy::prelude::Name::new("Tail"),
+                Transform::IDENTITY,
+                ChildOf(hips),
+            ));
         }
         let mut playback = Playback::new(Some(Clip::bundled_idle().unwrap()), false);
         animate_playback(&mut world, &mut playback, Some(root));
@@ -2163,7 +2743,13 @@ mod tests {
         let clip = std::sync::Arc::new(motion.into_clip());
         let mut world = World::new();
         let root = world.spawn(Transform::from_scale(Vec3::splat(0.5))).id();
-        let hips = world.spawn((Bone::Hips, Transform::from_xyz(0.0, 1.0, 0.0), ChildOf(root))).id();
+        let hips = world
+            .spawn((
+                Bone::Hips,
+                Transform::from_xyz(0.0, 1.0, 0.0),
+                ChildOf(root),
+            ))
+            .id();
         let mut playback = Playback::new(None, false);
         playback.dancing = true;
         playback.vmd_stage_travel = Some(1.0);
@@ -2194,11 +2780,25 @@ mod tests {
         bytes.extend_from_slice(&[0u8; 16]);
         let imported = vmd::decode(&bytes).unwrap();
         let motion = canonical::Motion::compile("tail".into(), &imported, None).unwrap();
-        let clip = canonical::Motion::decode(&motion.encode().unwrap()).unwrap().into_clip();
+        let clip = canonical::Motion::decode(&motion.encode().unwrap())
+            .unwrap()
+            .into_clip();
         let mut world = World::new();
         let root = world.spawn(Transform::IDENTITY).id();
-        let hips = world.spawn((Bone::Hips, Transform::from_xyz(0.0, 1.0, 0.0), ChildOf(root))).id();
-        let tail = world.spawn((bevy::prelude::Name::new("Tail"), Transform::IDENTITY, ChildOf(hips))).id();
+        let hips = world
+            .spawn((
+                Bone::Hips,
+                Transform::from_xyz(0.0, 1.0, 0.0),
+                ChildOf(root),
+            ))
+            .id();
+        let tail = world
+            .spawn((
+                bevy::prelude::Name::new("Tail"),
+                Transform::IDENTITY,
+                ChildOf(hips),
+            ))
+            .id();
         let mut playback = Playback::new(Some(clip), false);
         playback.seconds = 0.999;
         animate_playback(&mut world, &mut playback, Some(root));
@@ -2209,13 +2809,40 @@ mod tests {
     fn single_leg_keeps_animating_without_opposite_foot() {
         let mut world = World::new();
         let root = world.spawn(Transform::from_xyz(0.0, -2.0, 0.0)).id();
-        let hips = world.spawn((Bone::Hips, Transform::from_xyz(0.0, 1.0, 0.0), ChildOf(root))).id();
-        let upper = world.spawn((Bone::LeftUpperLeg, Transform::from_xyz(-0.1, 0.0, 0.0), ChildOf(hips))).id();
-        let lower = world.spawn((Bone::LeftLowerLeg, Transform::from_xyz(0.0, -0.5, 0.0), ChildOf(upper))).id();
-        world.spawn((Bone::LeftFoot, Transform::from_xyz(0.0, -0.5, 0.0), ChildOf(lower)));
+        let hips = world
+            .spawn((
+                Bone::Hips,
+                Transform::from_xyz(0.0, 1.0, 0.0),
+                ChildOf(root),
+            ))
+            .id();
+        let upper = world
+            .spawn((
+                Bone::LeftUpperLeg,
+                Transform::from_xyz(-0.1, 0.0, 0.0),
+                ChildOf(hips),
+            ))
+            .id();
+        let lower = world
+            .spawn((
+                Bone::LeftLowerLeg,
+                Transform::from_xyz(0.0, -0.5, 0.0),
+                ChildOf(upper),
+            ))
+            .id();
+        world.spawn((
+            Bone::LeftFoot,
+            Transform::from_xyz(0.0, -0.5, 0.0),
+            ChildOf(lower),
+        ));
         let mut playback = Playback::new(Some(Clip::bundled_idle().unwrap()), true);
         playback.managed_walk = Some(std::sync::Arc::new(Playback::bundled_walk()));
-        playback.travel = Some(Travel { blend: 1.0, yaw: 1.2, cycle: 0.5, ..Default::default() });
+        playback.travel = Some(Travel {
+            blend: 1.0,
+            yaw: 1.2,
+            cycle: 0.5,
+            ..Default::default()
+        });
         playback.seconds = 1.0;
         animate_playback(&mut world, &mut playback, Some(root));
         assert!(playback.rig_ready());
@@ -2230,13 +2857,28 @@ mod tests {
         let mut playbacks = Vec::new();
         for x in [-3.0, 3.0] {
             let root = world.spawn(Transform::from_xyz(x, 0.0, 0.0)).id();
-            let hips = world.spawn((Bone::Hips, Transform::from_xyz(0.0, 1.0, 0.0), ChildOf(root))).id();
-            world.spawn((Bone::RightHand, Transform::from_xyz(0.5, 0.0, 0.0), ChildOf(hips)));
-            let tail = world.spawn((Transform::from_xyz(-0.4, 0.0, 0.0), ChildOf(hips))).id();
-            world.spawn((bevy::mesh::skinning::SkinnedMesh {
-                joints: vec![tail],
-                inverse_bindposes: Default::default(),
-            }, ChildOf(root)));
+            let hips = world
+                .spawn((
+                    Bone::Hips,
+                    Transform::from_xyz(0.0, 1.0, 0.0),
+                    ChildOf(root),
+                ))
+                .id();
+            world.spawn((
+                Bone::RightHand,
+                Transform::from_xyz(0.5, 0.0, 0.0),
+                ChildOf(hips),
+            ));
+            let tail = world
+                .spawn((Transform::from_xyz(-0.4, 0.0, 0.0), ChildOf(hips)))
+                .id();
+            world.spawn((
+                bevy::mesh::skinning::SkinnedMesh {
+                    joints: vec![tail],
+                    inverse_bindposes: Default::default(),
+                },
+                ChildOf(root),
+            ));
             let mut playback = Playback::new(Some(Clip::bundled_idle().unwrap()), false);
             playback.debug_skeleton = true;
             animate_playback(&mut world, &mut playback, Some(root));
@@ -2253,9 +2895,23 @@ mod tests {
     fn shared_actor_binds_below_desktop_origin() {
         let mut world = World::new();
         let root = world.spawn(Transform::from_xyz(2.0, -4.0, 0.0)).id();
-        let hips = world.spawn((Bone::Hips, Transform::from_xyz(0.0, 1.0, 0.0), ChildOf(root))).id();
-        world.spawn((Bone::LeftFoot, Transform::from_xyz(-0.1, -1.0, 0.0), ChildOf(hips)));
-        world.spawn((Bone::RightFoot, Transform::from_xyz(0.1, -1.0, 0.0), ChildOf(hips)));
+        let hips = world
+            .spawn((
+                Bone::Hips,
+                Transform::from_xyz(0.0, 1.0, 0.0),
+                ChildOf(root),
+            ))
+            .id();
+        world.spawn((
+            Bone::LeftFoot,
+            Transform::from_xyz(-0.1, -1.0, 0.0),
+            ChildOf(hips),
+        ));
+        world.spawn((
+            Bone::RightFoot,
+            Transform::from_xyz(0.1, -1.0, 0.0),
+            ChildOf(hips),
+        ));
         let mut playback = Playback::new(Some(Clip::bundled_idle().unwrap()), false);
         animate_playback(&mut world, &mut playback, Some(root));
         assert!(playback.rig_ready());
@@ -2568,11 +3224,22 @@ pub(crate) fn draw_playback_debug(playback: &Playback, gizmos: &mut bevy::prelud
             continue;
         }
         let direction = axis / length;
-        let side = direction.cross(if direction.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize();
+        let side = direction
+            .cross(if direction.y.abs() < 0.9 {
+                Vec3::Y
+            } else {
+                Vec3::X
+            })
+            .normalize();
         let other = direction.cross(side).normalize();
         let center = a + axis * 0.22;
         let radius = (length * 0.12).clamp(0.003, 0.04);
-        let ring = [center + side * radius, center + other * radius, center - side * radius, center - other * radius];
+        let ring = [
+            center + side * radius,
+            center + other * radius,
+            center - side * radius,
+            center - other * radius,
+        ];
         for i in 0..4 {
             gizmos.line(a, ring[i], selected);
             gizmos.line(ring[i], b, selected);
@@ -2780,7 +3447,8 @@ pub(crate) fn collect_debug(world: &mut World) {
 }
 
 pub(crate) fn collect_playback_debug(world: &World, playback: &mut Playback) {
-    if !playback.debug_skeleton && !playback.debug_bone_names && playback.selected_nodes.is_empty() {
+    if !playback.debug_skeleton && !playback.debug_bone_names && playback.selected_nodes.is_empty()
+    {
         playback.skeleton.clear();
         playback.selected_skeleton.clear();
         playback.bone_labels.clear();
@@ -2789,7 +3457,8 @@ pub(crate) fn collect_playback_debug(world: &World, playback: &mut Playback) {
     let Some(rig) = &playback.rig else {
         return;
     };
-    let mut entities: std::collections::HashSet<_> = rig.joints.values().map(|j| j.entity).collect();
+    let mut entities: std::collections::HashSet<_> =
+        rig.joints.values().map(|j| j.entity).collect();
     entities.extend(rig.nodes.values().map(|joint| joint.entity));
     // Include model-specific skinned joints as well as humanoid bindings.
     // In a shared world only inspect meshes belonging to this actor.
@@ -2810,8 +3479,11 @@ pub(crate) fn collect_playback_debug(world: &World, playback: &mut Playback) {
             }
         }
     }
-    let selected_entities: HashSet<_> = playback.selected_nodes.iter()
-        .filter_map(|id| rig.nodes.get(id).map(|joint| joint.entity)).collect();
+    let selected_entities: HashSet<_> = playback
+        .selected_nodes
+        .iter()
+        .filter_map(|id| rig.nodes.get(id).map(|joint| joint.entity))
+        .collect();
     let mut lines = Vec::with_capacity(entities.len());
     let mut selected_lines = Vec::with_capacity(4);
     for &entity in &entities {
@@ -2834,7 +3506,10 @@ pub(crate) fn collect_playback_debug(world: &World, playback: &mut Playback) {
         }
     }
     for entity in &selected_entities {
-        if !lines.iter().any(|(start, end)| *start == position(world, *entity) && *start != *end) {
+        if !lines
+            .iter()
+            .any(|(start, end)| *start == position(world, *entity) && *start != *end)
+        {
             let point = position(world, *entity);
             selected_lines.push((point, point + Vec3::Y * 0.015));
         }
@@ -2846,14 +3521,18 @@ pub(crate) fn collect_playback_debug(world: &World, playback: &mut Playback) {
         nodes.sort_by(|(left, _), (right, _)| left.cmp(right));
         playback.bone_labels = nodes
             .into_iter()
-            .filter(|(id, _)| playback.selected_nodes.is_empty() || playback.selected_nodes.contains(id))
+            .filter(|(id, _)| {
+                playback.selected_nodes.is_empty() || playback.selected_nodes.contains(id)
+            })
             .map(|(id, joint)| {
-                let name = world.get::<bevy::prelude::Name>(joint.entity)
+                let name = world
+                    .get::<bevy::prelude::Name>(joint.entity)
                     .map(|name| name.as_str())
                     .filter(|name| name.is_ascii() && !name.is_empty())
                     .unwrap_or(id);
                 (position(world, joint.entity), name.to_owned())
-            }).collect();
+            })
+            .collect();
     } else {
         playback.bone_labels.clear();
     }
@@ -2888,8 +3567,18 @@ mod append_constraint_tests {
 
         // Rest pose stays invariant.
         evaluate_append_constraints(&mut world, None, false);
-        assert_eq!(world.get::<Transform>(dst).unwrap().translation, Vec3::new(0.2, 1.0, 0.0));
-        assert!(world.get::<Transform>(dst).unwrap().rotation.angle_between(Quat::IDENTITY) < 1e-6);
+        assert_eq!(
+            world.get::<Transform>(dst).unwrap().translation,
+            Vec3::new(0.2, 1.0, 0.0)
+        );
+        assert!(
+            world
+                .get::<Transform>(dst)
+                .unwrap()
+                .rotation
+                .angle_between(Quat::IDENTITY)
+                < 1e-6
+        );
 
         // Animated pose evaluates identically across repeated frames (no accumulation).
         let rot = Quat::from_rotation_x(0.6);
@@ -2951,27 +3640,57 @@ mod append_constraint_tests {
         evaluate_append_constraints(&mut world, None, false);
 
         assert!((world.get::<Transform>(b).unwrap().translation.x - 1.5).abs() < 1e-5);
-        assert!(world.get::<Transform>(b).unwrap().rotation.angle_between(Quat::from_rotation_y(0.6)) < 1e-4);
+        assert!(
+            world
+                .get::<Transform>(b)
+                .unwrap()
+                .rotation
+                .angle_between(Quat::from_rotation_y(0.6))
+                < 1e-4
+        );
         assert!((world.get::<Transform>(c).unwrap().translation.x - (-0.75)).abs() < 1e-5);
-        assert!(world.get::<Transform>(c).unwrap().rotation.angle_between(Quat::from_rotation_y(-0.3)) < 1e-4);
+        assert!(
+            world
+                .get::<Transform>(c)
+                .unwrap()
+                .rotation
+                .angle_between(Quat::from_rotation_y(-0.3))
+                < 1e-4
+        );
 
         // Cycle detection reports diagnostics without looping.
         let x = world.spawn(Transform::IDENTITY).id();
         let y = world.spawn(Transform::IDENTITY).id();
         let cyclic = CompiledAppendSchedule::compile(vec![
             CompiledAppendConstraint {
-                target: x, source: y,
-                target_rest_pos: Vec3::ZERO, target_rest_rot: Quat::IDENTITY,
-                source_rest_pos: Vec3::ZERO, source_rest_rot: Quat::IDENTITY,
-                ratio: 1.0, inherit_rotation: true, inherit_translation: false,
-                local: false, deform_layer: 0, source_index: 0, after_physics: false,
+                target: x,
+                source: y,
+                target_rest_pos: Vec3::ZERO,
+                target_rest_rot: Quat::IDENTITY,
+                source_rest_pos: Vec3::ZERO,
+                source_rest_rot: Quat::IDENTITY,
+                ratio: 1.0,
+                inherit_rotation: true,
+                inherit_translation: false,
+                local: false,
+                deform_layer: 0,
+                source_index: 0,
+                after_physics: false,
             },
             CompiledAppendConstraint {
-                target: y, source: x,
-                target_rest_pos: Vec3::ZERO, target_rest_rot: Quat::IDENTITY,
-                source_rest_pos: Vec3::ZERO, source_rest_rot: Quat::IDENTITY,
-                ratio: 1.0, inherit_rotation: true, inherit_translation: false,
-                local: false, deform_layer: 0, source_index: 1, after_physics: false,
+                target: y,
+                source: x,
+                target_rest_pos: Vec3::ZERO,
+                target_rest_rot: Quat::IDENTITY,
+                source_rest_pos: Vec3::ZERO,
+                source_rest_rot: Quat::IDENTITY,
+                ratio: 1.0,
+                inherit_rotation: true,
+                inherit_translation: false,
+                local: false,
+                deform_layer: 0,
+                source_index: 1,
+                after_physics: false,
             },
         ]);
         assert!(cyclic.cycle_diagnostics >= 1);

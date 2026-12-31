@@ -75,7 +75,12 @@ pub(super) fn occlusion_rects(
         .skip(attached_index)
         .filter_map(|window| {
             let (width, height) = size;
-            if !window.visible || !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+            if !window.visible
+                || !width.is_finite()
+                || !height.is_finite()
+                || width <= 0.0
+                || height <= 0.0
+            {
                 return None;
             }
             let x = window.x - origin.0 as f32;
@@ -84,14 +89,24 @@ pub(super) fn occlusion_rects(
             let y0 = y.max(0.0);
             let x1 = (x + window.width).min(width);
             let y1 = (y + window.height).min(height);
-            (x1 > x0 && y1 > y0).then_some([x0 / width, y0 / height, (x1 - x0) / width, (y1 - y0) / height])
+            (x1 > x0 && y1 > y0).then_some([
+                x0 / width,
+                y0 / height,
+                (x1 - x0) / width,
+                (y1 - y0) / height,
+            ])
         })
         .collect()
 }
 
-pub(super) fn visible_rect(window: &WindowRect, origin: (i32, i32), size: (f32, f32)) -> Option<[f32; 4]> {
+pub(super) fn visible_rect(
+    window: &WindowRect,
+    origin: (i32, i32),
+    size: (f32, f32),
+) -> Option<[f32; 4]> {
     let (width, height) = size;
-    if !window.visible || !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+    if !window.visible || !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0
+    {
         return None;
     }
     let x = window.x - origin.0 as f32;
@@ -103,8 +118,8 @@ pub(super) fn visible_rect(window: &WindowRect, origin: (i32, i32), size: (f32, 
     (x1 > x0 && y1 > y0).then_some([x0 / width, y0 / height, x1 / width, y1 / height])
 }
 
-pub(super) fn xywh([x0,y0,x1,y1]: [f32; 4]) -> [f32; 4] {
-    [x0,y0,x1-x0,y1-y0]
+pub(super) fn xywh([x0, y0, x1, y1]: [f32; 4]) -> [f32; 4] {
+    [x0, y0, x1 - x0, y1 - y0]
 }
 
 /// Normalized window rectangles in top-to-bottom order, shared by every actor on the view.

@@ -67,19 +67,29 @@ impl WalkContacts {
         let footprints = std::array::from_fn(|side| {
             let ankle_bind = rig.joints[&FOOT[side]].world;
             let ankle = ankle_bind.transform_point3(Vec3::ZERO);
-            let root_y = rig.bind_root.map_or(0.0, |(_, bind)| bind.transform_point3(Vec3::ZERO).y);
-            let toe = rig.joints.get(&TOE[side]).map_or(ankle, |toe| {
-                toe.world.transform_point3(Vec3::ZERO)
-            });
+            let root_y = rig
+                .bind_root
+                .map_or(0.0, |(_, bind)| bind.transform_point3(Vec3::ZERO).y);
+            let toe = rig
+                .joints
+                .get(&TOE[side])
+                .map_or(ankle, |toe| toe.world.transform_point3(Vec3::ZERO));
             let forward = Vec3::new(toe.x - ankle.x, 0.0, toe.z - ankle.z);
             let floor = Vec3::Y * -(ankle.y - root_y).max(0.0);
             let inverse = ankle_bind.inverse();
-            Footprint([floor - forward * 0.45, floor + forward]
-                .map(|offset| inverse.transform_vector3(offset)))
+            Footprint(
+                [floor - forward * 0.45, floor + forward]
+                    .map(|offset| inverse.transform_vector3(offset)),
+            )
         });
         let mut positions = [Vec::with_capacity(samples), Vec::with_capacity(samples)];
         for frame in 0..samples {
-            let pose = sample(&clip, clip.duration * frame as f32 / samples as f32, rig, false);
+            let pose = sample(
+                &clip,
+                clip.duration * frame as f32 / samples as f32,
+                rig,
+                false,
+            );
             for side in 0..2 {
                 let foot = paths[side]
                     .iter()
@@ -198,14 +208,21 @@ impl FootPlant {
         self.contact = contact;
         let forefoot_weight = support_weight(offsets);
         let support = offsets[0].lerp(offsets[1], forefoot_weight);
-        let anchor = self.anchors.map(|[heel, toe]| heel.lerp(toe, forefoot_weight));
+        let anchor = self
+            .anchors
+            .map(|[heel, toe]| heel.lerp(toe, forefoot_weight));
         let desired = anchor.map(|point| point - support);
-        if enabled && contact && !self.waiting_for_release && desired.is_some_and(|ankle| {
-            let distance = ankle.distance(root);
-            // Begin giving way before full extension makes the bend singular.
-            distance < reach.0 || distance > reach.1 * 0.99
-                || ankle.distance(authored_ankle) > reach.1 * 0.45
-        }) {
+        if enabled
+            && contact
+            && !self.waiting_for_release
+            && desired.is_some_and(|ankle| {
+                let distance = ankle.distance(root);
+                // Begin giving way before full extension makes the bend singular.
+                distance < reach.0
+                    || distance > reach.1 * 0.99
+                    || ankle.distance(authored_ankle) > reach.1 * 0.45
+            })
+        {
             // Keep this step released until the next contact window.
             self.released = true;
         }
@@ -223,16 +240,28 @@ impl FootPlant {
     }
 
     pub(super) fn pole(
-        &mut self, root: Vec3, target: Vec3, fk_knee: Vec3, fk_ankle: Vec3, forward: Vec3, dt: f32,
+        &mut self,
+        root: Vec3,
+        target: Vec3,
+        fk_knee: Vec3,
+        fk_ankle: Vec3,
+        forward: Vec3,
+        dt: f32,
     ) -> Vec3 {
-        let Some(axis) = (target - root).try_normalize() else { return fk_knee };
+        let Some(axis) = (target - root).try_normalize() else {
+            return fk_knee;
+        };
         let project = |vector: Vec3| vector - axis * vector.dot(axis);
         let previous = self.bend.and_then(|bend| project(bend).try_normalize());
         let knee = fk_knee - root;
         let fk_axis = (fk_ankle - root).normalize_or_zero();
         let fk_bend = knee - fk_axis * knee.dot(fk_axis);
         let authored = project(knee).try_normalize();
-        let fallback = || project(forward).try_normalize().unwrap_or_else(|| axis.any_orthonormal_vector());
+        let fallback = || {
+            project(forward)
+                .try_normalize()
+                .unwrap_or_else(|| axis.any_orthonormal_vector())
+        };
         let wanted = if fk_bend.length_squared() > knee.length_squared() * 0.0064 {
             authored.or(previous).unwrap_or_else(fallback)
         } else {
@@ -321,7 +350,11 @@ mod tests {
             );
             assert!(weight < 1.0 && weight > 0.0);
             // Re-entering reach during the same stance doesn't reacquire the anchor.
-            assert_eq!(lock.correction(true, true, [Vec3::ZERO; 2], origin, root, reach, 0.16).0, None);
+            assert_eq!(
+                lock.correction(true, true, [Vec3::ZERO; 2], origin, root, reach, 0.16)
+                    .0,
+                None
+            );
             lock.correction(false, true, [Vec3::ZERO; 2], origin, root, reach, dt);
             let next = origin + direction * 0.1;
             let (anchor, _, weight) =
@@ -340,8 +373,15 @@ mod tests {
         let dt = 1.0 / 30.0;
         let (_, _, engaged) = plant.correction(true, true, offsets, Vec3::ZERO, root, reach, 0.1);
         assert_eq!(engaged, 1.0);
-        let (anchor, _, first) =
-            plant.correction(true, true, offsets, Vec3::ZERO, root + Vec3::X * 2.0, reach, dt);
+        let (anchor, _, first) = plant.correction(
+            true,
+            true,
+            offsets,
+            Vec3::ZERO,
+            root + Vec3::X * 2.0,
+            reach,
+            dt,
+        );
         assert!(anchor.is_some() && first > 0.85 && first < 1.0);
         let mut previous = first;
         for _ in 0..4 {
@@ -350,7 +390,12 @@ mod tests {
             previous = weight;
         }
         assert_eq!(previous, 0.0);
-        assert_eq!(plant.correction(true, true, offsets, Vec3::ZERO, root, reach, dt).0, None);
+        assert_eq!(
+            plant
+                .correction(true, true, offsets, Vec3::ZERO, root, reach, dt)
+                .0,
+            None
+        );
     }
 
     #[test]
@@ -363,13 +408,31 @@ mod tests {
 
         let mut plant = FootPlant::default();
         let ankle = -Vec3::Y;
-        let start = plant.pole(Vec3::ZERO, ankle, -Vec3::Y * 0.5 + Vec3::Z * 0.1,
-            ankle, Vec3::Z, 1.0 / 30.0);
-        let near_straight = plant.pole(Vec3::ZERO, ankle, -Vec3::Y * 0.5 - Vec3::Z * 0.001,
-            ankle, Vec3::Z, 1.0 / 30.0);
+        let start = plant.pole(
+            Vec3::ZERO,
+            ankle,
+            -Vec3::Y * 0.5 + Vec3::Z * 0.1,
+            ankle,
+            Vec3::Z,
+            1.0 / 30.0,
+        );
+        let near_straight = plant.pole(
+            Vec3::ZERO,
+            ankle,
+            -Vec3::Y * 0.5 - Vec3::Z * 0.001,
+            ankle,
+            Vec3::Z,
+            1.0 / 30.0,
+        );
         assert!(start.dot(near_straight) > 0.99);
-        let reversal = plant.pole(Vec3::ZERO, ankle, -Vec3::Y * 0.5 - Vec3::Z * 0.1,
-            ankle, Vec3::Z, 1.0 / 30.0);
+        let reversal = plant.pole(
+            Vec3::ZERO,
+            ankle,
+            -Vec3::Y * 0.5 - Vec3::Z * 0.1,
+            ankle,
+            Vec3::Z,
+            1.0 / 30.0,
+        );
         assert!(near_straight.angle_between(reversal) < 0.41);
     }
 }

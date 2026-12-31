@@ -3,18 +3,18 @@
 pub(crate) mod attach_surface;
 pub(crate) mod backdrop;
 mod behavior;
+pub(crate) mod cursor;
 pub(crate) mod diagnostics;
 mod diagnostics_control;
 mod diagnostics_profile;
-pub(crate) mod cursor;
 mod frame;
 mod hit_area;
 mod managed;
 pub(crate) use managed::{
     run_managed, run_shared_world, start_managed, start_shared_world, stop_managed,
 };
-mod playlist;
 pub(crate) mod panels;
+mod playlist;
 pub(crate) mod present;
 mod session;
 mod world;

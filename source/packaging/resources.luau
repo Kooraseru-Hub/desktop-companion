@@ -8,11 +8,17 @@ local Resources = {}
 const Fs = require("@lune/fs")
 const Serde = require("@lune/serde")
 
+--# Types
+
+type JsonValue = string | number | boolean | { [string]: JsonValue } | { JsonValue }
+type JsonObject = { [string]: JsonValue }
+
 --# Helpers
 
-local function object(value: unknown, fields: { string }): { [string]: unknown }
+--- Validate that a decoded value is a table containing only the allowed string keys.
+local function object(value: JsonValue, fields: { string }): JsonObject
 	assert(type(value) == "table", "expected an object")
-	local result: { [string]: unknown } = {}
+	local result: JsonObject = {}
 
 	for key, child in value do
 		assert(type(key) == "string" and table.find(fields, key), "unexpected field: " .. tostring(key))
@@ -22,26 +28,29 @@ local function object(value: unknown, fields: { string }): { [string]: unknown }
 	return result
 end
 
-local function text(value: unknown, label: string): string
+--- Validate that a decoded value is a nonempty string without control characters.
+local function text(value: JsonValue, label: string): string
 	assert(type(value) == "string" and value:match("%S"), "expected nonempty " .. label)
 	assert(not value:find("%c"), "control character in " .. label)
 
 	return value
 end
 
-local function sequence(value: unknown): { unknown }
+--- Validate that a decoded value is a contiguous 1-based array.
+local function sequence(value: JsonValue): { JsonValue }
 	assert(type(value) == "table", "expected an array")
-	local entries = value :: { [unknown]: unknown }
-	local result: { unknown } = {}
+	local result: { JsonValue } = {}
+	local indexed: { [number]: JsonValue } = {}
 	local count = 0
 
-	for key in value do
+	for key, item in value do
 		assert(type(key) == "number" and key >= 1 and key % 1 == 0, "expected an array index")
+		indexed[key] = item
 		count += 1
 	end
 
 	for index = 1, count do
-		local item = entries[index]
+		local item = indexed[index]
 		assert(item ~= nil, "sparse array")
 		table.insert(result, item)
 	end
@@ -49,7 +58,8 @@ local function sequence(value: unknown): { unknown }
 	return result
 end
 
-local function strings(value: unknown, label: string): { string }
+--- Validate that a decoded value is an array of unique nonempty strings.
+local function strings(value: JsonValue, label: string): { string }
 	local result: { string } = {}
 	local seen: { [string]: boolean } = {}
 
@@ -63,7 +73,8 @@ local function strings(value: unknown, label: string): { string }
 	return result
 end
 
-local function checkedPath(value: unknown): string
+--- Validate that a decoded value is a safe repository-relative POSIX path.
+local function checkedPath(value: JsonValue): string
 	local path = text(value, "relative path")
 	assert(not path:find("[\\:%z]") and path:sub(1, 1) ~= "/", "invalid relative path: " .. path)
 
@@ -106,7 +117,8 @@ function Resources.Stage(root: string, destination: string)
 
 	checkedPath(destination)
 	assert(destination:sub(1, 6) == "build/", "packaged resources must stay under build/")
-	local document = object(Serde.decode("toml", Fs.readFile(root .. "/source/build.toml")), { "resources" })
+	local decodeToml: (Serde.Format, string) -> JsonValue = Serde.decode
+	local document = object(decodeToml("toml", Fs.readFile(root .. "/source/build.toml")), { "resources" })
 	local declaration = object(document.resources, { "files", "defaults" })
 	local files: { [string]: { sha256: string } } = {}
 	local payloads: { [string]: string } = {}

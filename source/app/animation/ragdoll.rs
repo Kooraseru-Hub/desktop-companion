@@ -31,8 +31,10 @@ impl Ragdoll {
         let goal = match (target, self.drag_target) {
             (Some((x, y)), Some((previous_x, previous_y))) if dt > 0.0 => {
                 let dt = dt.max(1.0 / 240.0);
-                [((previous_x - x) / dt * 0.00035).clamp(-0.20, 0.20),
-                 ((y - previous_y) / dt * 0.00025).clamp(-0.13, 0.13)]
+                [
+                    ((previous_x - x) / dt * 0.00035).clamp(-0.20, 0.20),
+                    ((y - previous_y) / dt * 0.00025).clamp(-0.13, 0.13),
+                ]
             }
             _ => [0.0, 0.0],
         };

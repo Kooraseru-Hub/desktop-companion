@@ -63,8 +63,8 @@ impl BackdropSampler {
             self.fallback_color
         };
 
-        let target_lum =
-            (0.2126 * target_rgb[0] + 0.7152 * target_rgb[1] + 0.0722 * target_rgb[2]).clamp(0.0, 1.0);
+        let target_lum = (0.2126 * target_rgb[0] + 0.7152 * target_rgb[1] + 0.0722 * target_rgb[2])
+            .clamp(0.0, 1.0);
         let smoothed = match self.current {
             Some(prev) => {
                 let t = 0.25_f32;
@@ -96,7 +96,10 @@ impl BackdropSampler {
             return;
         };
         let mtime = fs::metadata(&path).and_then(|m| m.modified()).ok();
-        if self.cached_path.as_ref() == Some(&path) && self.cached_mtime == mtime && !self.grid.is_empty() {
+        if self.cached_path.as_ref() == Some(&path)
+            && self.cached_mtime == mtime
+            && !self.grid.is_empty()
+        {
             return;
         }
         if let Some(grid) = downsample_image(&path) {
@@ -161,10 +164,14 @@ fn downsample_image(path: &Path) -> Option<Vec<[f32; 3]>> {
     let mut grid = Vec::with_capacity(GRID_SIZE * GRID_SIZE);
     for gy in 0..GRID_SIZE {
         let y0 = (gy as u32 * h) / GRID_SIZE as u32;
-        let y1 = (((gy + 1) as u32 * h) / GRID_SIZE as u32).max(y0 + 1).min(h);
+        let y1 = (((gy + 1) as u32 * h) / GRID_SIZE as u32)
+            .max(y0 + 1)
+            .min(h);
         for gx in 0..GRID_SIZE {
             let x0 = (gx as u32 * w) / GRID_SIZE as u32;
-            let x1 = (((gx + 1) as u32 * w) / GRID_SIZE as u32).max(x0 + 1).min(w);
+            let x1 = (((gx + 1) as u32 * w) / GRID_SIZE as u32)
+                .max(x0 + 1)
+                .min(w);
             let mut sum = [0.0_f32; 3];
             let mut count = 0.0_f32;
             for y in (y0..y1).step_by(4) {

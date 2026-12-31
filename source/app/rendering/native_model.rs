@@ -58,31 +58,10 @@ pub(super) fn build_material(
         LightingTechnology::Pbr | LightingTechnology::Unlit => false,
     };
     if use_mtoon {
-        MaterialHandle::Mtoon(world.resource_mut::<Assets<MtoonMaterial>>().add(MtoonMaterial {
-            base_color: Color::srgba(
-                spec.base_color[0],
-                spec.base_color[1],
-                spec.base_color[2],
-                spec.base_color[3],
-            ),
-            base_color_texture: spec.base_color_texture.clone(),
-            shade_multiply_texture: spec.base_color_texture.clone(),
-            shade_factor: Color::srgb(0.82, 0.80, 0.85),
-            shading_toony_factor: 0.9,
-            shading_shift_factor: -0.1,
-            rim_lighting_mix_factor: 0.0,
-            emissive_texture: spec.emissive_texture.clone(),
-            alpha_mode,
-            double_sided: spec.double_sided,
-            ..Default::default()
-        }))
-    } else {
-        let unlit = matches!(lighting, LightingTechnology::Unlit)
-            || (matches!(lighting, LightingTechnology::Auto) && spec.unlit);
-        MaterialHandle::Standard(
+        MaterialHandle::Mtoon(
             world
-                .resource_mut::<Assets<StandardMaterial>>()
-                .add(StandardMaterial {
+                .resource_mut::<Assets<MtoonMaterial>>()
+                .add(MtoonMaterial {
                     base_color: Color::srgba(
                         spec.base_color[0],
                         spec.base_color[1],
@@ -90,16 +69,39 @@ pub(super) fn build_material(
                         spec.base_color[3],
                     ),
                     base_color_texture: spec.base_color_texture.clone(),
+                    shade_multiply_texture: spec.base_color_texture.clone(),
+                    shade_factor: Color::srgb(0.82, 0.80, 0.85),
+                    shading_toony_factor: 0.9,
+                    shading_shift_factor: -0.1,
+                    rim_lighting_mix_factor: 0.0,
                     emissive_texture: spec.emissive_texture.clone(),
-                    metallic: spec.metallic,
-                    perceptual_roughness: spec.roughness,
                     alpha_mode,
-                    cull_mode: (!spec.double_sided)
-                        .then_some(bevy::render::render_resource::Face::Back),
-                    unlit,
+                    double_sided: spec.double_sided,
                     ..Default::default()
                 }),
         )
+    } else {
+        let unlit = matches!(lighting, LightingTechnology::Unlit)
+            || (matches!(lighting, LightingTechnology::Auto) && spec.unlit);
+        MaterialHandle::Standard(world.resource_mut::<Assets<StandardMaterial>>().add(
+            StandardMaterial {
+                base_color: Color::srgba(
+                    spec.base_color[0],
+                    spec.base_color[1],
+                    spec.base_color[2],
+                    spec.base_color[3],
+                ),
+                base_color_texture: spec.base_color_texture.clone(),
+                emissive_texture: spec.emissive_texture.clone(),
+                metallic: spec.metallic,
+                perceptual_roughness: spec.roughness,
+                alpha_mode,
+                cull_mode:
+                    (!spec.double_sided).then_some(bevy::render::render_resource::Face::Back),
+                unlit,
+                ..Default::default()
+            },
+        ))
     }
 }
 
@@ -209,20 +211,20 @@ pub(crate) fn load(path: &Path) -> Result<vca::Model> {
             }
             #[cfg(not(test))]
             {
-            let output = std::process::Command::new(std::env::current_exe()?)
-                .arg("--pmx-import-native")
-                .arg(path)
-                .output()?;
-            ensure!(
-                output.status.success(),
-                "PMX import failed: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            );
-            let diagnostics = String::from_utf8_lossy(&output.stderr);
-            if !diagnostics.trim().is_empty() {
-                eprintln!("{}", diagnostics.trim());
-            }
-            vca::decode(&output.stdout, vca::Encoding::Binary)?
+                let output = std::process::Command::new(std::env::current_exe()?)
+                    .arg("--pmx-import-native")
+                    .arg(path)
+                    .output()?;
+                ensure!(
+                    output.status.success(),
+                    "PMX import failed: {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                );
+                let diagnostics = String::from_utf8_lossy(&output.stderr);
+                if !diagnostics.trim().is_empty() {
+                    eprintln!("{}", diagnostics.trim());
+                }
+                vca::decode(&output.stdout, vca::Encoding::Binary)?
             }
         }
     } else {
@@ -356,16 +358,50 @@ mod tests {
             .id();
 
         set_lighting(&mut world, LightingTechnology::Mtoon);
-        assert!(world.entity(entity).contains::<MeshMaterial3d<MtoonMaterial>>());
-        assert!(!world.entity(entity).contains::<MeshMaterial3d<StandardMaterial>>());
+        assert!(
+            world
+                .entity(entity)
+                .contains::<MeshMaterial3d<MtoonMaterial>>()
+        );
+        assert!(
+            !world
+                .entity(entity)
+                .contains::<MeshMaterial3d<StandardMaterial>>()
+        );
 
         set_lighting(&mut world, LightingTechnology::Unlit);
-        let handle = world.entity(entity).get::<MeshMaterial3d<StandardMaterial>>().unwrap().0.clone();
-        assert!(world.resource::<Assets<StandardMaterial>>().get(&handle).unwrap().unlit);
-        assert!(!world.entity(entity).contains::<MeshMaterial3d<MtoonMaterial>>());
+        let handle = world
+            .entity(entity)
+            .get::<MeshMaterial3d<StandardMaterial>>()
+            .unwrap()
+            .0
+            .clone();
+        assert!(
+            world
+                .resource::<Assets<StandardMaterial>>()
+                .get(&handle)
+                .unwrap()
+                .unlit
+        );
+        assert!(
+            !world
+                .entity(entity)
+                .contains::<MeshMaterial3d<MtoonMaterial>>()
+        );
 
         set_lighting(&mut world, LightingTechnology::Pbr);
-        let handle = world.entity(entity).get::<MeshMaterial3d<StandardMaterial>>().unwrap().0.clone();
-        assert!(!world.resource::<Assets<StandardMaterial>>().get(&handle).unwrap().unlit);
+        let handle = world
+            .entity(entity)
+            .get::<MeshMaterial3d<StandardMaterial>>()
+            .unwrap()
+            .0
+            .clone();
+        assert!(
+            !world
+                .resource::<Assets<StandardMaterial>>()
+                .get(&handle)
+                .unwrap()
+                .unlit
+        );
     }
 }
