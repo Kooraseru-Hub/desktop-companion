@@ -1003,7 +1003,7 @@ pub(crate) fn compute_formation(
             if count == 1 {
                 return vec![FormationSlotPose {
                     index: 0,
-                    slot_id: slots.get(0).map(|s| s.id.clone()),
+                    slot_id: slots.first().map(|s| s.id.clone()),
                     ..Default::default()
                 }];
             }
@@ -1055,7 +1055,7 @@ pub(crate) fn compute_formation(
                 if i == 0 {
                     return FormationSlotPose {
                         index: 0,
-                        slot_id: slots.get(0).map(|s| s.id.clone()),
+                        slot_id: slots.first().map(|s| s.id.clone()),
                         ..Default::default()
                     };
                 }
@@ -1247,7 +1247,7 @@ pub(crate) fn assign_performers(
     if emote.formation == FormationPreset::None && performers.len() >= 2 {
         let paths: Vec<&str> = performers.iter().map(|p| p.motion_path.as_str()).collect();
         let authored = compute_authored_offsets(&paths);
-        for (p, pose) in performers.iter_mut().zip(authored.into_iter()) {
+        for (p, pose) in performers.iter_mut().zip(authored) {
             p.offset_x = pose.offset_x;
             p.offset_y = pose.offset_y;
             p.offset_z = pose.offset_z;
@@ -1288,7 +1288,7 @@ pub(crate) fn compute_asset_status(emote: &EmoteDefinition) -> EmoteAssetStatus 
 pub(crate) fn new_id() -> String {
     #[cfg(target_os = "linux")]
     {
-        return uuid::Uuid::new_v4().to_string();
+        uuid::Uuid::new_v4().to_string()
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -1805,8 +1805,8 @@ mod tests {
         };
         let lib1 = migrate_legacy_dances(&mut store, &legacy, &locks)?;
         assert_eq!(lib1.emotes.len(), 1);
-        assert_eq!(lib1.emotes[0].root_motion.lock_x, true);
-        assert_eq!(lib1.emotes[0].root_motion.lock_z, true);
+        assert!(lib1.emotes[0].root_motion.lock_x);
+        assert!(lib1.emotes[0].root_motion.lock_z);
         assert_eq!(lib1.emotes[0].motion_mode, MotionMode::Shared);
 
         // Re-running migration does not duplicate entries.

@@ -1204,10 +1204,10 @@ impl Configuration {
                 }
                 settings.rig.organization = Some(organization);
             }
-            if settings.rig.motion_owners.is_empty() {
-                if let Some(grouping) = &settings.rig.bone_grouping {
-                    settings.rig.motion_owners = grouping.primary.clone();
-                }
+            if settings.rig.motion_owners.is_empty()
+                && let Some(grouping) = &settings.rig.bone_grouping
+            {
+                settings.rig.motion_owners = grouping.primary.clone();
             }
             if settings.rig.collision_filter.is_none() {
                 settings.rig.collision_filter =
@@ -2260,11 +2260,11 @@ pub(crate) fn run() -> Result<()> {
     {
         if state.render_mode == crate::management::RenderMode::SharedWorld {
             if state.companions.iter().any(|character| character.enabled) {
-                if let Err(error) = crate::hosts::implementation::start_shared_world() {
-                    if let Some(first) = state.companions.iter().find(|c| c.enabled) {
-                        let key = character_key(RENDERER_STATUS, &first.id);
-                        store.set(&key, &format!("Could not start Shared World: {error:#}"))?;
-                    }
+                if let Err(error) = crate::hosts::implementation::start_shared_world()
+                    && let Some(first) = state.companions.iter().find(|c| c.enabled)
+                {
+                    let key = character_key(RENDERER_STATUS, &first.id);
+                    store.set(&key, &format!("Could not start Shared World: {error:#}"))?;
                 }
             } else {
                 crate::hosts::implementation::stop_managed()?;
@@ -3086,9 +3086,9 @@ mod tests {
 
         state.resolve();
         let character = &state.companions[0];
-        assert_eq!(character.settings.shared.dance_lock_x, true);
-        assert_eq!(character.settings.shared.dance_lock_y, false);
-        assert_eq!(character.settings.shared.dance_lock_z, true);
+        assert!(character.settings.shared.dance_lock_x);
+        assert!(!character.settings.shared.dance_lock_y);
+        assert!(character.settings.shared.dance_lock_z);
         let serialized = serde_json::to_value(character).unwrap();
         let overrides = serialized.get("overrides").unwrap();
         assert!(overrides.get("danceLockX").is_none());

@@ -162,12 +162,12 @@ pub(super) fn apply(world: &mut World, rig: &FaceRig, samples: &[(String, f32)])
                     *target = output[index];
                 }
             }
-        } else if let Some(mut weights) = world.get_mut::<MeshMorphWeights>(mesh.entity) {
-            if let MeshMorphWeights::Value { weights } = &mut *weights {
-                for &index in &changed {
-                    if let Some(target) = weights.get_mut(index) {
-                        *target = output[index];
-                    }
+        } else if let Some(mut weights) = world.get_mut::<MeshMorphWeights>(mesh.entity)
+            && let MeshMorphWeights::Value { weights } = &mut *weights
+        {
+            for &index in &changed {
+                if let Some(target) = weights.get_mut(index) {
+                    *target = output[index];
                 }
             }
         }

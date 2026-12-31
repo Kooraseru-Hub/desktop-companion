@@ -309,6 +309,7 @@ impl Presenter {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_view_region(
         &mut self,
         source_view: Option<bevy::render::render_resource::TextureView>,
@@ -331,6 +332,7 @@ impl Presenter {
         .map(|(drawn, _)| drawn)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_view_region_timed(
         &mut self,
         source_view: Option<bevy::render::render_resource::TextureView>,
@@ -372,6 +374,7 @@ impl Presenter {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_view_region_acquired(
         &mut self,
         source_view: Option<bevy::render::render_resource::TextureView>,

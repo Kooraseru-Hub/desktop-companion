@@ -1438,12 +1438,11 @@ impl WorldState {
                 input_changed = true;
                 if owned {
                     actor.hovered = false;
-                    if self.drag.as_ref().is_some_and(|drag| drag.actor_id == *id) {
-                        if let Some(drag) =
+                    if self.drag.as_ref().is_some_and(|drag| drag.actor_id == *id)
+                        && let Some(drag) =
                             self.drag.take().filter(|drag| is_depth_button(drag.button))
-                        {
-                            actor.base_z_depth = drag.start_z;
-                        }
+                    {
+                        actor.base_z_depth = drag.start_z;
                     }
                 }
             }
@@ -1764,19 +1763,20 @@ impl WorldState {
                 ((0.0, 0.0), self.output_origin)
             }
         } else {
-            if let Some(attached) = &mut self.attached {
-                if attached.active || attached.presented {
-                    attached.detach(
-                        self.cursor.as_mut(),
-                        &self.compositor,
-                        self.world_renderer.source_view(),
-                    );
-                }
+            if let Some(attached) = &mut self.attached
+                && (attached.active || attached.presented)
+            {
+                attached.detach(
+                    self.cursor.as_mut(),
+                    &self.compositor,
+                    self.world_renderer.source_view(),
+                );
             }
             self.attached_layer_cleared = false;
             ((0.0, 0.0), self.output_origin)
         };
         let mut scene_lighting: Option<(LightingSettings, Option<BackdropSample>)> = None;
+        #[allow(clippy::type_complexity)]
         let mut pending_looks: Vec<(usize, Option<[f32; 2]>, (f32, f32), f32)> = Vec::new();
         let mut panes = Vec::with_capacity(self.actors.len());
         let desktop_panes = super::panels::WindowPanes::new(

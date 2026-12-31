@@ -218,6 +218,7 @@ impl Cursor {
     }
 
     /// Configures or clears KWin-managed XDG toplevel attachment with an acknowledgement sequence.
+    #[allow(clippy::too_many_arguments)]
     pub fn set_window_attachment_seq(
         &mut self,
         active: bool,

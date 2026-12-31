@@ -1332,6 +1332,7 @@ fn default_global_volume() -> f32 {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
+#[allow(clippy::large_enum_variant)]
 pub enum EmoteLibraryCommand {
     List,
     Save {
@@ -1567,6 +1568,7 @@ pub struct Snapshot {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
+#[allow(clippy::large_enum_variant)]
 pub enum Request {
     CameraSample {
         path: String,

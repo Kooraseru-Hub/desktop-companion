@@ -1745,6 +1745,7 @@ impl CollisionRules {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_secondary_motion(
     world: &mut World,
     rig: &Rig,
@@ -2099,10 +2100,10 @@ fn apply_secondary_motion(
                         if collider.node == node_id {
                             continue;
                         }
-                        if let Some(other) = rig.nodes.get(&collider.node) {
-                            if neighbors.contains(&(bone.entity, other.entity)) {
-                                continue;
-                            }
+                        if let Some(other) = rig.nodes.get(&collider.node)
+                            && neighbors.contains(&(bone.entity, other.entity))
+                        {
+                            continue;
                         }
                         if let Some(rules) = &collision_rules {
                             if !rules.collides(&node_id, &collider.node) {
@@ -2169,12 +2170,11 @@ fn first_descendant_node(
         .copied()
         .collect();
     while let Some(entity) = queue.pop_front() {
-        if let Some(&id) = nodes.get(&entity) {
-            if members.is_none_or(|members| members.contains(id))
-                && position(world, entity).distance_squared(origin) > 1.0e-10
-            {
-                return Some(id.to_owned());
-            }
+        if let Some(&id) = nodes.get(&entity)
+            && members.is_none_or(|members| members.contains(id))
+            && position(world, entity).distance_squared(origin) > 1.0e-10
+        {
+            return Some(id.to_owned());
         }
         if let Some(children) = world.get::<bevy::prelude::Children>(entity) {
             queue.extend(children.iter().copied());
@@ -3518,7 +3518,7 @@ pub(crate) fn collect_playback_debug(world: &World, playback: &mut Playback) {
     playback.selected_skeleton = selected_lines;
     if playback.debug_bone_names {
         let mut nodes: Vec<_> = rig.nodes.iter().collect();
-        nodes.sort_by(|(left, _), (right, _)| left.cmp(right));
+        nodes.sort_by_key(|(left, _)| *left);
         playback.bone_labels = nodes
             .into_iter()
             .filter(|(id, _)| {

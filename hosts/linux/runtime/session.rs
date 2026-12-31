@@ -1817,14 +1817,14 @@ impl State {
                 ((0.0, 0.0), self.output_origin)
             }
         } else {
-            if let Some(attached) = &mut self.attached {
-                if attached.active || attached.presented {
-                    attached.detach(
-                        self.cursor.as_mut(),
-                        &self.compositor,
-                        self.renderer.source_view(),
-                    );
-                }
+            if let Some(attached) = &mut self.attached
+                && (attached.active || attached.presented)
+            {
+                attached.detach(
+                    self.cursor.as_mut(),
+                    &self.compositor,
+                    self.renderer.source_view(),
+                );
             }
             self.attached_layer_cleared = false;
             ((0.0, 0.0), self.output_origin)
@@ -2388,6 +2388,57 @@ pub fn wait_for_model(run_for: Option<Duration>) -> Result<()> {
     Ok(())
 }
 
+impl Dispatch<WpPresentation, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &WpPresentation,
+        event: wp_presentation::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_presentation::Event::ClockId { clk_id } = event {
+            state.presentation_clock_id = Some(clk_id);
+        }
+    }
+}
+
+impl Dispatch<WpPresentationFeedback, crate::diagnostics::Sample> for State {
+    fn event(
+        state: &mut Self,
+        _: &WpPresentationFeedback,
+        event: wp_presentation_feedback::Event,
+        sample: &crate::diagnostics::Sample,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let Some(live) = &mut state.diagnostics else {
+            return;
+        };
+        match event {
+            wp_presentation_feedback::Event::Presented {
+                tv_sec_hi,
+                tv_sec_lo,
+                tv_nsec,
+                ..
+            } => {
+                let time = state.presentation_clock_id.map(|clock_id| {
+                    crate::diagnostics::PresentationTime {
+                        clock_id,
+                        seconds: (u64::from(tv_sec_hi) << 32) | u64::from(tv_sec_lo),
+                        nanoseconds: tv_nsec,
+                    }
+                });
+                live.presentation(sample.clone(), true, time);
+            }
+            wp_presentation_feedback::Event::Discarded => {
+                live.presentation(sample.clone(), false, None)
+            }
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod placement_tests {
     use super::*;
@@ -2500,56 +2551,5 @@ mod placement_tests {
         .unwrap();
         let (left, right, _, _) = placement.wander_bounds(&off, (0, 0));
         assert_eq!((left, right), (-2.0, 10.0));
-    }
-}
-
-impl Dispatch<WpPresentation, ()> for State {
-    fn event(
-        state: &mut Self,
-        _: &WpPresentation,
-        event: wp_presentation::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let wp_presentation::Event::ClockId { clk_id } = event {
-            state.presentation_clock_id = Some(clk_id);
-        }
-    }
-}
-
-impl Dispatch<WpPresentationFeedback, crate::diagnostics::Sample> for State {
-    fn event(
-        state: &mut Self,
-        _: &WpPresentationFeedback,
-        event: wp_presentation_feedback::Event,
-        sample: &crate::diagnostics::Sample,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        let Some(live) = &mut state.diagnostics else {
-            return;
-        };
-        match event {
-            wp_presentation_feedback::Event::Presented {
-                tv_sec_hi,
-                tv_sec_lo,
-                tv_nsec,
-                ..
-            } => {
-                let time = state.presentation_clock_id.map(|clock_id| {
-                    crate::diagnostics::PresentationTime {
-                        clock_id,
-                        seconds: (u64::from(tv_sec_hi) << 32) | u64::from(tv_sec_lo),
-                        nanoseconds: tv_nsec,
-                    }
-                });
-                live.presentation(sample.clone(), true, time);
-            }
-            wp_presentation_feedback::Event::Discarded => {
-                live.presentation(sample.clone(), false, None)
-            }
-            _ => {}
-        }
     }
 }

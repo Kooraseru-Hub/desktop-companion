@@ -257,7 +257,7 @@ pub fn import(path: &Path) -> Result<Asset> {
         let mut remap = HashMap::new();
         let mut vertices = Vec::new();
         let mut triangles = Vec::with_capacity(elements.len());
-        for triangle in elements.chunks_exact(3) {
+        for triangle in elements.as_chunks::<3>().0 {
             for original in [triangle[0], triangle[2], triangle[1]] {
                 let index = *remap.entry(original).or_insert_with(|| {
                     vertices.push(original as usize);

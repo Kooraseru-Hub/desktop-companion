@@ -617,10 +617,7 @@ pub(crate) fn invoke(request: &Request) -> anyhow::Result<Response> {
     stream.set_read_timeout(Some(deadline))?;
     stream.set_write_timeout(Some(DEADLINE))?;
     let bytes = serde_json::to_vec(request)?;
-    anyhow::ensure!(
-        bytes.len() as u64 + 1 <= MAX_REQUEST,
-        "Oversized JSON request"
-    );
+    anyhow::ensure!((bytes.len() as u64) < MAX_REQUEST, "Oversized JSON request");
     (&stream).write_all(&bytes)?;
     (&stream).write_all(b"\n")?;
     let response: Response = serde_json::from_slice(&read_line(&stream, MAX_RESPONSE)?)?;

@@ -184,6 +184,7 @@ pub(super) struct FootPlant {
 }
 
 impl FootPlant {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn correction(
         &mut self,
         contact: bool,

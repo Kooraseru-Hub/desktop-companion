@@ -68,6 +68,7 @@ impl CollisionIndex {
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn cells_in_box(min: Vec3, max: Vec3, size: f32) -> Option<((i32, i32, i32), (i32, i32, i32))> {
     if !min.is_finite() || !max.is_finite() {
         return None;

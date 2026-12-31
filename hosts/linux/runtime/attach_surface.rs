@@ -36,6 +36,7 @@ pub(super) struct AttachedSurface {
 }
 
 impl AttachedSurface {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn create<D>(
         app: &bevy::prelude::App,
         connection: Connection,

@@ -117,7 +117,7 @@ pub(super) fn init(app: &mut App) {
         .limits();
     let limit = limits
         .max_buffer_size
-        .min(u64::from(limits.max_storage_buffer_binding_size));
+        .min(limits.max_storage_buffer_binding_size);
     let shader = app
         .world_mut()
         .resource_mut::<Assets<Shader>>()
@@ -225,6 +225,7 @@ fn tag_descendant_meshes(
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn sync_clipped_materials<M: Material + Clone>(
     buffer: Res<PaneBuffer>,
     originals: Res<Assets<M>>,
@@ -271,6 +272,7 @@ fn sync_clipped_materials<M: Material + Clone>(
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn select_clipped_material<M: Material>(
     meshes: Extract<
         Query<(

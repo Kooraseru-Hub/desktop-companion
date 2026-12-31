@@ -5,7 +5,7 @@ pub(crate) fn median(mut values: Vec<f32>) -> f32 {
     if values.is_empty() {
         return 0.0;
     }
-    let even = values.len() % 2 == 0;
+    let even = values.len().is_multiple_of(2);
     let middle = values.len() / 2;
     let (lower, value, _) = values.select_nth_unstable_by(middle, f32::total_cmp);
     if even {
@@ -111,7 +111,7 @@ pub(super) fn inspect(analysis: &Analysis, index: usize, camera: bool) -> Bounda
             && after_level.len() >= 6
             && level_change > residual.y.abs() * 0.65);
     let rotation = spin_residual > (turn_floor * dt).max(factor * surrounding_turn);
-    let confident = dt >= 0.5 / FPS && dt <= 1.5 / FPS && movement.len() >= 2;
+    let confident = (0.5 / FPS..=1.5 / FPS).contains(&dt) && movement.len() >= 2;
     Boundary {
         after: analysis.hips[index],
         expected: analysis.hips[index - 1] + expected_velocity * dt,
