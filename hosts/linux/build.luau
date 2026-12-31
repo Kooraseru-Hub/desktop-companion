@@ -113,7 +113,7 @@ function Linux.Run(platform: string)
 		"install -m755 hosts/linux/runtime/plasma/control.sh /workspace/build/results/bin/desktop-companion-control",
 		"t_plasma=$(( $(now_ms) - t0 ))",
 		"printf '{\"format\":{\"ok\":true,\"elapsedMs\":%s},\"test\":{\"ok\":true,\"elapsedMs\":%s},\"clippy\":{\"ok\":true,\"elapsedMs\":%s},\"build\":{\"ok\":true,\"elapsedMs\":%s},\"qt\":{\"ok\":true,\"elapsedMs\":%s},\"plasma\":{\"ok\":true,\"elapsedMs\":%s},\"workers\":%s}\\n' \"$t_fmt\" \"$t_test\" \"$t_clippy\" \"$t_build\" \"$t_qt\" \"$t_plasma\" \"$CARGO_BUILD_JOBS\" > /workspace/build/diagnostics/cargo-operations.json",
-		"chown -R \"$HOST_UID:$HOST_GID\" /workspace/build/results /workspace/build/diagnostics /workspace/build/temp/cargo /workspace/build/temp/qt-release /workspace/build/temp/cmake/plasma /workspace/build/temp/cargo-home",
+		"chown -R \"$HOST_UID:$HOST_GID\" /workspace/build/results /workspace/build/diagnostics /workspace/build/temp/cargo /workspace/build/temp/qt-release /workspace/build/temp/cmake/plasma /opt/cargo/registry /opt/cargo/git",
 		"printf '[linux-build] jobs=%s fmt=%sms test=%sms clippy=%sms build=%sms qt=%sms plasma=%sms total=%sms\\n' \"$CARGO_BUILD_JOBS\" \"$t_fmt\" \"$t_test\" \"$t_clippy\" \"$t_build\" \"$t_qt\" \"$t_plasma\" \"$(( $(now_ms) - t_total ))\"",
 	}, "\n")
 
