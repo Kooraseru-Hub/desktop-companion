@@ -299,13 +299,17 @@ fn render_loop(store: &Store, id: &str) -> Result<()> {
         let mut initial = Clip::bundled_idle()?;
         initial.demo = false;
         let mapping_overrides = character.settings.rig.mapping_overrides.clone();
-        let mut renderer = Renderer::with_lighting(
+        let model_gpu = crate::app::management::configured_model_gpu(store);
+        let mut renderer = Renderer::with_lighting_and_gpu(
             model,
             Some(initial),
             character.settings.shared.foot_ik,
             None,
             character.settings.shared.lighting_technology,
+            None,
+            model_gpu.as_deref(),
         )?;
+        crate::app::management::record_model_gpu_status(store, &renderer.gpu_status);
         renderer.set_manual_mapping_overrides(&mapping_overrides);
         renderer.set_lighting_settings(&character.settings.shared.lighting_settings, None);
         if !host.show(renderer, None, None, selection, Some(character))? {

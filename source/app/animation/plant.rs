@@ -79,7 +79,7 @@ impl WalkContacts {
         });
         let mut positions = [Vec::with_capacity(samples), Vec::with_capacity(samples)];
         for frame in 0..samples {
-            let pose = sample(&clip, clip.duration * frame as f32 / samples as f32, rig);
+            let pose = sample(&clip, clip.duration * frame as f32 / samples as f32, rig, false);
             for side in 0..2 {
                 let foot = paths[side]
                     .iter()

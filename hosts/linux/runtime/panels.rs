@@ -61,10 +61,6 @@ pub(super) fn occlusion_rects(
     origin: (i32, i32),
     size: (f32, f32),
 ) -> Vec<[f32; 4]> {
-    let (width, height) = size;
-    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
-        return Vec::new();
-    }
     let Some(attached_index) = windows
         .iter()
         .position(|window| window.id == attached_window)
@@ -77,20 +73,38 @@ pub(super) fn occlusion_rects(
     windows
         .iter()
         .skip(attached_index)
-        .filter(|window| window.visible)
         .filter_map(|window| {
-            let x0 = (window.x - origin.0 as f32).max(0.0);
-            let y0 = (window.y - origin.1 as f32).max(0.0);
-            let x1 = (window.x + window.width - origin.0 as f32).min(width);
-            let y1 = (window.y + window.height - origin.1 as f32).min(height);
-            (x1 > x0 && y1 > y0).then_some([
-                x0 / width,
-                y0 / height,
-                (x1 - x0) / width,
-                (y1 - y0) / height,
-            ])
+            let (width, height) = size;
+            if !window.visible || !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+                return None;
+            }
+            let x = window.x - origin.0 as f32;
+            let y = window.y - origin.1 as f32;
+            let x0 = x.max(0.0);
+            let y0 = y.max(0.0);
+            let x1 = (x + window.width).min(width);
+            let y1 = (y + window.height).min(height);
+            (x1 > x0 && y1 > y0).then_some([x0 / width, y0 / height, (x1 - x0) / width, (y1 - y0) / height])
         })
         .collect()
+}
+
+pub(super) fn visible_rect(window: &WindowRect, origin: (i32, i32), size: (f32, f32)) -> Option<[f32; 4]> {
+    let (width, height) = size;
+    if !window.visible || !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let x = window.x - origin.0 as f32;
+    let y = window.y - origin.1 as f32;
+    let x0 = x.max(0.0);
+    let y0 = y.max(0.0);
+    let x1 = (x + window.width).min(width);
+    let y1 = (y + window.height).min(height);
+    (x1 > x0 && y1 > y0).then_some([x0 / width, y0 / height, x1 / width, y1 / height])
+}
+
+pub(super) fn xywh([x0,y0,x1,y1]: [f32; 4]) -> [f32; 4] {
+    [x0,y0,x1-x0,y1-y0]
 }
 
 /// Normalized window rectangles in top-to-bottom order, shared by every actor on the view.
@@ -101,23 +115,11 @@ pub(super) struct WindowPanes<'a> {
 
 impl<'a> WindowPanes<'a> {
     pub(super) fn new(windows: &'a [WindowRect], origin: (i32, i32), size: (f32, f32)) -> Self {
-        let (width, height) = size;
         let mut rectangles = Vec::new();
         let mut by_id = HashMap::with_capacity(windows.len());
         let mut seen = HashSet::with_capacity(windows.len());
         for window in windows.iter().rev() {
-            let x = window.x - origin.0 as f32;
-            let y = window.y - origin.1 as f32;
-            let x0 = x.max(0.0);
-            let y0 = y.max(0.0);
-            let x1 = (x + window.width).min(width);
-            let y1 = (y + window.height).min(height);
-            let rect = (window.visible && x1 > x0 && y1 > y0).then_some([
-                x0 / width,
-                y0 / height,
-                x1 / width,
-                y1 / height,
-            ]);
+            let rect = visible_rect(window, origin, size);
             by_id.insert(
                 window.id.as_str(),
                 (rect.unwrap_or([0.0; 4]), rectangles.len()),
@@ -248,6 +250,11 @@ pub(super) fn snap_target(
         panel: None,
         support_edge: true,
     })
+}
+
+/// Legacy bottom-edge records represent the desktop floor, not a seat.
+pub(super) fn is_floor(snap: &TaskbarPlacement) -> bool {
+    snap.support_edge && snap.window.is_none() && snap.panel.is_none()
 }
 
 /// Returns the avatar origin and the support edge in output coordinates.

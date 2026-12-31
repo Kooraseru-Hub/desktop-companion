@@ -14,7 +14,7 @@
 3. Add the implementation and its candidate filename extensions to [the runtime provider registry](../source/app/content/providers.rs). Keep model input, playable animation input, and decoded source input separate. Check that the host's capability validator recognizes the corresponding interface before advertising the format. Settings reads this registry, so it needs no additional frontend entry.
 4. Put focused valid and invalid input fixtures in the plugin crate. Check file contents and resource limits in the importer. Run the plugin tests and the runtime tests, then rebuild with the existing Cargo workflow. Use `--list-packages` with the runtime executable to inspect the validated declarations.
 
-[PMX](built-in/pmx/) converts a local PMX model into a [Virtual Character Asset](../content/docs/repository/virtual-character-asset.md). Keep its textures beside the model in their original relative folders. On Linux the model picker can import PMX through a separate process with a memory limit.
+[PMX](built-in/pmx/) converts a local PMX model into a [Virtual Character Asset](../source/api/asset/). Keep its textures beside the model in their original relative folders. On Linux the model picker can import PMX through a separate process with a memory limit.
 
 To write a reusable native file from the source checkout, run:
 

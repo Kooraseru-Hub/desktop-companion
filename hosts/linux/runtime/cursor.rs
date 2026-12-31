@@ -3,6 +3,7 @@ use anyhow::{Context, Result};
 use calloop::ping::Ping;
 use serde::Deserialize;
 use std::{
+    collections::HashMap,
     io::{BufRead, BufReader, Write},
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
@@ -15,9 +16,18 @@ pub struct Point {
     pub y: f32,
 }
 #[derive(Deserialize)]
+struct AttachedAck {
+    #[serde(rename = "appId")]
+    app_id: String,
+    seq: u64,
+}
+
+#[derive(Deserialize)]
 struct Sample {
     x: Option<f32>,
     y: Option<f32>,
+    #[serde(default, rename = "attachedAck")]
+    attached_ack: Option<AttachedAck>,
     #[serde(default)]
     windows: Option<Vec<super::panels::WindowRect>>,
     #[serde(default, rename = "windowsUpdatedAt")]
@@ -39,12 +49,26 @@ pub(super) struct WindowSnapshot {
     consumed_at: Instant,
 }
 
+impl WindowSnapshot {
+    pub(super) fn timing(&self, origin: Instant) -> crate::diagnostics::WindowTiming {
+        let relative = |instant: Instant| instant.checked_duration_since(origin)
+            .map(|elapsed| elapsed.as_nanos().to_string());
+        crate::diagnostics::WindowTiming {
+            compositor_published_unix_ms: self.updated_at,
+            bridge_received_unix_ms: self.helper_received_at,
+            renderer_accepted_monotonic_ns: self.accepted_at.and_then(relative),
+            renderer_consumed_monotonic_ns: relative(self.consumed_at),
+        }
+    }
+}
+
 /// Owns the cursor helper process and the most recently received sample.
 pub struct Cursor {
     child: Child,
     input: Option<std::process::ChildStdin>,
     always_on_top: Option<bool>,
     latest: Arc<Mutex<Option<(Sample, Instant)>>>,
+    attached_acks: Arc<Mutex<HashMap<String, u64>>>,
     trace_enabled: bool,
     last_traced_window_revision: Option<u64>,
 }
@@ -72,11 +96,21 @@ impl Cursor {
         let input = child.stdin.take().context("cursor command pipe missing")?;
         let latest: Arc<Mutex<Option<(Sample, Instant)>>> = Arc::new(Mutex::new(None));
         let shared = latest.clone();
+        let attached_acks: Arc<Mutex<HashMap<String, u64>>> = Arc::new(Mutex::new(HashMap::new()));
+        let acks = attached_acks.clone();
         std::thread::Builder::new()
             .name("cursor-input".into())
             .spawn(move || {
                 for line in BufReader::new(output).lines().map_while(Result::ok) {
                     if let Ok(mut sample) = serde_json::from_str::<Sample>(&line) {
+                        if let Some(ack) = sample.attached_ack.take() {
+                            let mut map = acks.lock().unwrap();
+                            let entry = map.entry(ack.app_id).or_insert(0);
+                            if ack.seq > *entry {
+                                *entry = ack.seq;
+                            }
+                            continue;
+                        }
                         let now = Instant::now();
                         sample.windows_accepted_at = sample.windows.as_ref().map(|_| now);
                         let mut latest = shared.lock().unwrap();
@@ -121,6 +155,7 @@ impl Cursor {
             input: Some(input),
             always_on_top: None,
             latest,
+            attached_acks,
             trace_enabled: std::env::var_os("DESKTOP_COMPANION_TRACE_WINDOW_FOLLOW").is_some(),
             last_traced_window_revision: None,
         })
@@ -135,6 +170,69 @@ impl Cursor {
         input.flush()?;
         self.always_on_top = Some(enabled);
         Ok(())
+    }
+
+    /// Configures or clears KWin-managed experimental XDG toplevel attachment.
+    pub fn set_experimental_attachment(
+        &mut self,
+        active: bool,
+        target_id: Option<&str>,
+        target_class: Option<&str>,
+        offset_x: i32,
+        offset_y: i32,
+    ) -> Result<()> {
+        self.set_window_attachment(active, "", target_id, target_class, offset_x, offset_y)
+    }
+
+    /// Configures or clears KWin-managed XDG toplevel attachment for a specific app_id.
+    pub fn set_window_attachment(
+        &mut self,
+        active: bool,
+        app_id: &str,
+        target_id: Option<&str>,
+        target_class: Option<&str>,
+        offset_x: i32,
+        offset_y: i32,
+    ) -> Result<()> {
+        self.set_window_attachment_seq(active, app_id, target_id, target_class, offset_x, offset_y, 0)
+    }
+
+    /// Configures or clears KWin-managed XDG toplevel attachment with an acknowledgement sequence.
+    pub fn set_window_attachment_seq(
+        &mut self,
+        active: bool,
+        app_id: &str,
+        target_id: Option<&str>,
+        target_class: Option<&str>,
+        offset_x: i32,
+        offset_y: i32,
+        seq: u64,
+    ) -> Result<()> {
+        let input = self.input.as_mut().context("cursor command pipe closed")?;
+        let payload = serde_json::json!({
+            "experimentalAttach": {
+                "active": active,
+                "appId": app_id,
+                "targetId": target_id.unwrap_or(""),
+                "targetClass": target_class.unwrap_or(""),
+                "offsetX": offset_x,
+                "offsetY": offset_y,
+                "seq": seq,
+            }
+        });
+        writeln!(input, "{payload}")?;
+        input.flush()?;
+        Ok(())
+    }
+
+    /// Returns the highest attachment sequence acknowledged by companion-cursor for `app_id`.
+    pub fn attached_ack(&self, app_id: &str) -> u64 {
+        self.attached_acks
+            .lock()
+            .unwrap()
+            .get(app_id)
+            .copied()
+            .unwrap_or(0)
     }
     /// Returns the latest cursor sample only while it remains within the freshness deadline.
     pub fn point(&self) -> Option<Point> {
@@ -241,5 +339,15 @@ mod tests {
         assert_eq!(window.id, "window-1");
         assert_eq!(window.updated_at, Some(100));
         assert_eq!(window.received_at, Some(104));
+    }
+
+    #[test]
+    fn attached_ack_parses_app_id_and_seq() {
+        let sample: Sample =
+            serde_json::from_str(r#"{"attachedAck":{"appId":"desktop-companion-attached-42","seq":7}}"#)
+                .unwrap();
+        let ack = sample.attached_ack.unwrap();
+        assert_eq!(ack.app_id, "desktop-companion-attached-42");
+        assert_eq!(ack.seq, 7);
     }
 }

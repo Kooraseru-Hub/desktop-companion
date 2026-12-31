@@ -36,11 +36,6 @@ Missing format/version/repository skips registry publication. A configured forma
 requires a validated registry adapter; none is installed yet. There are no fake
 npm, NuGet, Maven, RubyGems, or OCI implementations.
 
-The existing Windows folders are compilation/staging fixtures, with publication
-metadata deliberately omitted. They do not define the template's package formats.
-CI accepts the registry publication skip for these fixtures. To publish a package,
-add a registry adapter and configure the package metadata.
-
 Shared policy:
 
 ```toml

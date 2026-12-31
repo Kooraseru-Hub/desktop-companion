@@ -1,0 +1,40 @@
+{
+  "family": "Monokai",
+  "upstream": {
+    "repository": "https://github.com/tanvirtin/monokai.nvim",
+    "license": "MIT",
+    "attribution": "tanvirtin"
+  },
+  "variants": [
+    {
+      "id": "preset:monokai/classic",
+      "variant": "Classic",
+      "isDark": true,
+      "tokens": {
+        "bg": "#272822",
+        "base": "#1E1F1C",
+        "surface": "#383A32",
+        "fg": "#F8F8F2",
+        "subtext": "#75715E",
+        "accent": "#A6E22E",
+        "link": "#66D9EF",
+        "border": "#49483E"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    }
+  ],
+  "widgetStyle": "modern"
+}

@@ -8,22 +8,98 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QLinearGradient>
-#include <QLocale>
 #include <QPainter>
-#include <QPixmap>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QSaveFile>
 #include <QPushButton>
 #include <QStandardPaths>
+#include <QStyle>
 #include <QVBoxLayout>
 
 namespace {
+
+QPixmap makeWatermarkPixmap(const QPalette &pal, const QPixmap &icon)
+{
+    QPixmap pm(164, 380);
+    pm.fill(Qt::transparent);
+
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+    const QColor base = pal.window().color();
+    const QColor accent = pal.highlight().color();
+    QLinearGradient grad(0, 0, pm.width(), pm.height());
+    grad.setColorAt(0.0, accent.darker(135));
+    grad.setColorAt(0.6, base.darker(120));
+    grad.setColorAt(1.0, base.darker(145));
+    p.fillRect(pm.rect(), grad);
+
+    if (!icon.isNull()) {
+        const QPixmap scaled = icon.scaled(72, 72, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        p.drawPixmap((pm.width() - scaled.width()) / 2, 36, scaled);
+    }
+
+    p.setPen(QColor(255, 255, 255, 190));
+    QFont titleFont = p.font();
+    titleFont.setPointSize(10);
+    titleFont.setBold(true);
+    p.setFont(titleFont);
+    p.drawText(QRect(12, 122, pm.width() - 24, 40), Qt::AlignHCenter | Qt::TextWordWrap,
+               QStringLiteral("Desktop Companion"));
+
+    p.setPen(QColor(255, 255, 255, 110));
+    QFont subFont = p.font();
+    subFont.setPointSize(8);
+    subFont.setBold(false);
+    p.setFont(subFont);
+    p.drawText(QRect(12, pm.height() - 36, pm.width() - 24, 24), Qt::AlignHCenter,
+               QStringLiteral("Banner Art Placeholder"));
+
+    return pm;
+}
+
+QFormLayout *addSettingsGroup(QVBoxLayout *layout, const QString &title)
+{
+    auto *group = new QGroupBox(title);
+    auto *form = new QFormLayout(group);
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    form->setLabelAlignment(Qt::AlignLeft | Qt::AlignTop);
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    layout->addWidget(group);
+    return form;
+}
+
+void addSetting(QFormLayout *form, const QString &name, const QString &text, bool isPath = false)
+{
+    auto *value = new QLabel(text);
+    value->setTextFormat(Qt::PlainText);
+    value->setWordWrap(true);
+    value->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    if (isPath)
+        value->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    form->addRow(name, value);
+}
+
+void clearSettings(QFormLayout *form)
+{
+    while (form->rowCount() > 0)
+        form->removeRow(0);
+}
+
+void addPathSettings(QFormLayout *form, const QWizard *wizard)
+{
+    addSetting(form, QStringLiteral("Install location"), wizard->field(QStringLiteral("installPath")).toString(), true);
+    addSetting(form, QStringLiteral("Data folder"), wizard->field(QStringLiteral("storagePath")).toString(), true);
+    addSetting(form, QStringLiteral("Motion cache"), wizard->field(QStringLiteral("cachePath")).toString(), true);
+}
 
 bool copyDirectoryRecursively(const QString &srcPath, const QString &dstPath, QString &errorOut)
 {
@@ -80,64 +156,6 @@ QJsonObject installedManifest()
     return {};
 }
 
-QPixmap makeWatermarkPixmap(const QPalette &pal, const QPixmap &icon)
-{
-    QPixmap pm(164, 380);
-    pm.fill(Qt::transparent);
-
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing, true);
-    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-
-    const QColor base = pal.window().color();
-    const QColor accent = pal.highlight().color();
-    QLinearGradient grad(0, 0, pm.width(), pm.height());
-    grad.setColorAt(0.0, accent.darker(135));
-    grad.setColorAt(0.6, base.darker(120));
-    grad.setColorAt(1.0, base.darker(145));
-    p.fillRect(pm.rect(), grad);
-
-    if (!icon.isNull()) {
-        const QPixmap scaled = icon.scaled(72, 72, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        p.drawPixmap((pm.width() - scaled.width()) / 2, 36, scaled);
-    }
-
-    p.setPen(QColor(255, 255, 255, 190));
-    QFont titleFont = p.font();
-    titleFont.setPointSize(10);
-    titleFont.setBold(true);
-    p.setFont(titleFont);
-    p.drawText(QRect(12, 122, pm.width() - 24, 40), Qt::AlignHCenter | Qt::TextWordWrap,
-               QStringLiteral("Desktop Companion"));
-
-    p.setPen(QColor(255, 255, 255, 110));
-    QFont subFont = p.font();
-    subFont.setPointSize(8);
-    subFont.setBold(false);
-    p.setFont(subFont);
-    p.drawText(QRect(12, pm.height() - 36, pm.width() - 24, 24), Qt::AlignHCenter,
-               QStringLiteral("Banner Art Placeholder"));
-
-    return pm;
-}
-
-QPixmap makeBannerPixmap(const QPalette &pal)
-{
-    QPixmap pm(700, 64);
-    const QColor base = pal.window().color();
-    const QColor accent = pal.highlight().color();
-
-    QPainter p(&pm);
-    QLinearGradient grad(0, 0, pm.width(), 0);
-    grad.setColorAt(0.0, base);
-    grad.setColorAt(1.0, QColor::fromRgbF(
-        base.redF() * 0.85 + accent.redF() * 0.15,
-        base.greenF() * 0.85 + accent.greenF() * 0.15,
-        base.blueF() * 0.85 + accent.blueF() * 0.15));
-    p.fillRect(pm.rect(), grad);
-    return pm;
-}
-
 } // namespace
 
 InstallerWizard::InstallerWizard(bool previewMode, const QString &payloadDir, QWidget *parent)
@@ -146,72 +164,72 @@ InstallerWizard::InstallerWizard(bool previewMode, const QString &payloadDir, QW
     , m_payloadDir(payloadDir)
 {
     setWindowTitle(m_previewMode
-                       ? QStringLiteral("Desktop Companion Setup (Preview)")
-                       : QStringLiteral("Desktop Companion Setup"));
-    setWizardStyle(QWizard::ModernStyle);
+                       ? QStringLiteral("Desktop Companion Setup Wizard Preview")
+                       : QStringLiteral("Desktop Companion Setup Wizard"));
     setOption(QWizard::NoBackButtonOnStartPage, true);
     setOption(QWizard::NoBackButtonOnLastPage, true);
     setOption(QWizard::HaveHelpButton, false);
+    setOption(QWizard::NoCancelButtonOnLastPage, true);
 
-    const QPixmap logo(QStringLiteral(":/icons/icon.png"));
-    if (!logo.isNull())
-        setPixmap(QWizard::LogoPixmap, logo.scaled(48, 48, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    setWizardStyle(QWizard::ClassicStyle);
+    setButtonText(QWizard::NextButton, QStringLiteral("Next"));
+    resize(760, 540);
 
-    const QPalette pal = QApplication::palette();
-    setPixmap(QWizard::WatermarkPixmap, makeWatermarkPixmap(pal, logo));
-    setPixmap(QWizard::BannerPixmap, makeBannerPixmap(pal));
+    const auto banner = makeWatermarkPixmap(palette(), QPixmap(QStringLiteral(":/icons/icon.png")));
+    auto *welcome = new QWizardPage(this);
+    welcome->setTitle(QStringLiteral("Welcome to the Desktop Companion Setup Wizard"));
+    welcome->setPixmap(QWizard::WatermarkPixmap, banner);
+    auto *welcomeLayout = new QVBoxLayout(welcome);
+    auto *intro = new QLabel(QStringLiteral("The Setup Wizard guides you through installing Desktop Companion. "
+                                           "Choose Next to continue."), welcome);
+    intro->setWordWrap(true);
+    welcomeLayout->addWidget(intro);
+    if (m_previewMode)
+        welcomeLayout->addWidget(new QLabel(QStringLiteral("Preview mode simulates installation."), welcome));
+    welcomeLayout->addStretch();
 
-    resize(660, 480);
-
+    setPage(Page_Welcome, welcome);
     setPage(Page_Home, new HomePage(this));
     setPage(Page_Scope, new ScopePage(this));
     setPage(Page_InstallPath, new InstallPathPage(this));
     setPage(Page_StoragePaths, new StoragePathsPage(this));
-    setPage(Page_Graphics, new GraphicsPage(this));
     setPage(Page_Integration, new IntegrationPage(this));
     setPage(Page_Summary, new SummaryPage(this));
-    setPage(Page_MeowAgreement, new MeowAgreementPage(this));
     setPage(Page_Progress, new ProgressPage(this));
-    setPage(Page_Complete, new CompletePage(this));
+    auto *complete = new CompletePage(this);
+    complete->setPixmap(QWizard::WatermarkPixmap, banner);
+    setPage(Page_Complete, complete);
 
-    setStartId(Page_Home);
+    setStartId(Page_Welcome);
 }
 
 void InstallerWizard::accept()
 {
-    if (field(QStringLiteral("launchApp")).toBool()) {
-        if (!m_previewMode) {
-            const QString installPath = field(QStringLiteral("installPath")).toString();
-            const QString storagePath = field(QStringLiteral("storagePath")).toString();
-            const QString installedBin = QDir(installPath).filePath(QStringLiteral("bin/desktop-companion-management"));
-            if (QFileInfo::exists(installedBin)) {
-                QProcess proc;
-                QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-                if (!storagePath.isEmpty())
-                    env.insert(QStringLiteral("DESKTOP_COMPANION_DATA"), storagePath);
-                proc.setProcessEnvironment(env);
-                proc.setProgram(installedBin);
-                proc.startDetached();
-            }
-        } else {
-            const QString siblingApp = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("dc-app-preview"));
-            const QString buildApp = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("../app/dc-app-preview"));
-            const QString target = QFileInfo::exists(siblingApp) ? siblingApp : buildApp;
-            if (QFileInfo::exists(target))
-                QProcess::startDetached(target, {});
+    if (!m_previewMode && field(QStringLiteral("launchApp")).toBool()) {
+        const QString installPath = field(QStringLiteral("installPath")).toString();
+        const QString storagePath = field(QStringLiteral("storagePath")).toString();
+        const QString executable = QDir(installPath).filePath(QStringLiteral("bin/desktop-companion-management"));
+        if (QFileInfo::exists(executable)) {
+            QProcess process;
+            auto env = QProcessEnvironment::systemEnvironment();
+            if (!storagePath.isEmpty())
+                env.insert(QStringLiteral("DESKTOP_COMPANION_DATA"), storagePath);
+            process.setProcessEnvironment(env);
+            process.setProgram(executable);
+            process.startDetached();
         }
     }
     QWizard::accept();
 }
 
 // ---------------------------------------------------------------------------
-// Page 1: Home (Language + Setup Mode, no subTitle so WatermarkPixmap shows)
+// Page 1: Home (Setup Mode)
 // ---------------------------------------------------------------------------
 
 HomePage::HomePage(QWidget *parent)
     : QWizardPage(parent)
 {
-    setTitle(QStringLiteral("Desktop Companion Setup"));
+    setTitle(QStringLiteral("Choose a setup mode"));
 
     auto *layout = new QVBoxLayout(this);
     layout->setSpacing(12);
@@ -222,39 +240,14 @@ HomePage::HomePage(QWidget *parent)
     auto *introLabel = new QLabel(
         existingInstall
             ? QStringLiteral("An existing Desktop Companion installation was detected. Choose Update to upgrade binaries while preserving your data, or Custom Install to reconfigure.")
-            : QStringLiteral("Select your language and setup mode to install Desktop Companion on your system."),
+            : QStringLiteral("Choose a setup mode for Desktop Companion."),
         this);
     introLabel->setWordWrap(true);
     layout->addWidget(introLabel);
 
-    const QLocale sysLocale = QLocale::system();
-    const bool fallbackLocale = sysLocale.language() == QLocale::C;
-    const QString langName = QLocale::languageToString(sysLocale.language());
-    const QString detectedLabel = fallbackLocale
-        ? QStringLiteral("System default (English fallback)")
-        : QStringLiteral("System default (%1, %2)").arg(langName, sysLocale.name());
-
-    auto *langGroup = new QGroupBox(QStringLiteral("Interface Language"), this);
-    auto *langLayout = new QFormLayout(langGroup);
-    m_languageCombo = new QComboBox(langGroup);
-    m_languageCombo->addItem(detectedLabel);
-    if (!fallbackLocale && sysLocale.language() != QLocale::English)
-        m_languageCombo->addItem(QStringLiteral("English"));
-
-    auto *detectedNote = new QLabel(
-        fallbackLocale
-            ? QStringLiteral("System locale is C; setup uses English.")
-            : QStringLiteral("Detected OS locale: %1 (%2)").arg(sysLocale.nativeLanguageName(), sysLocale.name()),
-        langGroup);
-
-    langLayout->addRow(QStringLiteral("Language:"), m_languageCombo);
-    langLayout->addRow(QString(), detectedNote);
-    registerField(QStringLiteral("language"), m_languageCombo, "currentText");
-    layout->addWidget(langGroup);
-
     auto *modeGroup = new QGroupBox(QStringLiteral("Setup Mode"), this);
     auto *modeLayout = new QVBoxLayout(modeGroup);
-    m_customRadio = new QRadioButton(QStringLiteral("Custom Install: configure scope, paths, GPU, and integration"), modeGroup);
+    m_customRadio = new QRadioButton(QStringLiteral("Custom Install: configure scope, paths, and integration"), modeGroup);
     m_expressRadio = new QRadioButton(QStringLiteral("Express Install: use recommended defaults"), modeGroup);
     m_repairRadio = new QRadioButton(QStringLiteral("Update / Repair: keep paths and update installed files"), modeGroup);
     if (existingInstall)
@@ -472,7 +465,7 @@ bool StoragePathsPage::isComplete() const
 
 int StoragePathsPage::nextId() const
 {
-    return InstallerWizard::Page_Graphics;
+    return InstallerWizard::Page_Integration;
 }
 
 QString StoragePathsPage::defaultStoragePath() const
@@ -515,66 +508,17 @@ void StoragePathsPage::browseCachePath()
 }
 
 // ---------------------------------------------------------------------------
-// Page 5: Graphics & Performance
-// ---------------------------------------------------------------------------
-
-GraphicsPage::GraphicsPage(QWidget *parent)
-    : QWizardPage(parent)
-{
-    setTitle(QStringLiteral("Graphics & Performance"));
-    setSubTitle(QStringLiteral("Configure GPU rendering and animation caching defaults."));
-
-    auto *layout = new QVBoxLayout(this);
-    layout->setSpacing(10);
-
-    m_hwAccelCheck = new QCheckBox(QStringLiteral("Enable hardware acceleration (GPU)"), this);
-    m_hwAccelCheck->setChecked(true);
-
-    m_vulkanCheck = new QCheckBox(QStringLiteral("Prefer Vulkan renderer (recommended on Wayland / KDE Plasma)"), this);
-    m_vulkanCheck->setChecked(true);
-
-    m_precompileCheck = new QCheckBox(QStringLiteral("Pre-compile bundled animations into motion cache"), this);
-    m_precompileCheck->setChecked(true);
-
-    connect(m_hwAccelCheck, &QCheckBox::toggled, m_vulkanCheck, &QCheckBox::setEnabled);
-
-    layout->addWidget(m_hwAccelCheck);
-    layout->addWidget(m_vulkanCheck);
-    layout->addWidget(m_precompileCheck);
-    layout->addStretch(1);
-
-    registerField(QStringLiteral("hwAccel"), m_hwAccelCheck);
-    registerField(QStringLiteral("preferVulkan"), m_vulkanCheck);
-    registerField(QStringLiteral("precompileCache"), m_precompileCheck);
-}
-
-int GraphicsPage::nextId() const
-{
-    return InstallerWizard::Page_Integration;
-}
-
-// ---------------------------------------------------------------------------
 // Page 6: Desktop Integration
 // ---------------------------------------------------------------------------
 
 IntegrationPage::IntegrationPage(QWidget *parent)
     : QWizardPage(parent)
 {
-    setTitle(QStringLiteral("Components & Desktop Integration"));
-    setSubTitle(QStringLiteral("Select optional assets and desktop environment integration."));
+    setTitle(QStringLiteral("Desktop Integration"));
+    setSubTitle(QStringLiteral("Choose how Desktop Companion appears in your desktop environment."));
 
     auto *layout = new QVBoxLayout(this);
     layout->setSpacing(10);
-
-    auto *coreCheck = new QCheckBox(QStringLiteral("Core VRM Runtime & Management App (Required)"), this);
-    coreCheck->setChecked(true);
-    coreCheck->setEnabled(false);
-
-    m_optSamples = new QCheckBox(QStringLiteral("Bundled Starter Character & Sample Emotes"), this);
-    m_optSamples->setChecked(true);
-
-    m_optTray = new QCheckBox(QStringLiteral("System Tray / KDE Plasma Applet Integration"), this);
-    m_optTray->setChecked(true);
 
     m_optDesktopEntry = new QCheckBox(QStringLiteral("Create Application Launcher Entry"), this);
     m_optDesktopEntry->setChecked(true);
@@ -582,15 +526,10 @@ IntegrationPage::IntegrationPage(QWidget *parent)
     m_optAutostart = new QCheckBox(QStringLiteral("Start Desktop Companion automatically on login"), this);
     m_optAutostart->setChecked(false);
 
-    layout->addWidget(coreCheck);
-    layout->addWidget(m_optSamples);
-    layout->addWidget(m_optTray);
     layout->addWidget(m_optDesktopEntry);
     layout->addWidget(m_optAutostart);
     layout->addStretch(1);
 
-    registerField(QStringLiteral("optSamples"), m_optSamples);
-    registerField(QStringLiteral("optTray"), m_optTray);
     registerField(QStringLiteral("optDesktopEntry"), m_optDesktopEntry);
     registerField(QStringLiteral("optAutostart"), m_optAutostart);
 }
@@ -607,111 +546,44 @@ int IntegrationPage::nextId() const
 SummaryPage::SummaryPage(QWidget *parent)
     : QWizardPage(parent)
 {
-    setTitle(QStringLiteral("Installation Summary"));
-    setSubTitle(QStringLiteral("Review your configuration before continuing."));
-
+    setTitle(QStringLiteral("Review installation"));
+    setCommitPage(true);
     auto *layout = new QVBoxLayout(this);
-    m_summaryView = new QPlainTextEdit(this);
-    m_summaryView->setReadOnly(true);
-    layout->addWidget(m_summaryView);
+    m_settings = addSettingsGroup(layout, QStringLiteral("Installation settings"));
+    layout->addStretch();
 }
 
 void SummaryPage::initializePage()
 {
-    const bool express = field(QStringLiteral("modeExpress")).toBool();
-    const bool repair = field(QStringLiteral("modeRepair")).toBool();
-    const QString modeText = express ? QStringLiteral("Express Install")
-        : (repair ? QStringLiteral("Update / Repair") : QStringLiteral("Custom Install"));
+    const auto *installer = qobject_cast<const InstallerWizard *>(wizard());
+    setButtonText(QWizard::CommitButton, installer->isPreviewMode()
+        ? QStringLiteral("Simulate Install") : QStringLiteral("Install"));
 
-    const bool systemScope = field(QStringLiteral("scopeSystem")).toBool();
+    QString mode = QStringLiteral("Custom install");
+    if (field(QStringLiteral("modeExpress")).toBool())
+        mode = QStringLiteral("Express install");
+    else if (field(QStringLiteral("modeRepair")).toBool())
+        mode = QStringLiteral("Update or repair");
 
-    const auto *wiz = qobject_cast<const InstallerWizard *>(wizard());
-    const bool preview = wiz ? wiz->isPreviewMode() : true;
-
-    QStringList lines;
-    lines << QStringLiteral("Mode: %1%2").arg(modeText, preview ? QStringLiteral(" (Preview)") : QString());
-    lines << QStringLiteral("Language: %1").arg(field(QStringLiteral("language")).toString());
-    lines << QStringLiteral("Scope: %1").arg(systemScope ? QStringLiteral("System-wide (requires sudo)") : QStringLiteral("Current user"));
-    lines << QString();
-    lines << QStringLiteral("Install Path: %1").arg(field(QStringLiteral("installPath")).toString());
-    lines << QStringLiteral("Storage Path: %1").arg(field(QStringLiteral("storagePath")).toString());
-    lines << QStringLiteral("Cache Path:   %1").arg(field(QStringLiteral("cachePath")).toString());
-    lines << QString();
-    lines << QStringLiteral("Graphics: GPU=%1, Vulkan=%2, Pre-compile=%3")
-                 .arg(field(QStringLiteral("hwAccel")).toBool() ? QStringLiteral("On") : QStringLiteral("Off"),
-                      field(QStringLiteral("preferVulkan")).toBool() ? QStringLiteral("On") : QStringLiteral("Off"),
-                      field(QStringLiteral("precompileCache")).toBool() ? QStringLiteral("Yes") : QStringLiteral("No"));
-    lines << QStringLiteral("Integration: Samples=%1, Tray=%2, Launcher=%3, Autostart=%4")
-                 .arg(field(QStringLiteral("optSamples")).toBool() ? QStringLiteral("Yes") : QStringLiteral("No"),
-                      field(QStringLiteral("optTray")).toBool() ? QStringLiteral("Yes") : QStringLiteral("No"),
-                      field(QStringLiteral("optDesktopEntry")).toBool() ? QStringLiteral("Yes") : QStringLiteral("No"),
-                      field(QStringLiteral("optAutostart")).toBool() ? QStringLiteral("Yes") : QStringLiteral("No"));
-
-    m_summaryView->setPlainText(lines.join(QLatin1Char('\n')));
+    const auto yesNo = [this](const QString &key) {
+        return field(key).toBool() ? QStringLiteral("Yes") : QStringLiteral("No");
+    };
+    clearSettings(m_settings);
+    addSetting(m_settings, QStringLiteral("Setup mode"), mode);
+    addSetting(m_settings, QStringLiteral("Install for"), field(QStringLiteral("scopeSystem")).toBool()
+        ? QStringLiteral("All users") : QStringLiteral("Current user"));
+    addPathSettings(m_settings, wizard());
+    addSetting(m_settings, QStringLiteral("Create an app launcher"), yesNo(QStringLiteral("optDesktopEntry")));
+    addSetting(m_settings, QStringLiteral("Start at login"), yesNo(QStringLiteral("optAutostart")));
 }
 
 int SummaryPage::nextId() const
-{
-    return InstallerWizard::Page_MeowAgreement;
-}
-
-// ---------------------------------------------------------------------------
-// Page 8: End User Meow Agreement
-// ---------------------------------------------------------------------------
-
-MeowAgreementPage::MeowAgreementPage(QWidget *parent)
-    : QWizardPage(parent)
-{
-    setTitle(QStringLiteral("End User Meow Agreement"));
-    setSubTitle(QStringLiteral("Please accept the End User Meow Agreement to begin installation."));
-    setCommitPage(true);
-    setButtonText(QWizard::CommitButton, QStringLiteral("Install"));
-
-    auto *layout = new QVBoxLayout(this);
-    layout->setSpacing(12);
-
-    auto *prompt = new QLabel(QStringLiteral("meow meow meow meow meow?"), this);
-    QFont f = prompt->font();
-    f.setPointSize(f.pointSize() + 2);
-    f.setBold(true);
-    prompt->setFont(f);
-
-    m_meowRadio = new QRadioButton(QStringLiteral("meow"), this);
-    m_hissRadio = new QRadioButton(QStringLiteral("hiss"), this);
-
-    m_statusLabel = new QLabel(QStringLiteral("Select \"meow\" to accept and continue."), this);
-
-    connect(m_meowRadio, &QRadioButton::toggled, this, [this](bool checked) {
-        m_statusLabel->setText(checked
-            ? QStringLiteral("Agreement accepted. Click Install to continue.")
-            : QStringLiteral("You must meow to continue."));
-        emit completeChanged();
-    });
-    connect(m_hissRadio, &QRadioButton::toggled, this, [this](bool checked) {
-        if (checked)
-            m_statusLabel->setText(QStringLiteral("Hiss rejected! Select \"meow\" to continue."));
-        emit completeChanged();
-    });
-
-    layout->addWidget(prompt);
-    layout->addWidget(m_meowRadio);
-    layout->addWidget(m_hissRadio);
-    layout->addWidget(m_statusLabel);
-    layout->addStretch(1);
-}
-
-bool MeowAgreementPage::isComplete() const
-{
-    return m_meowRadio->isChecked();
-}
-
-int MeowAgreementPage::nextId() const
 {
     return InstallerWizard::Page_Progress;
 }
 
 // ---------------------------------------------------------------------------
-// Page 9: Progress & Details
+// Progress & Details
 // ---------------------------------------------------------------------------
 
 ProgressPage::ProgressPage(QWidget *parent)
@@ -726,8 +598,10 @@ ProgressPage::ProgressPage(QWidget *parent)
     m_statusLabel = new QLabel(QStringLiteral("Preparing…"), this);
     m_progressBar = new QProgressBar(this);
     m_progressBar->setRange(0, 100);
-    m_logView = new QPlainTextEdit(this);
-    m_logView->setReadOnly(true);
+    m_logView = new QListWidget(this);
+    m_logView->setAccessibleName(QStringLiteral("Installation activity"));
+    m_logView->setWordWrap(true);
+    m_logView->setAlternatingRowColors(true);
 
     layout->addWidget(m_statusLabel);
     layout->addWidget(m_progressBar);
@@ -744,17 +618,12 @@ void ProgressPage::initializePage()
     m_logView->clear();
 
     const auto *wiz = qobject_cast<const InstallerWizard *>(wizard());
-    const bool preview = wiz ? wiz->isPreviewMode() : true;
-    const QString tag = preview ? QStringLiteral("[preview]") : QStringLiteral("[install]");
-
-    m_logView->appendPlainText(QStringLiteral("%1 Install path: %2").arg(tag, field(QStringLiteral("installPath")).toString()));
-    m_logView->appendPlainText(QStringLiteral("%1 Storage path: %2").arg(tag, field(QStringLiteral("storagePath")).toString()));
-    m_logView->appendPlainText(QStringLiteral("%1 Cache path:   %2").arg(tag, field(QStringLiteral("cachePath")).toString()));
-    if (!preview && wiz)
-        m_logView->appendPlainText(QStringLiteral("[install] Payload:      %1").arg(wiz->payloadDir()));
-
+    const bool preview = wiz->isPreviewMode();
+    setTitle(preview ? QStringLiteral("Simulating Installation") : QStringLiteral("Installing Desktop Companion"));
+    setSubTitle(QString());
+    m_statusLabel->setText(QStringLiteral("Preparing…"));
     emit completeChanged();
-    m_timer.start(preview ? 260 : 80);
+    m_timer.start(preview ? 300 : 80);
 }
 
 bool ProgressPage::isComplete() const
@@ -767,36 +636,33 @@ int ProgressPage::nextId() const
     return InstallerWizard::Page_Complete;
 }
 
+void ProgressPage::addActivity(const QString &text, bool failed)
+{
+    auto *item = new QListWidgetItem(text, m_logView);
+    item->setIcon(style()->standardIcon(failed ? QStyle::SP_MessageBoxCritical : QStyle::SP_DialogApplyButton));
+    m_logView->scrollToItem(item);
+}
+
 void ProgressPage::advanceStep()
 {
     const auto *wiz = qobject_cast<const InstallerWizard *>(wizard());
-    const bool preview = wiz ? wiz->isPreviewMode() : true;
-
-    if (preview) {
-        static const char *steps[] = {
-            "Validating target directories (sandboxed)…",
-            "Staging desktop-companion runtime binary…",
-            "Staging management interface and resources…",
-            "Applying graphics and Vulkan configuration…",
-            "Configuring desktop integration and tray entry…",
-            "Finalizing simulated installation…",
+    if (wiz->isPreviewMode()) {
+        static const QStringList steps{
+            QStringLiteral("Review directories"),
+            QStringLiteral("Simulate copying application files"),
+            QStringLiteral("Simulate saving settings"),
+            QStringLiteral("Simulate desktop integration"),
         };
-        constexpr int total = sizeof(steps) / sizeof(steps[0]);
-
-        if (m_step < total) {
-            const QString msg = QString::fromUtf8(steps[m_step]);
-            m_statusLabel->setText(msg);
-            m_logView->appendPlainText(QStringLiteral("[preview] %1").arg(msg));
-            ++m_step;
-            m_progressBar->setValue((m_step * 100) / total);
-            return;
+        const QString &step = steps.at(m_step++);
+        m_statusLabel->setText(step);
+        addActivity(step);
+        m_progressBar->setValue(m_step * 100 / steps.size());
+        if (m_step == steps.size()) {
+            m_timer.stop();
+            m_finished = true;
+            m_statusLabel->setText(QStringLiteral("Simulation complete."));
+            emit completeChanged();
         }
-
-        m_timer.stop();
-        m_finished = true;
-        m_statusLabel->setText(QStringLiteral("Simulated installation complete."));
-        m_logView->appendPlainText(QStringLiteral("[preview] Done."));
-        emit completeChanged();
         return;
     }
 
@@ -804,10 +670,16 @@ void ProgressPage::advanceStep()
     const QString storagePath = QDir::cleanPath(field(QStringLiteral("storagePath")).toString());
     const QString cachePath = QDir::cleanPath(field(QStringLiteral("cachePath")).toString());
     const QString payloadDir = wiz->payloadDir();
-    auto failInstall = [this](const QString &reason) {
+    const QString previousDir = installPath + QStringLiteral(".previous");
+    auto failInstall = [this, &installPath, &previousDir](const QString &reason) {
+        if (m_step == 3 || m_step == 4) {
+            QDir(installPath).removeRecursively();
+            if (QDir(previousDir).exists() && !QDir().rename(previousDir, installPath))
+                addActivity(QStringLiteral("The previous installation is available at %1.").arg(previousDir), true);
+        }
         m_timer.stop();
         m_statusLabel->setText(QStringLiteral("Installation failed."));
-        m_logView->appendPlainText(QStringLiteral("[error] %1").arg(reason));
+        addActivity(reason, true);
     };
     const QString storageRelative = QDir(installPath).relativeFilePath(storagePath);
     const QString cacheRelative = QDir(installPath).relativeFilePath(cachePath);
@@ -821,9 +693,19 @@ void ProgressPage::advanceStep()
     switch (m_step) {
     case 0: {
         m_statusLabel->setText(QStringLiteral("Stopping any running Desktop Companion instances…"));
-        m_logView->appendPlainText(QStringLiteral("[install] Stopping running processes…"));
-        QProcess::execute(QStringLiteral("pkill"), {QStringLiteral("-f"), QStringLiteral("(^|/)desktop-companion( |$)")});
-        QProcess::execute(QStringLiteral("pkill"), {QStringLiteral("-f"), QStringLiteral("(^|/)desktop-companion-management( |$)")});
+        const auto control = QDir(installPath).filePath(QStringLiteral("bin/desktop-companion-control"));
+        if (QFileInfo(control).isExecutable()) {
+            QProcess stop;
+            auto environment = QProcessEnvironment::systemEnvironment();
+            environment.insert(QStringLiteral("DESKTOP_COMPANION_DATA"), storagePath);
+            stop.setProcessEnvironment(environment);
+            stop.start(control, {QStringLiteral("stop")});
+            if (!stop.waitForFinished() || stop.exitCode() != 0) {
+                failInstall(QStringLiteral("Could not stop Desktop Companion for this installation."));
+                return;
+            }
+        }
+        addActivity(QStringLiteral("Checked for running Desktop Companion processes."));
         break;
     }
     case 1: {
@@ -833,11 +715,10 @@ void ProgressPage::advanceStep()
             return;
         }
         if (field(QStringLiteral("scopeSystem")).toBool()) {
-            const QString script = QStringLiteral("mkdir -p '%1' && chown %2:%3 '%1'")
-                .arg(installPath)
-                .arg(QProcessEnvironment::systemEnvironment().value(QStringLiteral("USER"), QStringLiteral("root")),
-                     QProcessEnvironment::systemEnvironment().value(QStringLiteral("USER"), QStringLiteral("root")));
-            if (QProcess::execute(QStringLiteral("pkexec"), {QStringLiteral("sh"), QStringLiteral("-c"), script}) != 0) {
+            const auto user = qEnvironmentVariable("USER");
+            if (user.isEmpty() || QProcess::execute(QStringLiteral("pkexec"),
+                    {QStringLiteral("install"), QStringLiteral("-d"), QStringLiteral("-o"),
+                     user, QStringLiteral("--"), installPath}) != 0) {
                 failInstall(QStringLiteral("Elevated permissions required for system-wide install path."));
                 return;
             }
@@ -845,7 +726,7 @@ void ProgressPage::advanceStep()
             failInstall(QStringLiteral("Could not create install directory: %1").arg(installPath));
             return;
         }
-        m_logView->appendPlainText(QStringLiteral("[install] Directories ready."));
+        addActivity(QStringLiteral("Directories ready."));
         break;
     }
     case 2: {
@@ -862,8 +743,11 @@ void ProgressPage::advanceStep()
         }
         QFile::copy(QStringLiteral(":/icons/icon.png"), pendingDir + QStringLiteral("/icon.png"));
 
-        const QString previousDir = installPath + QStringLiteral(".previous");
-        QDir(previousDir).removeRecursively();
+        if (QDir(previousDir).exists()) {
+            QDir(pendingDir).removeRecursively();
+            failInstall(QStringLiteral("A previous installation backup already exists at %1.").arg(previousDir));
+            return;
+        }
         if (QDir(installPath).exists() && !QDir().rename(installPath, previousDir)) {
             QDir(pendingDir).removeRecursively();
             failInstall(QStringLiteral("Could not stage existing installation backup."));
@@ -874,8 +758,7 @@ void ProgressPage::advanceStep()
             failInstall(QStringLiteral("Could not finalize installation directory."));
             return;
         }
-        QDir(previousDir).removeRecursively();
-        m_logView->appendPlainText(QStringLiteral("[install] Binaries and resources installed."));
+        addActivity(QStringLiteral("Binaries and resources installed."));
         break;
     }
     case 3: {
@@ -885,18 +768,33 @@ void ProgressPage::advanceStep()
         manifest.insert(QStringLiteral("installPath"), installPath);
         manifest.insert(QStringLiteral("storagePath"), storagePath);
         manifest.insert(QStringLiteral("cachePath"), cachePath);
-        manifest.insert(QStringLiteral("hwAccel"), field(QStringLiteral("hwAccel")).toBool());
-        manifest.insert(QStringLiteral("preferVulkan"), field(QStringLiteral("preferVulkan")).toBool());
-        manifest.insert(QStringLiteral("precompileCache"), field(QStringLiteral("precompileCache")).toBool());
 
-        QFile mf(installPath + QStringLiteral("/install-manifest.json"));
-        if (mf.open(QIODevice::WriteOnly | QIODevice::Truncate))
-            mf.write(QJsonDocument(manifest).toJson(QJsonDocument::Indented));
-        m_logView->appendPlainText(QStringLiteral("[install] Wrote install-manifest.json."));
+        QSaveFile mf(installPath + QStringLiteral("/install-manifest.json"));
+        const auto document = QJsonDocument(manifest).toJson(QJsonDocument::Indented);
+        if (!mf.open(QIODevice::WriteOnly) || mf.write(document) != document.size() || !mf.commit()) {
+            failInstall(QStringLiteral("Could not write the installation manifest."));
+            return;
+        }
+        addActivity(QStringLiteral("Wrote install-manifest.json."));
         break;
     }
     case 4: {
         m_statusLabel->setText(QStringLiteral("Configuring desktop integration…"));
+        const auto plasmaPackage = QDir(payloadDir).filePath(QStringLiteral("plasma/package"));
+        if (QFileInfo::exists(QDir(plasmaPackage).filePath(QStringLiteral("metadata.json")))) {
+            const QStringList kind{QStringLiteral("--type"), QStringLiteral("Plasma/Applet")};
+            QProcess probe;
+            probe.start(QStringLiteral("kpackagetool6"), kind
+                + QStringList{QStringLiteral("--show"), QStringLiteral("org.kooraseru.desktopcompanion")});
+            const bool installed = probe.waitForFinished() && probe.exitCode() == 0;
+            if (QProcess::execute(QStringLiteral("kpackagetool6"), kind + QStringList{
+                    installed ? QStringLiteral("--upgrade") : QStringLiteral("--install"), plasmaPackage}) != 0) {
+                failInstall(QStringLiteral("Could not register the Plasma tray applet."));
+                return;
+            }
+            addActivity(QStringLiteral("Registered the Plasma tray applet."));
+        }
+
         const QString desktopEntry = QStringLiteral(
             "[Desktop Entry]\n"
             "Type=Application\n"
@@ -914,7 +812,7 @@ void ProgressPage::advanceStep()
             QFile f(appsDir + QStringLiteral("/io.kooraseru.desktop-companion.desktop"));
             if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
                 f.write(desktopEntry.toUtf8());
-            m_logView->appendPlainText(QStringLiteral("[install] Created application launcher entry."));
+            addActivity(QStringLiteral("Created application launcher entry."));
         }
 
         if (field(QStringLiteral("optAutostart")).toBool()) {
@@ -924,29 +822,18 @@ void ProgressPage::advanceStep()
             QFile f(autostartDir + QStringLiteral("/io.kooraseru.desktop-companion.desktop"));
             if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
                 f.write(desktopEntry.toUtf8());
-            m_logView->appendPlainText(QStringLiteral("[install] Enabled login autostart."));
+            addActivity(QStringLiteral("Enabled login autostart."));
         }
 
-        // Remove legacy Plasma applet entry if previously installed
-        QProcess legacyProbe;
-        legacyProbe.setStandardOutputFile(QProcess::nullDevice());
-        legacyProbe.setStandardErrorFile(QProcess::nullDevice());
-        legacyProbe.start(QStringLiteral("kpackagetool6"),
-            {QStringLiteral("--type"), QStringLiteral("Plasma/Applet"), QStringLiteral("--show"), QStringLiteral("org.kooraseru.desktopcompanion")});
-        const bool hasLegacyApplet = legacyProbe.waitForFinished() && legacyProbe.exitStatus() == QProcess::NormalExit && legacyProbe.exitCode() == 0;
-        if (hasLegacyApplet) {
-            QProcess::execute(QStringLiteral("kpackagetool6"),
-                {QStringLiteral("--type"), QStringLiteral("Plasma/Applet"), QStringLiteral("--remove"), QStringLiteral("org.kooraseru.desktopcompanion")});
-            m_logView->appendPlainText(QStringLiteral("[install] Removed legacy Plasma system tray applet."));
-        }
         break;
     }
     case 5:
+        QDir(previousDir).removeRecursively();
         m_timer.stop();
         m_finished = true;
         m_progressBar->setValue(100);
         m_statusLabel->setText(QStringLiteral("Installation complete."));
-        m_logView->appendPlainText(QStringLiteral("[install] Done."));
+        addActivity(QStringLiteral("Done."));
         emit completeChanged();
         return;
     }
@@ -956,7 +843,7 @@ void ProgressPage::advanceStep()
 }
 
 // ---------------------------------------------------------------------------
-// Page 10: Complete (no subTitle so WatermarkPixmap shows)
+// Page 10: Complete
 // ---------------------------------------------------------------------------
 
 CompletePage::CompletePage(QWidget *parent)
@@ -975,21 +862,19 @@ CompletePage::CompletePage(QWidget *parent)
     registerField(QStringLiteral("launchApp"), m_launchCheck);
 
     layout->addWidget(m_summaryLabel);
+    m_paths = addSettingsGroup(layout, QStringLiteral("Selected folders"));
     layout->addWidget(m_launchCheck);
-    layout->addStretch(1);
+    layout->addStretch();
 }
 
 void CompletePage::initializePage()
 {
-    const auto *wiz = qobject_cast<const InstallerWizard *>(wizard());
-    const bool preview = wiz ? wiz->isPreviewMode() : true;
-    m_summaryLabel->setText(
-        QStringLiteral("%1\n\n"
-                       "Install Path: %2\n"
-                       "Storage Path: %3")
-            .arg(preview
-                     ? QStringLiteral("Simulated setup finished without modifying any files.")
-                     : QStringLiteral("Desktop Companion has been installed."),
-                 field(QStringLiteral("installPath")).toString(),
-                 field(QStringLiteral("storagePath")).toString()));
+    const auto *installer = qobject_cast<const InstallerWizard *>(wizard());
+    const bool preview = installer->isPreviewMode();
+    setTitle(preview ? QStringLiteral("Preview Complete") : QStringLiteral("Setup Complete"));
+    m_summaryLabel->setText(preview ? QStringLiteral("The installation simulation finished.")
+                                    : QStringLiteral("Desktop Companion has been installed."));
+    clearSettings(m_paths);
+    addPathSettings(m_paths, wizard());
+
 }

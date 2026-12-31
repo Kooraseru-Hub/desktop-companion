@@ -22,29 +22,35 @@ function sitePages(directory = documentation, pages = []) {
 
 test("published documentation has predictable Markdown metadata", () => {
   const pages = sitePages();
-  assert.ok(pages.includes(path.join(documentation, 'index.md')), 'Documentation requires a homepage');
-  assert.ok(pages.length > 0);
+  const routes = new Set();
   for (const file of pages) {
+    const relative = path.relative(documentation, file).replace(/\\/g, "/");
+    const route = '/' + relative.replace(/(?:^|\/)index\.mdx?$/, '/')
+      .replace(/(?:\.mdx?|\.api\.yaml)$/, '/').replace(/^\/+/, '');
+    assert.ok(!routes.has(route), file + ": duplicate documentation route " + route);
+    routes.add(route);
     const source = fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
     if(file.endsWith(".api.yaml")){
       const data=require("../../dependencies/managed/npm/node_modules/yaml").parse(source);
       assert.ok(data.name&&data.summary&&data.type);continue;
     }
-    const metadata = source.match(/^---\ntitle: ([^\n]+)\ndescription: ([^\n]+)\n(?:sidebar:\n  order: \d+\n|docsLayout: index\n)?---\n/);
+    const metadata = source.match(/^---\ntitle: ([^\n]+)\ndescription: ([^\n]+)\n(?:sidebar:\n  order: \d+\n|docsLayout: index\n)?(?:related:\n((?:  - [^\n]+\n)+))?---\n/);
     assert.ok(metadata, file + ": requires title/description YAML front matter");
     assert.ok(metadata[1].trim() && metadata[2].trim(), file + ": empty metadata");
     assert.equal((source.match(/^# /gm) || []).length, 0, file + ": The renderer renders the frontmatter title as H1");
-    // The renderer emits directory URLs, not raw Markdown source filenames.
-    const route = '/' + path.relative(documentation, file).replace(/\\/g, '/')
-      .replace(/(?:^|\/)index\.mdx?$/, '/').replace(/\.mdx?$/, '/').replace(/^\/+/, '');
-    for (const match of source.matchAll(/\]\(([^)\s]+)\)/g)) {
-      const link = match[1];
+    const linksToCheck = [...source.matchAll(/\]\(([^)\s]+)\)/g)].map(m => m[1]);
+    if (metadata[3]) {
+      for (const line of metadata[3].trim().split("\n")) {
+        linksToCheck.push(line.replace(/^  - /, "").trim());
+      }
+    }
+    for (const link of linksToCheck) {
       if (/^(?:[a-z][a-z0-9+.-]*:|#|\/\/)/i.test(link)) continue;
       assert.ok(!/\.md(?:$|[?#])/.test(link), file + ": raw Markdown URL " + link);
       if (!link.startsWith('.')) continue;
       const resolved = new URL(link, 'https://docs.example' + route);
       const target = resolved.pathname.replace(/^\//, '').replace(/\/$/, '');
-      if(target==='release-notes') continue; // generated from authored releases
+      if (target === '' || target === 'release-notes') continue; // available through Pages staging
       const candidates = [path.join(documentation, target + '.md'), path.join(documentation, target, 'index.md'), path.join(documentation, target + '.mdx'), path.join(documentation, target, 'index.mdx'), path.join(documentation, target + '.api.yaml')];
       assert.ok(candidates.some(candidate => pages.includes(candidate)), file + ": broken documentation route " + link);
     }

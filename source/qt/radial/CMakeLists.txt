@@ -1,16 +1,10 @@
-qt_add_executable(dc-radial-preview
+qt_add_executable(desktop-companion-radial
     main.cpp
     RadialWidget.h
     RadialWidget.cpp
 )
 
-qt_add_resources(dc-radial-preview "radial_icons"
-    PREFIX "/icons"
-    BASE "../../desktop/icons"
-    FILES "../../desktop/icons/icon.png"
-)
-
-target_link_libraries(dc-radial-preview PRIVATE
+target_link_libraries(desktop-companion-radial PRIVATE
     dc-qt-shared
     Qt6::Core
     Qt6::Gui
@@ -20,6 +14,8 @@ target_link_libraries(dc-radial-preview PRIVATE
 
 find_package(LayerShellQt QUIET)
 if(LayerShellQt_FOUND)
-    target_link_libraries(dc-radial-preview PRIVATE LayerShellQt::Interface)
-    target_compile_definitions(dc-radial-preview PRIVATE HAVE_LAYER_SHELL_QT=1)
+    target_link_libraries(desktop-companion-radial PRIVATE LayerShellQt::Interface)
+    target_compile_definitions(desktop-companion-radial PRIVATE HAVE_LAYER_SHELL_QT=1)
 endif()
+
+install(TARGETS desktop-companion-radial RUNTIME DESTINATION bin COMPONENT management)

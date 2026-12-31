@@ -1,0 +1,127 @@
+{
+  "family": "Tokyo Night",
+  "upstream": {
+    "repository": "https://github.com/folke/tokyonight.nvim",
+    "license": "Apache-2.0",
+    "attribution": "Folke Lemaitre"
+  },
+  "variants": [
+    {
+      "id": "preset:tokyo-night/night",
+      "variant": "Night",
+      "isDark": true,
+      "tokens": {
+        "bg": "#1A1B26",
+        "base": "#16161E",
+        "surface": "#24283B",
+        "fg": "#C0CAF5",
+        "subtext": "#565F89",
+        "accent": "#7AA2F7",
+        "link": "#7DCFFF",
+        "border": "#3B4261"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    },
+    {
+      "id": "preset:tokyo-night/storm",
+      "variant": "Storm",
+      "isDark": true,
+      "tokens": {
+        "bg": "#24283B",
+        "base": "#1F2335",
+        "surface": "#292E42",
+        "fg": "#C0CAF5",
+        "subtext": "#565F89",
+        "accent": "#7AA2F7",
+        "link": "#7DCFFF",
+        "border": "#3B4261"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    },
+    {
+      "id": "preset:tokyo-night/moon",
+      "variant": "Moon",
+      "isDark": true,
+      "tokens": {
+        "bg": "#222436",
+        "base": "#1E2030",
+        "surface": "#2F334D",
+        "fg": "#C8D3F5",
+        "subtext": "#636DA6",
+        "accent": "#82AAFF",
+        "link": "#86E1FC",
+        "border": "#3B4261"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    },
+    {
+      "id": "preset:tokyo-night/day",
+      "variant": "Day",
+      "isDark": false,
+      "tokens": {
+        "bg": "#E1E2E7",
+        "base": "#E9E9EC",
+        "surface": "#D0D5E3",
+        "fg": "#3760BF",
+        "subtext": "#6172B0",
+        "accent": "#2E7DE9",
+        "link": "#007197",
+        "border": "#B4B5B9"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    }
+  ],
+  "widgetStyle": "modern"
+}

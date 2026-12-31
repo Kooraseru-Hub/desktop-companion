@@ -5,24 +5,11 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { matrix } = require("./hosts.cjs");
-
-test("Windows package contracts select the matching native runner and toolchain", () => {
-  const entries = matrix().filter(entry => entry.id.startsWith("windows-"));
-  assert.deepEqual(entries.map(entry => [entry.id, entry.runner, entry.target, entry.file]), [
-    ["windows-arm64", "windows-11-arm", "windows-aarch64", "windows-arm64.zip"],
-    ["windows-x64", "windows-2025", "windows-x86_64", "windows-x64.zip"],
-  ]);
-  for (const entry of entries) {
-    assert.match(entry.cache_key, /^[a-f0-9]{64}$/);
-    assert.ok(entry.cache_paths.includes("build/temp/cargo"));
-    assert.deepEqual(entry.build, ["lune", "run", "source/packaging/windows-ci"]);
-  }
-  assert.notEqual(entries[0].cache_key, entries[1].cache_key);
-});
+const { matrix } = require("./native-contract.cjs");
 
 test("Plasma is a native x64 package on Linux", () => {
-  const entry = matrix().find(host => host.id === "linux-x64");
+  const [entry] = matrix();
+  assert.deepEqual(matrix().map(host => host.id), ["linux-x64"]);
   assert.equal(entry.runner, "ubuntu-24.04");
   assert.equal(entry.target, "linux-x86_64");
   assert.equal(entry.file, "linux-x64.tar.gz");
@@ -30,16 +17,17 @@ test("Plasma is a native x64 package on Linux", () => {
   assert.deepEqual(entry.build, ["bash", "source/packaging/linux-ci.sh", "build"]);
 });
 
-test("a hostless consumer needs no Windows runner, and partial contracts fail", t => {
+test("a hostless consumer has an empty matrix, and partial contracts fail", t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "desktop-hosts-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   assert.deepEqual(matrix(root), []);
-  const directory = path.join(root, "source/hosts/windows-arm64");
+  const directory = path.join(root, "source/hosts/linux-demo");
   fs.mkdirSync(directory, { recursive: true });
+  fs.writeFileSync(path.join(directory, "ci.json"), "{}");
   assert.throws(() => matrix(root), /Incomplete host contract/);
 });
 
-test("a non-Windows host can declare its own commands without Rust or ZIP conventions", t => {
+test("a host can declare its own commands without Rust or ZIP conventions", t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "native-hosts-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const directory = path.join(root, "source/hosts/linux-demo");

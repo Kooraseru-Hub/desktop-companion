@@ -2,9 +2,9 @@
 
 use super::{AvatarCamera, Renderer, SharedWorldRenderer};
 use bevy::{
-    camera::RenderTarget,
+    camera::{RenderTarget, visibility::RenderLayers},
     prelude::{
-        Assets, Camera, Camera3d, ClearColorConfig, Color, Entity, Image, Msaa, On, Projection,
+        Assets, Camera, Camera3d, Children, Mesh3d, ClearColorConfig, Color, Entity, GlobalTransform, Image, Msaa, On, Projection,
         ResMut, Resource, Transform, With,
     },
     render::{
@@ -16,6 +16,7 @@ use image::RgbaImage;
 use std::time::{Duration, Instant};
 
 pub(super) const DEBUG_LAYER: usize = 1;
+const INTERACTIVE_LAYER: usize = 2;
 
 const WIDTH: u32 = 144;
 const HEIGHT: u32 = 168;
@@ -42,7 +43,7 @@ impl Renderer {
         update_hit_capture_world(self.app.world_mut(), enabled, now, (
             (width * scale).round() as u32,
             (HEIGHT as f32 * scale).round().max(1.0) as u32,
-        ));
+        ), RenderLayers::default());
     }
 
     pub(crate) fn take_hit_capture(&mut self) -> (Option<RgbaImage>, bool) {
@@ -52,14 +53,52 @@ impl Renderer {
 }
 
 impl SharedWorldRenderer {
-    pub(crate) fn update_hit_capture(&mut self, enabled: bool, now: Instant, invalidate: bool) {
+    pub(crate) fn hit_camera(&mut self) -> Option<(Camera, GlobalTransform)> {
+        let world = self.app.world_mut();
+        world.query_filtered::<(&Camera, &GlobalTransform), With<AvatarCamera>>()
+            .iter(world)
+            .next()
+            .map(|(camera, transform)| (camera.clone(), *transform))
+    }
+
+    pub(crate) fn set_actor_hit_capture(&mut self, root: Entity, interactive: bool) {
+        let world = self.app.world_mut();
+        let mut descendants = vec![root];
+        while let Some(entity) = descendants.pop() {
+            if let Some(children) = world.get::<Children>(entity) {
+                descendants.extend(children.iter());
+            }
+            if world.get::<Mesh3d>(entity).is_none() {
+                continue;
+            }
+            let layers = world.get::<RenderLayers>(entity).cloned().unwrap_or_default();
+            if layers.iter().any(|layer| layer == INTERACTIVE_LAYER) != interactive {
+                let layers = if interactive {
+                    layers.with(INTERACTIVE_LAYER)
+                } else {
+                    layers.without(INTERACTIVE_LAYER)
+                };
+                world.entity_mut(entity).insert(layers);
+            }
+        }
+    }
+
+
+    pub(crate) fn update_hit_capture(
+        &mut self,
+        enabled: bool,
+        now: Instant,
+        invalidate: bool,
+        extent: (u32, u32),
+    ) {
         if invalidate
             && let Some(mut capture) = self.app.world_mut().get_resource_mut::<HitCapture>()
         {
             capture.result = None;
             capture.geometry_revision = capture.geometry_revision.wrapping_add(1);
         }
-        update_hit_capture_world(self.app.world_mut(), enabled, now, (320, 180));
+        let mask_size = super::world_target_size(extent.0, extent.1, 320.0 / extent.0.max(extent.1).max(1) as f32);
+        update_hit_capture_world(self.app.world_mut(), enabled, now, mask_size, RenderLayers::layer(INTERACTIVE_LAYER));
     }
 
     pub(crate) fn hit_mask(&self) -> Option<&RgbaImage> {
@@ -75,6 +114,7 @@ fn update_hit_capture_world(
     enabled: bool,
     now: Instant,
     (mask_w, mask_h): (u32, u32),
+    layers: RenderLayers,
 ) {
         world.init_resource::<HitCapture>();
         world.resource_scope::<HitCapture, _>(|world, mut capture| {
@@ -152,6 +192,7 @@ fn update_hit_capture_world(
                                 bevy::core_pipeline::tonemapping::Tonemapping::None,
                                 bevy::core_pipeline::tonemapping::DebandDither::Disabled,
                                 Msaa::Off,
+                                layers,
                             ))
                             .id();
                         capture.camera = Some(camera);

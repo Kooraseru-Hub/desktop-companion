@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "steps": [
+    {
+      "type": "wait",
+      "op": "character.inspect",
+      "args": {"characterId": {"$ref": "target#/characterId"}},
+      "path": "/visible",
+      "comparison": "eq",
+      "expected": true,
+      "intervalMs": 100,
+      "timeoutMs": 10000
+    },
+    {
+      "type": "observe",
+      "events": ["rendererUpdate", "submitted", "presented"],
+      "capacity": 256,
+      "saveAs": "trace",
+      "steps": [
+        {
+          "type": "sample",
+          "op": "performance.inspect",
+          "args": {},
+          "count": 4,
+          "intervalMs": 100,
+          "saveAs": "samples"
+        },
+        {
+          "type": "let",
+          "name": "updates",
+          "value": {
+            "$op": "sub",
+            "args": [
+              {"$ref": "samples#/3/sample/rendererUpdate"},
+              {"$ref": "samples#/0/sample/rendererUpdate"}
+            ]
+          }
+        },
+        {"type": "assert", "actual": {"$ref": "updates#"}, "comparison": "gt", "expected": 0}
+      ]
+    },
+    {
+      "type": "invoke",
+      "op": "evidence.capture",
+      "args": {"source": "rendererOutput", "outputId": null, "afterSubmission": null},
+      "saveAs": "capture"
+    },
+    {
+      "type": "invoke",
+      "op": "artifact.read",
+      "args": {"artifactId": {"$ref": "capture#/artifact/id"}, "offset": 0, "maxBytes": 16},
+      "saveAs": "prefix"
+    },
+    {"type": "assert", "actual": {"$ref": "capture#/artifact/source"}, "comparison": "eq", "expected": "rendererOutput"}
+  ]
+}

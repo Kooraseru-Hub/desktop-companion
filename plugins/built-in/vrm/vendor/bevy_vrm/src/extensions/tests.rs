@@ -73,7 +73,7 @@ use crate::spring_bones::{
 };
 
 fn load_gltf(file: &str) -> gltf::Gltf {
-    let path = format!("{}/../../assets/{file}", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/../../content/{file}", env!("CARGO_MANIFEST_DIR"));
     let bytes = std::fs::read(path).expect("asset must be readable");
     gltf::Gltf::from_slice_without_validation(&bytes).expect("asset must be valid glTF")
 }

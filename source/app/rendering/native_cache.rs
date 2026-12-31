@@ -17,7 +17,7 @@ use serde_vrm::vrm1::vrmc_vrm::humanoid::HumanBoneName;
 use std::path::Path;
 use virtual_character_asset as vca;
 
-const MAGIC: &[u8; 8] = b"DCNC0005";
+const MAGIC: &[u8; 8] = b"DCNC0006";
 
 pub(super) struct CachedTexture {
     pub(super) width: u32,
@@ -79,6 +79,8 @@ pub(super) struct CachedModel {
     pub(super) skins: Vec<CachedSkin>,
     pub(super) meshes: Vec<CachedMesh>,
     pub(super) expressions: Vec<vca::Expression>,
+    pub(super) append_constraints: Vec<vca::AppendConstraint>,
+    pub(super) node_evaluation: Vec<Option<vca::BoneEvaluationMetadata>>,
 }
 
 pub(super) fn read_bounds(path: &Path) -> Result<(Vec3, Vec3)> {
@@ -294,6 +296,8 @@ pub(super) fn from_vca(model: &vca::Model) -> Result<CachedModel> {
         skins,
         meshes,
         expressions: model.expressions.clone(),
+        append_constraints: model.append_constraints.clone(),
+        node_evaluation: model.nodes.iter().map(|n| n.evaluation).collect(),
     })
 }
 
@@ -440,6 +444,14 @@ pub(super) fn write(path: &Path, model: &CachedModel) -> Result<()> {
     ensure!(expressions.len() <= 16 * 1024 * 1024, "Cached expressions exceed size limit");
     push_u32(&mut out, expressions.len() as u32);
     out.extend_from_slice(&expressions);
+    let constraints = serde_json::to_vec(&model.append_constraints)?;
+    ensure!(constraints.len() <= 4 * 1024 * 1024, "Cached append constraints exceed size limit");
+    push_u32(&mut out, constraints.len() as u32);
+    out.extend_from_slice(&constraints);
+    let eval_meta = serde_json::to_vec(&model.node_evaluation)?;
+    ensure!(eval_meta.len() <= 4 * 1024 * 1024, "Cached evaluation metadata exceeds size limit");
+    push_u32(&mut out, eval_meta.len() as u32);
+    out.extend_from_slice(&eval_meta);
 
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -676,6 +688,15 @@ pub(super) fn read(path: &Path) -> Result<CachedModel> {
             ensure!((binding.target as usize) < mesh.morph_weights.len() && binding.weight.is_finite(), "Invalid cached expression target");
         }
     }
+    let constraints_len = reader.u32()? as usize;
+    ensure!(constraints_len <= 4 * 1024 * 1024, "Cached append constraints exceed size limit");
+    let append_constraints: Vec<vca::AppendConstraint> = serde_json::from_slice(reader.take(constraints_len)?)?;
+    for c in &append_constraints {
+        ensure!((c.target as usize) < nodes.len() && (c.source as usize) < nodes.len() && c.ratio.is_finite(), "Invalid cached append constraint");
+    }
+    let eval_len = reader.u32()? as usize;
+    ensure!(eval_len <= 4 * 1024 * 1024, "Cached evaluation metadata exceeds size limit");
+    let node_evaluation: Vec<Option<vca::BoneEvaluationMetadata>> = serde_json::from_slice(reader.take(eval_len)?)?;
     ensure!(reader.pos == bytes.len(), "Trailing bytes in model cache");
     Ok(CachedModel {
         center,
@@ -687,6 +708,8 @@ pub(super) fn read(path: &Path) -> Result<CachedModel> {
         skins,
         meshes,
         expressions,
+        append_constraints,
+        node_evaluation,
     })
 }
 
@@ -797,6 +820,42 @@ pub(crate) fn spawn_cached_under(
         .collect();
     for (node, bone) in model.humanoid {
         world.entity_mut(entities[node as usize]).insert(bone);
+    }
+    if !model.append_constraints.is_empty() {
+        let compiled_items: Vec<crate::app::animation::CompiledAppendConstraint> = model
+            .append_constraints
+            .iter()
+            .filter_map(|c| {
+                let target_node = model.nodes.get(c.target as usize)?;
+                let source_node = model.nodes.get(c.source as usize)?;
+                let meta = model
+                    .node_evaluation
+                    .get(c.target as usize)
+                    .copied()
+                    .flatten();
+                Some(crate::app::animation::CompiledAppendConstraint {
+                    target: *entities.get(c.target as usize)?,
+                    source: *entities.get(c.source as usize)?,
+                    target_rest_pos: Vec3::from_array(target_node.translation),
+                    target_rest_rot: Quat::from_array(target_node.rotation),
+                    source_rest_pos: Vec3::from_array(source_node.translation),
+                    source_rest_rot: Quat::from_array(source_node.rotation),
+                    ratio: c.ratio,
+                    inherit_rotation: c.inherit_rotation,
+                    inherit_translation: c.inherit_translation,
+                    local: c.local,
+                    deform_layer: meta.map_or(0, |m| m.deform_layer),
+                    source_index: meta.map_or(c.target, |m| m.source_index),
+                    after_physics: meta.is_some_and(|m| m.after_physics),
+                })
+            })
+            .collect();
+        let schedule = crate::app::animation::CompiledAppendSchedule::compile(compiled_items);
+        if let Some(root_parent) = parent_root {
+            world.entity_mut(root_parent).insert(schedule);
+        } else {
+            world.spawn(schedule);
+        }
     }
     let skins: Vec<_> = model
         .skins
@@ -1018,6 +1077,8 @@ mod tests {
                 }],
             }],
             expressions: vec![vca::Expression { name: "あ".into(), morphs: vec![vca::MorphBinding { node: 0, target: 0, weight: 1.0 }] }],
+            append_constraints: vec![],
+            node_evaluation: vec![None],
         };
         write(&file, &sample).unwrap();
         assert_eq!(read_bounds(&file).unwrap(), (sample.center, sample.extent));

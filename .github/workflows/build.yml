@@ -36,7 +36,7 @@ jobs:
           if compgen -G 'source/hosts/*/ci.json' > /dev/null; then
             node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages >&2
           fi
-          hosts="$(node .github/components/quality/workflows/hosts.cjs)"
+          hosts="$(node .github/components/quality/workflows/native-contract.cjs)"
           has_hosts="$(jq 'length > 0' <<< "$hosts")"
           if [[ "$has_hosts" == false ]]; then
             hosts='[{"id":"hostless","runner":"ubuntu-latest","file":"","expected":[]}]'

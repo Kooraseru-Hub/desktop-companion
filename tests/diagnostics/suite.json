@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "checks": {
+    "window-following": {
+      "runtime": "bash",
+      "entry": "window-following-both.sh",
+      "timeoutSeconds": 180,
+      "optIn": true
+    },
+    "installed-live-client": {
+      "runtime": "bash",
+      "entry": "installed-live-client.sh",
+      "timeoutSeconds": 120,
+      "optIn": true
+    }
+  },
+  "benchmarks": {
+    "diagnostics-overhead": {
+      "runtime": "bash",
+      "entry": "renderer-benchmark.sh",
+      "timeoutSeconds": 1800,
+      "optIn": true
+    }
+  }
+}

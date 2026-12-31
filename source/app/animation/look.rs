@@ -96,7 +96,7 @@ pub(crate) fn update_scoped(
     let idle = playback.travel.is_none_or(|travel| travel.idle);
     let idle = idle || look.track_while_moving;
     look.ray = None;
-    let dt = (seconds - look.last).clamp(0.0, 0.1);
+    let dt = if playback.emote_hold { 0.0 } else { (seconds - look.last).clamp(0.0, 0.1) };
     look.last = seconds;
     look.idle_elapsed = if idle { look.idle_elapsed + dt } else { 0.0 };
     let target_weight =
@@ -113,7 +113,7 @@ pub(crate) fn update_scoped(
     let decay = (-omega * dt).exp();
     look.weight = (target_weight + (offset + change) * decay).clamp(0.0, 1.0);
     look.velocity = (look.velocity - omega * change) * decay;
-    if target_weight == 0.0 && look.weight < 0.001 {
+    if playback.dancing || (target_weight == 0.0 && look.weight < 0.001) {
         look.weight = 0.0;
         look.velocity = 0.0;
         look.head = Quat::IDENTITY;

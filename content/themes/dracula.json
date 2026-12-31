@@ -1,0 +1,40 @@
+{
+  "family": "Dracula",
+  "upstream": {
+    "repository": "https://github.com/dracula/dracula-theme",
+    "license": "MIT",
+    "attribution": "Dracula Theme"
+  },
+  "variants": [
+    {
+      "id": "preset:dracula/default",
+      "variant": "Dracula",
+      "isDark": true,
+      "tokens": {
+        "bg": "#282A36",
+        "base": "#21222C",
+        "surface": "#44475A",
+        "fg": "#F8F8F2",
+        "subtext": "#6272A4",
+        "accent": "#BD93F9",
+        "link": "#8BE9FD",
+        "border": "#44475A"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    }
+  ],
+  "widgetStyle": "modern"
+}

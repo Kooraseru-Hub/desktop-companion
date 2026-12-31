@@ -64,7 +64,7 @@ try{
  const releaseOnly=capabilities(["releases"],{releases:true});
  commit("Independent release-only consumer");
  const sha=git(fixture,["rev-parse","HEAD"]).trim();
- assert.deepEqual(JSON.parse(run(process.execPath,[".github/components/quality/workflows/hosts.cjs"])),[]);
+ assert.deepEqual(JSON.parse(run(process.execPath,[".github/components/quality/workflows/native-contract.cjs"])),[]);
  run(process.execPath,["dependencies/packages/core/dependencyLoader/index.ts","--only","luau.lute,tools.ciPackages"]);
  const lute=path.join(fixture,"dependencies/managed/bin/lute",process.platform==="win32"?"lute.exe":"lute");
  for(const p of ["distribution/packages/build","distribution/releases/build"]){

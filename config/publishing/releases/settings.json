@@ -3,7 +3,7 @@
     "on_existing": "skip",
     "source": "HEAD",
     "assets": [
-      "build/artifacts/application/windows-*.zip"
+      "build/artifacts/application/linux-x64.tar.gz"
     ],
     "format": "semver",
     "prerelease_identifier": "pre",

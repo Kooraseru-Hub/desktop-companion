@@ -14,8 +14,7 @@
       "enum": [
         "gcc",
         "clang",
-        "rust",
-        "mingw"
+        "rust"
       ]
     },
     {

@@ -43,6 +43,247 @@ use std::time::{Duration, Instant};
 pub(crate) const WIDTH: u32 = 480;
 pub(crate) const HEIGHT: u32 = 560;
 
+fn model_backends() -> wgpu::Backends {
+    if let Some(env_backends) = wgpu::Backends::from_env() {
+        return env_backends;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        wgpu::Backends::DX12 | wgpu::Backends::VULKAN
+    }
+    #[cfg(target_os = "linux")]
+    {
+        wgpu::Backends::VULKAN
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        wgpu::Backends::all()
+    }
+}
+
+fn backend_label(backend: wgpu::Backend) -> &'static str {
+    match backend {
+        wgpu::Backend::Vulkan => "vulkan",
+        wgpu::Backend::Dx12 => "dx12",
+        wgpu::Backend::Metal => "metal",
+        wgpu::Backend::Gl => "gl",
+        wgpu::Backend::BrowserWebGpu => "webgpu",
+        wgpu::Backend::Noop => "noop",
+    }
+}
+
+fn map_device_type(device_type: wgpu::DeviceType) -> crate::management::GraphicsDeviceType {
+    match device_type {
+        wgpu::DeviceType::DiscreteGpu => crate::management::GraphicsDeviceType::DiscreteGpu,
+        wgpu::DeviceType::IntegratedGpu => crate::management::GraphicsDeviceType::IntegratedGpu,
+        wgpu::DeviceType::VirtualGpu => crate::management::GraphicsDeviceType::VirtualGpu,
+        wgpu::DeviceType::Cpu => crate::management::GraphicsDeviceType::Cpu,
+        wgpu::DeviceType::Other => crate::management::GraphicsDeviceType::Other,
+    }
+}
+
+fn adapter_id_for(backend: &str, vendor: u32, device: u32, pci_bus_id: &str, ordinal: usize) -> String {
+    let bus = if pci_bus_id.is_empty() { "none" } else { pci_bus_id };
+    format!("{backend}:{vendor:04x}:{device:04x}:{bus}:{ordinal}")
+}
+
+fn check_model_adapter_support(adapter: &wgpu::Adapter) -> (bool, Option<String>) {
+    let limits = adapter.limits();
+    if limits.max_texture_dimension_2d < MAX_TARGET_DIMENSION {
+        return (
+            false,
+            Some(format!(
+                "Max 2D texture size {} is below required {}",
+                limits.max_texture_dimension_2d, MAX_TARGET_DIMENSION
+            )),
+        );
+    }
+    if limits.max_storage_buffers_per_shader_stage < 2 {
+        return (
+            false,
+            Some("Adapter lacks required storage buffer bindings for rendering".to_owned()),
+        );
+    }
+    (true, None)
+}
+
+fn create_model_wgpu_instance() -> wgpu::Instance {
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    desc.backends = model_backends();
+    wgpu::Instance::new(desc)
+}
+
+/// Enumerates all adapters visible to the model renderer backend with deterministic unique IDs.
+pub(crate) fn enumerate_graphics_adapters() -> Vec<crate::management::GraphicsAdapterInfo> {
+    let instance = create_model_wgpu_instance();
+    let backends = model_backends();
+    let adapters = bevy::tasks::block_on(instance.enumerate_adapters(backends));
+    let mut ordinals: BTreeMap<(String, u32, u32, String), usize> = BTreeMap::new();
+    let mut result = Vec::with_capacity(adapters.len());
+    for adapter in adapters {
+        let info = adapter.get_info();
+        let backend = backend_label(info.backend).to_owned();
+        let key = (backend.clone(), info.vendor, info.device, info.device_pci_bus_id.clone());
+        let ordinal = *ordinals.entry(key).and_modify(|n| *n += 1).or_insert(0);
+        let id = adapter_id_for(&backend, info.vendor, info.device, &info.device_pci_bus_id, ordinal);
+        let (supports_model_renderer, unusable_reason) = check_model_adapter_support(&adapter);
+        result.push(crate::management::GraphicsAdapterInfo {
+            id,
+            name: info.name,
+            vendor: info.vendor,
+            device: info.device,
+            pci_bus_id: info.device_pci_bus_id,
+            device_type: map_device_type(info.device_type),
+            backend,
+            driver: info.driver,
+            driver_info: info.driver_info,
+            supports_model_renderer,
+            unusable_reason,
+        });
+    }
+    result
+}
+
+fn request_safe_device_for_adapter(
+    adapter: &wgpu::Adapter,
+    label: &'static str,
+) -> std::result::Result<(wgpu::Device, wgpu::Queue), wgpu::RequestDeviceError> {
+    let info = adapter.get_info();
+    let mut features = adapter.features();
+    // Stay strictly compliant with `unsafe_code = "forbid"` by excluding experimental features.
+    features.remove(wgpu::Features::all_experimental_mask());
+    if info.device_type == wgpu::DeviceType::DiscreteGpu {
+        features.remove(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS);
+    }
+    let descriptor = wgpu::DeviceDescriptor {
+        label: Some(label),
+        required_features: features,
+        required_limits: adapter.limits(),
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        memory_hints: wgpu::MemoryHints::default(),
+        trace: wgpu::Trace::Off,
+    };
+    bevy::tasks::block_on(adapter.request_device(&descriptor))
+}
+
+/// Initializes Bevy 0.20's `RenderCreation::manual` targeting an exact adapter ID,
+/// falling back gracefully without panicking if the requested adapter is unavailable
+/// or fails device creation.
+pub(crate) fn initialize_manual_render_creation(
+    requested_id: Option<&str>,
+) -> Result<(bevy::render::settings::RenderCreation, crate::management::ActiveGraphicsStatus)> {
+    let requested = requested_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && !id.eq_ignore_ascii_case("auto"))
+        .map(str::to_owned);
+    let instance = create_model_wgpu_instance();
+    let backends = model_backends();
+    let adapters = bevy::tasks::block_on(instance.enumerate_adapters(backends));
+
+    let mut ordinals: BTreeMap<(String, u32, u32, String), usize> = BTreeMap::new();
+    let mut identified: Vec<(String, wgpu::AdapterInfo, wgpu::Adapter)> = Vec::with_capacity(adapters.len());
+    for adapter in adapters {
+        let info = adapter.get_info();
+        let backend = backend_label(info.backend).to_owned();
+        let key = (backend.clone(), info.vendor, info.device, info.device_pci_bus_id.clone());
+        let ordinal = *ordinals.entry(key).and_modify(|n| *n += 1).or_insert(0);
+        let id = adapter_id_for(&backend, info.vendor, info.device, &info.device_pci_bus_id, ordinal);
+        identified.push((id, info, adapter));
+    }
+
+    let mut fallback_reason: Option<String> = None;
+    let mut chosen: Option<(String, wgpu::AdapterInfo, wgpu::Adapter, wgpu::Device, wgpu::Queue)> = None;
+
+    if let Some(ref target_id) = requested {
+        if let Some((id, info, adapter)) = identified.iter().find(|(id, _, _)| id == target_id) {
+            let (supported, reason) = check_model_adapter_support(adapter);
+            if !supported {
+                fallback_reason = Some(format!(
+                    "Requested adapter '{target_id}' is incompatible: {}",
+                    reason.unwrap_or_else(|| "missing required capabilities".to_owned())
+                ));
+            } else {
+                match request_safe_device_for_adapter(adapter, "desktop-companion model renderer") {
+                    Ok((device, queue)) => {
+                        chosen = Some((id.clone(), info.clone(), adapter.clone(), device, queue));
+                    }
+                    Err(err) => {
+                        fallback_reason = Some(format!(
+                            "Requested adapter '{}' failed device creation: {err}",
+                            info.name
+                        ));
+                    }
+                }
+            }
+        } else {
+            fallback_reason = Some(format!(
+                "Requested adapter '{target_id}' is not currently available"
+            ));
+        }
+    }
+
+    if chosen.is_none() {
+        let default_adapter = bevy::tasks::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+        .context("No usable GPU adapter found for model rendering")?;
+        let default_info = default_adapter.get_info();
+        let default_id = identified
+            .iter()
+            .find(|(_, info, _)| {
+                info.backend == default_info.backend
+                    && info.vendor == default_info.vendor
+                    && info.device == default_info.device
+                    && info.device_pci_bus_id == default_info.device_pci_bus_id
+            })
+            .map(|(id, _, _)| id.clone())
+            .unwrap_or_else(|| {
+                adapter_id_for(
+                    backend_label(default_info.backend),
+                    default_info.vendor,
+                    default_info.device,
+                    &default_info.device_pci_bus_id,
+                    0,
+                )
+            });
+        let (device, queue) = request_safe_device_for_adapter(
+            &default_adapter,
+            "desktop-companion model renderer",
+        )
+        .context("Failed to create GPU device for model rendering")?;
+        chosen = Some((default_id, default_info, default_adapter, device, queue));
+    }
+
+    let (active_id, active_info, adapter, device, queue) = chosen.expect("chosen adapter");
+    let driver = if active_info.driver_info.is_empty() {
+        active_info.driver.clone()
+    } else if active_info.driver.is_empty() {
+        active_info.driver_info.clone()
+    } else {
+        format!("{} ({})", active_info.driver, active_info.driver_info)
+    };
+    let status = crate::management::ActiveGraphicsStatus {
+        requested_id: requested,
+        active_id: Some(active_id),
+        active_name: Some(active_info.name.clone()),
+        active_backend: Some(backend_label(active_info.backend).to_owned()),
+        active_driver: (!driver.is_empty()).then_some(driver),
+        fallback_reason,
+        verified: true,
+    };
+    let render_creation = bevy::render::settings::RenderCreation::manual(
+        bevy::render::renderer::RenderDevice::from(device),
+        bevy::render::renderer::RenderQueue::new(queue),
+        bevy::render::renderer::RenderAdapterInfo::new(active_info),
+        bevy::render::renderer::RenderAdapter::new(adapter),
+        bevy::render::renderer::RenderInstance::new(instance),
+    );
+    Ok((render_creation, status))
+}
+
 #[derive(Clone)]
 pub(crate) struct SharedGpu {
     device: bevy::render::renderer::RenderDevice,
@@ -293,11 +534,29 @@ mod manual_mapping_tests {
     }
 }
 
+#[cfg(test)]
+mod gpu_selection_tests {
+    use super::*;
+
+    #[test]
+    fn identical_gpus_get_distinct_deterministic_ids() {
+        let first = adapter_id_for("vulkan", 0x10de, 0x1f15, "0000:01:00.0", 0);
+        let second = adapter_id_for("vulkan", 0x10de, 0x1f15, "0000:02:00.0", 0);
+        let same_bus_second = adapter_id_for("vulkan", 0x10de, 0x1f15, "", 1);
+        let same_bus_first = adapter_id_for("vulkan", 0x10de, 0x1f15, "", 0);
+        assert_ne!(first, second);
+        assert_ne!(same_bus_first, same_bus_second);
+        assert_eq!(first, "vulkan:10de:1f15:0000:01:00.0:0");
+        assert_eq!(same_bus_second, "vulkan:10de:1f15:none:1");
+    }
+}
+
 /// Owns the Bevy scene, GPU target and bounded capture lifecycle for one prepared avatar.
 pub(crate) struct Renderer {
     pub(crate) app: App,
     pub(crate) animated: bool,
     pub(crate) vertical: f32,
+    pub(crate) gpu_status: crate::management::ActiveGraphicsStatus,
     camera_x: f32,
     #[cfg(target_os = "linux")]
     camera_window_offset: (f32, f32),
@@ -360,10 +619,11 @@ impl Renderer {
         reference: Option<crate::app::animation::mate::Reference>,
         lighting: crate::management::LightingTechnology,
     ) -> Result<Self> {
-        Self::with_lighting_and_gpu(model, clip, foot_ik, reference, lighting, None)
+        Self::with_lighting_and_gpu(model, clip, foot_ik, reference, lighting, None, None)
     }
 
-    /// Creates a renderer optionally reusing an existing GPU device/queue/instance.
+    /// Creates a renderer optionally reusing an existing GPU device/queue/instance
+    /// or selecting an exact adapter ID.
     pub(crate) fn with_lighting_and_gpu(
         model: Model,
         clip: Option<crate::app::animation::Clip>,
@@ -371,26 +631,38 @@ impl Renderer {
         reference: Option<crate::app::animation::mate::Reference>,
         lighting: crate::management::LightingTechnology,
         shared_gpu: Option<SharedGpu>,
+        model_gpu: Option<&str>,
     ) -> Result<Self> {
         let (vertical, floor_fraction) = framing_metrics(&model);
-        let render_creation = if let Some(shared) = shared_gpu {
-            bevy::render::settings::RenderCreation::manual(
-                shared.device,
-                shared.queue,
-                shared.adapter_info,
-                shared.adapter,
-                shared.instance,
+        let (render_creation, gpu_status) = if let Some(shared) = shared_gpu {
+            let info = &*shared.adapter_info;
+            let status = crate::management::ActiveGraphicsStatus {
+                requested_id: model_gpu.map(str::to_owned),
+                active_id: Some(adapter_id_for(
+                    backend_label(info.backend),
+                    info.vendor,
+                    info.device,
+                    &info.device_pci_bus_id,
+                    0,
+                )),
+                active_name: Some(info.name.clone()),
+                active_backend: Some(backend_label(info.backend).to_owned()),
+                active_driver: (!info.driver.is_empty()).then(|| info.driver.clone()),
+                fallback_reason: None,
+                verified: true,
+            };
+            (
+                bevy::render::settings::RenderCreation::manual(
+                    shared.device,
+                    shared.queue,
+                    shared.adapter_info,
+                    shared.adapter,
+                    shared.instance,
+                ),
+                status,
             )
         } else {
-            let gpu = bevy::render::settings::WgpuSettings::default();
-            #[cfg(target_os = "windows")]
-            let gpu = bevy::render::settings::WgpuSettings {
-                // Prefer the native Windows backend. Adreno's Vulkan storage-binding
-                // limit is too small for some VRM morph buffers. Keep explicit user overrides.
-                backends: Some(wgpu::Backends::from_env().unwrap_or(wgpu::Backends::DX12)),
-                ..gpu
-            };
-            gpu.into()
+            initialize_manual_render_creation(model_gpu)?
         };
         let mut app = App::new();
         app.insert_resource(ClearColor(Color::NONE))
@@ -603,6 +875,7 @@ impl Renderer {
             app,
             animated,
             vertical,
+            gpu_status,
             camera_x: 0.0,
             #[cfg(target_os = "linux")]
             camera_window_offset: (0.0, 0.0),
@@ -874,6 +1147,11 @@ impl Renderer {
             .map(|image| image.texture_view.clone())
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn diagnostics_target(&self) -> Option<Handle<Image>> {
+        self.app.world().resource::<Capture>().image.clone()
+    }
+
     /// Requests a new readback and discards the previous capture result.
     pub(crate) fn request_capture(&mut self) {
         let mut capture = self.app.world_mut().resource_mut::<Capture>();
@@ -882,12 +1160,21 @@ impl Renderer {
         capture.result = None;
     }
 
-    /// Enables bounded ongoing readbacks for native Windows presentation.
-    #[cfg(target_os = "windows")]
-    pub(crate) fn stream_frames(&mut self) {
-        let mut capture = self.app.world_mut().resource_mut::<Capture>();
-        capture.enabled = true;
-        capture.streaming = true;
+    #[cfg(target_os = "linux")]
+    pub(crate) fn set_desktop_fov(&mut self, degrees: Option<f32>) -> bool {
+        let fov = valid_fov(degrees).unwrap_or(35.0).to_radians();
+        let world = self.app.world_mut();
+        let mut changed = false;
+        let mut cameras = world.query_filtered::<&mut Projection, With<AvatarCamera>>();
+        for mut projection in cameras.iter_mut(world) {
+            if let Projection::Perspective(lens) = &mut *projection
+                && lens.fov != fov
+            {
+                lens.fov = fov;
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Resizes the GPU target and resets warmup before subsequent presentation.
@@ -1170,8 +1457,89 @@ pub(crate) fn framing_metrics(model: &Model) -> (f32, f32) {
     (vertical, floor_fraction)
 }
 
+fn emote_camera_pose(
+    sample: crate::app::emotes::VmdCameraSample,
+    scale: f32,
+) -> (bevy::prelude::Vec3, bevy::prelude::Quat) {
+    let rotation = bevy::prelude::Quat::from_xyzw(
+        sample.rotation[0],
+        sample.rotation[1],
+        sample.rotation[2],
+        sample.rotation[3],
+    )
+    .normalize();
+    let scale = scale.clamp(0.0, 4.0);
+    let position = if let (Some(target), Some(distance)) = (sample.target_m, sample.distance_m) {
+        let target = bevy::prelude::Vec3::new(target[0], target[1], target[2]);
+        target - rotation * bevy::prelude::Vec3::Z * (distance * scale)
+    } else {
+        let position = bevy::prelude::Vec3::new(
+            sample.position_m[0],
+            sample.position_m[1],
+            sample.position_m[2],
+        );
+        position + rotation * bevy::prelude::Vec3::Z * (position.length() * (scale - 1.0))
+    };
+    (position, rotation)
+}
+
 pub(crate) const WORLD_PIXELS_PER_UNIT: f32 = 250.0;
 pub(crate) const WORLD_CAMERA_Z: f32 = 40.0;
+
+/// Convert the requested multiplier to the existing logical render-frame scale.
+pub(crate) fn avatar_frame_scale(
+    mode: crate::management::ScaleMode,
+    multiplier: f32,
+    framed_height_m: f32,
+) -> f32 {
+    use crate::management::ScaleMode;
+    match mode {
+        ScaleMode::FitToHeight => multiplier,
+        ScaleMode::ModelScale if framed_height_m.is_finite() && framed_height_m > 0.0 => {
+            (multiplier * (framed_height_m * (WORLD_PIXELS_PER_UNIT / HEIGHT as f32)))
+                .clamp(1.0 / WIDTH as f32, 8192.0 / HEIGHT as f32)
+        }
+        ScaleMode::ModelScale => multiplier,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn character_scaling_uses_one_pixel_density_for_imported_model_dimensions() {
+    use crate::management::ScaleMode::{FitToHeight, ModelScale};
+
+    let projected_height = |mode, multiplier, model_height| {
+        let framed_height = model_height * 1.65;
+        let frame = avatar_frame_scale(mode, multiplier, framed_height);
+        HEIGHT as f32 * frame / framed_height * model_height
+    };
+    let fit_short = projected_height(FitToHeight, 1.0, 1.2);
+    let fit_tall = projected_height(FitToHeight, 1.0, 1.8);
+    assert!((fit_short - fit_tall).abs() < 0.001);
+    let model_short = projected_height(ModelScale, 1.5, 1.2);
+    let model_tall = projected_height(ModelScale, 1.5, 1.8);
+    assert!((model_short - 1.2 * 1.5 * WORLD_PIXELS_PER_UNIT).abs() < 0.001);
+    assert!((model_tall / model_short - 1.5).abs() < 0.001);
+    assert_eq!(avatar_frame_scale(ModelScale, 1.25, f32::NAN), 1.25);
+    assert!(avatar_frame_scale(ModelScale, 2.0, 1000.0) * HEIGHT as f32 <= 8192.0);
+}
+
+pub(crate) fn valid_fov(value: Option<f32>) -> Option<f32> {
+    value.filter(|degrees| degrees.is_finite()).map(|degrees| degrees.clamp(1.0, 179.0))
+}
+
+fn desktop_perspective(extent: (u32, u32)) -> PerspectiveProjection {
+    let world_h = extent.1.max(1) as f32 / WORLD_PIXELS_PER_UNIT;
+    let world_w = extent.0.max(1) as f32 / WORLD_PIXELS_PER_UNIT;
+    // Match orthographic pixel spacing at the desktop plane (Z = 0).
+    PerspectiveProjection {
+        fov: 2.0 * (world_h * 0.5 / WORLD_CAMERA_Z).atan(),
+        aspect_ratio: world_w / world_h,
+        near: 0.05,
+        far: 100.0,
+        ..Default::default()
+    }
+}
 
 #[derive(Component)]
 pub(crate) struct WorldActorRoot;
@@ -1205,6 +1573,7 @@ impl std::ops::DerefMut for ActorPlayback {
 pub(crate) struct WorldActorHandle {
     pub(crate) root: Entity,
     pub(crate) model_center: Vec3,
+    pub(crate) model_extent: Vec3,
     pub(crate) vertical: f32,
     pub(crate) floor_fraction: f32,
     pub(crate) native: bool,
@@ -1216,7 +1585,7 @@ struct WorldRenderTarget {
 }
 
 #[derive(Resource)]
-struct WorldDesktopExtent(u32, u32);
+struct WorldRenderExtent(u32, u32);
 
 #[cfg(target_os = "linux")]
 #[derive(Resource, Default)]
@@ -1236,6 +1605,7 @@ fn draw_attachment_anchor(trace: Res<AttachmentAnchorTrace>, mut gizmos: bevy::p
 /// One shared Bevy app and one orthographic camera for all desktop characters.
 pub(crate) struct SharedWorldRenderer {
     pub(crate) app: App,
+    pub(crate) gpu_status: crate::management::ActiveGraphicsStatus,
     #[cfg(target_os = "linux")]
     render_scale: f32,
 }
@@ -1248,19 +1618,19 @@ fn world_target_size(width: u32, height: u32, scale: f32) -> (u32, u32) {
 }
 
 impl SharedWorldRenderer {
-    pub(crate) fn new(output_size: (u32, u32), render_scale: f32) -> Result<Self> {
+    pub(crate) fn new(output_size: (u32, u32), render_scale: f32, model_gpu: Option<&str>) -> Result<Self> {
         let scale = render_scale.clamp(0.5, 1.5);
 
         let mut app = App::new();
-        let gpu = bevy::render::settings::WgpuSettings::default();
-        app.insert_resource(WorldDesktopExtent(output_size.0, output_size.1))
+        let (render_creation, gpu_status) = initialize_manual_render_creation(model_gpu)?;
+        app.insert_resource(WorldRenderExtent(output_size.0, output_size.1))
             .insert_resource(ClearColor(Color::NONE))
             .insert_resource(crate::app::animation::CalibrateArms)
             .insert_resource(ManualMappingWorkPending::default())
             .add_plugins(
                 DefaultPlugins
                     .set(bevy::render::RenderPlugin {
-                        render_creation: gpu.into(),
+                        render_creation,
                         ..default()
                     })
                     .set(AssetPlugin {
@@ -1299,7 +1669,7 @@ impl SharedWorldRenderer {
 
         app.add_systems(
             Startup,
-            move |mut commands: Commands, mut images: ResMut<Assets<Image>>, extent: bevy::prelude::Res<WorldDesktopExtent>| {
+            move |mut commands: Commands, mut images: ResMut<Assets<Image>>, extent: bevy::prelude::Res<WorldRenderExtent>| {
                 let layers = bevy::camera::visibility::RenderLayers::default();
                 #[cfg(target_os = "linux")]
                 let layers = layers.with(hit_mask::DEBUG_LAYER);
@@ -1322,15 +1692,7 @@ impl SharedWorldRenderer {
                         ..default()
                     },
                     RenderTarget::Image(target.into()),
-                    Projection::Orthographic(bevy::camera::OrthographicProjection {
-                        near: 0.05,
-                        far: 100.0,
-                        scaling_mode: bevy::camera::ScalingMode::Fixed {
-                            width: extent.0.max(1) as f32 / WORLD_PIXELS_PER_UNIT,
-                            height: extent.1.max(1) as f32 / WORLD_PIXELS_PER_UNIT,
-                        },
-                        ..bevy::camera::OrthographicProjection::default_3d()
-                    }),
+                    Projection::Perspective(desktop_perspective((extent.0, extent.1))),
                     Transform::from_translation(Vec3::new(0.0, 0.0, WORLD_CAMERA_Z))
                         .looking_at(Vec3::ZERO, Vec3::Y),
                     Tonemapping::None,
@@ -1366,6 +1728,7 @@ impl SharedWorldRenderer {
         }
         Ok(Self {
             app,
+            gpu_status,
             #[cfg(target_os = "linux")]
             render_scale: scale,
         })
@@ -1387,12 +1750,16 @@ impl SharedWorldRenderer {
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) fn set_desktop_extent(&mut self, width: u32, height: u32) {
-        use bevy::prelude::With;
+    pub(crate) fn set_render_extent(&mut self, width: u32, height: u32) {
         use bevy::render::render_resource::Extent3d;
 
         let world = self.app.world_mut();
-        world.insert_resource(WorldDesktopExtent(width, height));
+        if world.get_resource::<WorldRenderExtent>()
+            .is_some_and(|extent| (extent.0, extent.1) == (width, height))
+        {
+            return;
+        }
+        world.insert_resource(WorldRenderExtent(width, height));
         let image = world.get_resource::<WorldRenderTarget>().map(|target| target.image.clone());
         if let Some(handle) = image {
             let (width, height) = world_target_size(width, height, self.render_scale);
@@ -1404,15 +1771,139 @@ impl SharedWorldRenderer {
                 }
             }
         }
-        let mut cameras = world.query_filtered::<&mut Projection, With<AvatarCamera>>();
-        for mut projection in cameras.iter_mut(world) {
-            if let Projection::Orthographic(projection) = &mut *projection {
-                projection.scaling_mode = bevy::camera::ScalingMode::Fixed {
-                    width: width as f32 / WORLD_PIXELS_PER_UNIT,
-                    height: height as f32 / WORLD_PIXELS_PER_UNIT,
-                };
+    }
+
+    pub(crate) fn set_projection(&mut self, mode: crate::management::CameraProjection, extent: (u32, u32)) {
+        self.set_projection_with_fov(mode, extent, None);
+    }
+
+    fn set_projection_with_fov(&mut self, mode: crate::management::CameraProjection, extent: (u32, u32), degrees: Option<f32>) {
+        let world_h = extent.1.max(1) as f32 / WORLD_PIXELS_PER_UNIT;
+        let world_w = extent.0.max(1) as f32 / WORLD_PIXELS_PER_UNIT;
+        let mut cameras = self
+            .app
+            .world_mut()
+            .query_filtered::<&mut Projection, With<AvatarCamera>>();
+        for mut projection in cameras.iter_mut(self.app.world_mut()) {
+            match mode {
+                crate::management::CameraProjection::Orthographic => {
+                    if !matches!(&*projection, Projection::Orthographic(current)
+                        if current.far == 100.0
+                            && matches!(current.scaling_mode, bevy::camera::ScalingMode::Fixed { width, height }
+                                if width == world_w && height == world_h))
+                    {
+                        *projection = Projection::Orthographic(bevy::camera::OrthographicProjection {
+                            near: 0.05,
+                            far: 100.0,
+                            scaling_mode: bevy::camera::ScalingMode::Fixed {
+                                width: world_w,
+                                height: world_h,
+                            },
+                            ..bevy::camera::OrthographicProjection::default_3d()
+                        });
+                    }
+                }
+                crate::management::CameraProjection::Perspective => {
+                    let mut next = desktop_perspective(extent);
+                    if let Some(fov) = valid_fov(degrees) {
+                        next.fov = fov.to_radians();
+                    }
+                    if !matches!(&*projection, Projection::Perspective(current)
+                        if current.fov == next.fov
+                            && current.aspect_ratio == next.aspect_ratio
+                            && current.near == next.near
+                            && current.far == next.far)
+                    {
+                        *projection = Projection::Perspective(next);
+                    }
+                }
             }
         }
+    }
+
+    pub(crate) fn set_authored_emote_camera(
+        &mut self,
+        sample: crate::app::emotes::VmdCameraSample,
+        settings: crate::management::EmoteCameraSettings,
+        extent: (u32, u32),
+    ) {
+        let scale = settings.distance_scale
+            .filter(|value| value.is_finite())
+            .unwrap_or(1.0);
+        let (position, rotation) = emote_camera_pose(sample, scale);
+        let perspective = settings.projection.map_or_else(
+            || sample.perspective.unwrap_or(true),
+            |projection| projection == crate::management::CameraProjection::Perspective,
+        );
+        let base_fov = sample.effective_fov();
+        let half_height = if perspective {
+            let fov = settings.fov_deg
+                .filter(|value| value.is_finite())
+                .map_or(base_fov, |value| value.clamp(1.0, 179.0));
+            (fov.to_radians() * 0.5).tan()
+        } else {
+            let view_height = settings.view_height
+                .filter(|value| value.is_finite())
+                .map_or_else(|| sample.orthographic_view_height(), |value| value.clamp(0.1, 100.0));
+            view_height * 0.5
+        };
+        self.set_camera_pose(position, rotation, half_height, perspective, extent);
+    }
+
+    /// Applies an absolute pose from an active emote's VMD camera track.
+    pub(crate) fn set_camera_pose(
+        &mut self,
+        position: Vec3,
+        rotation: Quat,
+        half_height: f32,
+        perspective: bool,
+        extent: (u32, u32),
+    ) {
+        let aspect = extent.0.max(1) as f32 / extent.1.max(1) as f32;
+        let target_tf = Transform::from_translation(position).with_rotation(rotation.normalize());
+        let mut cameras = self
+            .app
+            .world_mut()
+            .query_filtered::<(&mut Transform, &mut Projection), With<AvatarCamera>>();
+        for (mut transform, mut projection) in cameras.iter_mut(self.app.world_mut()) {
+            *transform = target_tf;
+            *projection = if !perspective {
+                Projection::Orthographic(bevy::camera::OrthographicProjection {
+                    near: 0.05,
+                    far: 150.0,
+                    scaling_mode: bevy::camera::ScalingMode::Fixed {
+                        width: 2.0 * half_height * aspect,
+                        height: 2.0 * half_height,
+                    },
+                    ..bevy::camera::OrthographicProjection::default_3d()
+                })
+            } else {
+                Projection::Perspective(PerspectiveProjection {
+                    fov: 2.0 * half_height.atan(),
+                    aspect_ratio: aspect,
+                    near: 0.05,
+                    far: 150.0,
+                    ..Default::default()
+                })
+            };
+        }
+    }
+
+    pub(crate) fn reset_camera_pose(
+        &mut self,
+        mode: crate::management::CameraProjection,
+        extent: (u32, u32),
+        degrees: Option<f32>,
+    ) {
+        let world = self.app.world_mut();
+        let neutral = Transform::from_xyz(0.0, 0.0, WORLD_CAMERA_Z);
+        let mut cameras = world.query_filtered::<&mut Transform, With<AvatarCamera>>();
+        for mut transform in cameras.iter_mut(world) {
+            if *transform != neutral {
+                *transform = neutral;
+            }
+        }
+        self.set_projection_with_fov(mode, extent, degrees);
     }
 
     pub(crate) fn source_view(&self) -> Option<bevy::render::render_resource::TextureView> {
@@ -1423,6 +1914,11 @@ impl SharedWorldRenderer {
             .resource::<bevy::render::render_asset::RenderAssets<bevy::render::texture::GpuImage>>()
             .get(handle)
             .map(|image| image.texture_view.clone())
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn diagnostics_target(&self) -> Option<Handle<Image>> {
+        Some(self.app.world().get_resource::<WorldRenderTarget>()?.image.clone())
     }
 
     pub(crate) fn spawn_actor(
@@ -1497,6 +1993,7 @@ impl SharedWorldRenderer {
         Ok(WorldActorHandle {
             root,
             model_center: model.center,
+            model_extent: model.extent,
             vertical,
             floor_fraction,
             native,
@@ -1906,7 +2403,7 @@ mod facial_render_probe {
         use std::sync::Arc;
 
         let model_path = std::env::var("CODEX_VISUAL_MODEL").unwrap();
-        let mut renderer = SharedWorldRenderer::new((960, 600), 1.0).unwrap();
+        let mut renderer = SharedWorldRenderer::new((960, 600), 1.0, None).unwrap();
         let mut individual_period = 0.0;
         for shared in [false, true] {
             let model = native_model::inspect(std::path::Path::new(&model_path)).unwrap();
@@ -1997,7 +2494,7 @@ mod facial_render_probe {
         let mut individual_renderer;
         let mut shared_renderer;
         let (app, actor) = if shared {
-            shared_renderer = SharedWorldRenderer::new((1000, 600), 1.0).unwrap();
+            shared_renderer = SharedWorldRenderer::new((1000, 600), 1.0, None).unwrap();
             let actor = shared_renderer.spawn_actor(
                 model, None, false, crate::management::LightingTechnology::Auto, &BTreeMap::new(),
             ).unwrap();

@@ -1,12 +1,24 @@
 # Desktop Companion
 
-Desktop Companion renders an animated VRM character on KDE Plasma and Windows.
+Desktop Companion renders an animated VRM character on KDE Plasma.
 It uses the Kooraseru-Hub Template for CI, package staging, docs, and benchmark reports.
 
-## Frontend development
+## Qt management application
 
-Use the [frontend workbench](content/docs/repository/frontend-workbench.md) to edit the
-management interface in the browser or Storybook and try it inside Tauri.
+The Plasma applet, radial menu, and application launcher open
+`desktop-companion-management`. The application uses the session appearance by
+default. Set `DESKTOP_COMPANION_DATA` to use an isolated profile while testing.
+
+Use **Run Installer** in VS Code to build, stage, and open the graphical
+installer. The task runs `bash source/qt/stage-installer.sh`.
+To carry over appearance choices from a preview, use the installed app's
+`--import-appearance /path/to/appearance.ini` option.
+
+Liquid Glass requires the matching KWin effect and a working GPU backend.
+The installer build scripts enable it by default. Install your distribution's
+KWin SDK, Extra CMake Modules, and KDE Frameworks development packages. The first
+activation asks for permission to configure KWin. Use `DC_BUILD_KWIN_GLASS=OFF`
+to build an installer for System Appearance without building the Glass effect.
 
 ## KDE Plasma 6 on Wayland
 
@@ -22,7 +34,8 @@ build tools. Install the prerequisites you are missing. Node.js 24 should be on 
 The installer provisions the pinned Lune release through the workspace dependency loader.
 
 ```bash
-sudo pacman -S --needed base-devel cmake ninja pkgconf qt6-base qt6-declarative kconfig kpackage spectacle wayland libxkbcommon vulkan-icd-loader
+sudo pacman -S --needed base-devel cmake ninja pkgconf qt6-base qt6-declarative qt6-svg qt6-tools kconfig kpackage spectacle wayland libxkbcommon vulkan-icd-loader
+sudo pacman -S --needed kwin extra-cmake-modules kdecoration kcolorscheme kwindowsystem layer-shell-qt yaml-cpp
 rustup toolchain install 1.98.0 --profile minimal
 bash hosts/linux/runtime/plasma/install.sh
 ```
@@ -43,6 +56,8 @@ Extract `linux-x64.tar.gz` from the latest successful **application-linux-x64**
 CI artifact, then run this from the extracted directory.
 
 ```bash
+./desktop-companion-setup
+# Or install from the terminal
 bash install.sh --package .
 ```
 
@@ -52,46 +67,6 @@ ELF files, dependencies, resources, and preference persistence in Fedora.
 Interactive acceptance on Plasma covers tray controls, Spectacle selection
 and cancellation, click-through rendering, and roaming on the selected monitor.
 
-## Windows 11
+## Native packaging
 
-| Architecture | Package | CI runner |
-| --- | --- | --- |
-| ARM64 | `windows-arm64.zip` | `windows-11-arm` |
-| x64 | `windows-x64.zip` | `windows-2025`, or the managed Windows 11 x64 runner configured by `WINDOWS_11_X64_RUNNER` |
-
-GitHub's standard x64 runner uses Windows Server 2025. Set the repository
-variable `WINDOWS_11_X64_RUNNER` to an available GitHub-managed **Base Windows 11
-Desktop** x64 larger runner to exercise the x64 package on desktop Windows in CI.
-
-Extract the archive and run `bin/desktop-companion.exe`. Keep `bin` and `share`
-together so the executable can find the factory model and animations. The ZIP
-includes the matching Visual C++ runtime DLLs beside the executable. The tray
-menu opens the controls and provides **Exit**.
-
-CI verifies the archive's PE architecture and factory resource hashes, then runs
-the native Windows host probe from a separate working directory. Each test job
-uploads the renderer's HTML, SVG, and raw JSON. The report measures the elapsed
-time of the host-check process, including launch and teardown. Interactive
-rendering and tray behavior require a Windows desktop test.
-
-The native matrix discovers `source/hosts/<id>/ci.json` and its existing
-`host.toml` artifact contract. Host declarations select their GitHub-managed
-runner, preparation/build/test commands and optional cache and benchmark
-outputs. The shared Template native host contract uses the canonical
-`tools.ciPackages` dependency. Application-specific commands live in
-`source/packaging/`.
-
-Native CI runs formatting concurrently with one Cargo compilation lane per
-architecture. Tests, Clippy and distribution compilation share the release
-profile and target directory; Cargo schedules parallel compiler jobs internally.
-Cache keys isolate the native toolchain, runner image and dependency inputs.
-Each CI run retains Cargo timing HTML, per-operation measurements and cache
-transport timings alongside its compilation report. The Windows package-probe
-report records executable and ZIP sizes and measures process launch and
-teardown. Publication rehearsal requires successful native packages and
-verification for the configured hosts.
-
-See [Windows acceptance and profiling](source/packaging/WINDOWS-ACCEPTANCE.md)
-for the desktop test matrix, real rendering and process measurements, and
-compilation cache evidence. The automated package job also verifies factory
-model discovery and preference persistence from an isolated working directory.
+The native matrix discovers Linux package commands in `source/hosts/linux-x64/ci.json` and the archive path in its `host.toml`. The shared CI contract comes from `tools.ciPackages`. Application packaging lives in `source/packaging/`.

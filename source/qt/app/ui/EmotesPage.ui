@@ -1,0 +1,495 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>Emotes</class>
+ <widget class="QWidget" name="Emotes">
+  <property name="geometry"><rect><x>0</x><y>0</y><width>920</width><height>560</height></rect></property>
+  <property name="minimumSize"><size><width>640</width><height>440</height></size></property>
+  <property name="windowTitle"><string>Emotes</string></property>
+  <layout class="QVBoxLayout" name="rootLayout">
+   <item><widget class="QSplitter" name="mainSplitter">
+    <property name="orientation"><enum>Qt::Horizontal</enum></property>
+    <property name="childrenCollapsible"><bool>false</bool></property>
+    <widget class="QWidget" name="libraryPane">
+     <property name="minimumSize"><size><width>170</width><height>0</height></size></property>
+     <layout class="QVBoxLayout" name="libraryLayout">
+      <property name="leftMargin"><number>0</number></property>
+      <property name="topMargin"><number>0</number></property>
+      <property name="rightMargin"><number>0</number></property>
+      <property name="bottomMargin"><number>0</number></property>
+      <item><widget class="QLabel" name="libraryLabel"><property name="text"><string>Emotes</string></property></widget></item>
+      <item><widget class="QLineEdit" name="searchEdit">
+       <property name="placeholderText"><string>Search emotes…</string></property>
+       <property name="clearButtonEnabled"><bool>true</bool></property>
+      </widget></item>
+      <item><widget class="QListWidget" name="emoteList">
+       <property name="alternatingRowColors"><bool>true</bool></property>
+      </widget></item>
+      <item><layout class="QHBoxLayout" name="libraryActions">
+       <item><widget class="QToolButton" name="importButton"><property name="toolButtonStyle"><enum>Qt::ToolButtonTextBesideIcon</enum></property><property name="text"><string>Import…</string></property></widget></item>
+       <item><widget class="QToolButton" name="moreButton"><property name="toolButtonStyle"><enum>Qt::ToolButtonTextBesideIcon</enum></property><property name="text"><string>More…</string></property></widget></item>
+      </layout></item>
+     </layout>
+    </widget>
+    <widget class="QWidget" name="editorPane">
+     <property name="minimumSize"><size><width>380</width><height>0</height></size></property>
+     <layout class="QVBoxLayout" name="editorLayout">
+      <property name="leftMargin"><number>0</number></property>
+      <property name="topMargin"><number>0</number></property>
+      <property name="rightMargin"><number>0</number></property>
+      <property name="bottomMargin"><number>0</number></property>
+      <item><layout class="QHBoxLayout" name="nameLayout">
+       <item><widget class="QLabel" name="nameLabel"><property name="text"><string>Name:</string></property></widget></item>
+       <item><widget class="QLineEdit" name="nameEdit"><property name="placeholderText"><string>Emote name…</string></property></widget></item>
+      </layout></item>
+      <item><widget class="QWidget" name="missingAssetsBanner">
+       <layout class="QHBoxLayout" name="missingBannerLayout">
+        <property name="leftMargin"><number>6</number></property>
+        <property name="topMargin"><number>4</number></property>
+        <property name="rightMargin"><number>6</number></property>
+        <property name="bottomMargin"><number>4</number></property>
+        <item><widget class="QLabel" name="missingAssetsLabel"><property name="text"><string>Some motion, audio, or camera assets are missing.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+        <item><widget class="QPushButton" name="relinkBannerButton"><property name="text"><string>Relink…</string></property></widget></item>
+       </layout>
+      </widget></item>
+      <item><widget class="QTabWidget" name="editorTabs">
+       <property name="currentIndex"><number>0</number></property>
+       <widget class="QWidget" name="motionTab">
+        <attribute name="title"><string>Motion</string></attribute>
+        <layout class="QVBoxLayout" name="motionTabLayout">
+         <item><widget class="QScrollArea" name="motionScroll">
+          <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
+          <property name="widgetResizable"><bool>true</bool></property>
+          <widget class="QWidget" name="motionContents">
+        <layout class="QVBoxLayout" name="motionLayout">
+         <item><layout class="QFormLayout" name="motionForm">
+          <property name="fieldGrowthPolicy"><enum>QFormLayout::ExpandingFieldsGrow</enum></property>
+          <item row="0" column="0"><widget class="QLabel" name="modeLabel"><property name="text"><string>Motion mode:</string></property></widget></item>
+          <item row="0" column="1"><layout class="QHBoxLayout" name="modeRow">
+           <item><widget class="QComboBox" name="modeCombo">
+            <item><property name="text"><string>Shared motion</string></property></item>
+            <item><property name="text"><string>Individual motions</string></property></item>
+           </widget></item>
+           <item><widget class="QToolButton" name="helpMode"><property name="autoRaise"><bool>true</bool></property></widget></item>
+           <item><spacer name="modeSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>10</height></size></property></spacer></item>
+          </layout></item>
+          <item row="1" column="0"><widget class="QLabel" name="assetLabel"><property name="text"><string>Motion:</string></property></widget></item>
+          <item row="1" column="1"><layout class="QHBoxLayout" name="assetLayout">
+           <item><widget class="QLineEdit" name="assetEdit"><property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Fixed"><horstretch>1</horstretch><verstretch>0</verstretch></sizepolicy></property><property name="minimumSize"><size><width>80</width><height>0</height></size></property><property name="readOnly"><bool>true</bool></property><property name="placeholderText"><string>No motion selected</string></property></widget></item>
+           <item><widget class="QPushButton" name="browseMotion"><property name="text"><string>Browse…</string></property></widget></item>
+          </layout></item>
+          <item row="2" column="1"><widget class="QCheckBox" name="motionLoopCheck"><property name="text"><string>Repeat motion track</string></property></widget></item>
+         </layout></item>
+         <item><widget class="CollapsibleGroupBox" name="rootMotionSection">
+          <property name="title"><string>Root Motion</string></property>
+          <property name="alignment"><set>Qt::AlignHCenter</set></property>
+          <property name="collapsible"><bool>true</bool></property>
+          <widget class="QWidget" name="rootMotionBody">
+           <layout class="QVBoxLayout" name="rootMotionBodyLayout">
+            <property name="leftMargin"><number>0</number></property>
+            <property name="topMargin"><number>0</number></property>
+            <property name="rightMargin"><number>0</number></property>
+            <property name="bottomMargin"><number>0</number></property>
+            <item><layout class="QFormLayout" name="rootMotionForm">
+             <item row="0" column="0"><widget class="QLabel" name="rootPositionLabel"><property name="text"><string>Position:</string></property><property name="buddy"><cstring>axisCombo</cstring></property></widget></item>
+             <item row="0" column="1"><widget class="QComboBox" name="axisCombo">
+              <item><property name="text"><string>Original</string></property></item>
+              <item><property name="text"><string>Correct Discontinuities</string></property></item>
+              <item><property name="text"><string>In Place</string></property></item>
+             </widget></item>
+             <item row="1" column="0"><widget class="QLabel" name="rootRotationLabel"><property name="text"><string>Rotation:</string></property><property name="buddy"><cstring>rootRotationCombo</cstring></property></widget></item>
+             <item row="1" column="1"><widget class="QComboBox" name="rootRotationCombo">
+              <item><property name="text"><string>Original</string></property></item>
+              <item><property name="text"><string>Correct Discontinuities</string></property></item>
+              <item><property name="text"><string>Fixed Orientation</string></property></item>
+             </widget></item>
+            </layout></item>
+            <item><widget class="QCheckBox" name="detectCameraCuts"><property name="text"><string>Detect camera cuts</string></property></widget></item>
+            <item><widget class="QCheckBox" name="detectMotionCuts"><property name="text"><string>Detect motion discontinuities</string></property></widget></item>
+            <item><layout class="QHBoxLayout" name="rootReviewRow">
+             <item><widget class="QPushButton" name="reviewRootCuts"><property name="text"><string>Review cuts…</string></property></widget></item>
+             <item><widget class="QToolButton" name="helpRootMotion"><property name="autoRaise"><bool>true</bool></property></widget></item>
+             <item><spacer name="rootReviewSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint"><size><width>0</width><height>0</height></size></property></spacer></item>
+            </layout></item>
+            <item><widget class="CollapsibleGroupBox" name="rootAxisSection">
+             <property name="title"><string>Advanced</string></property>
+             <property name="collapsible"><bool>true</bool></property>
+             <property name="expanded"><bool>false</bool></property>
+             <widget class="QWidget" name="rootAxisBody">
+              <layout class="QHBoxLayout" name="rootAxisRow">
+               <property name="leftMargin"><number>0</number></property>
+               <property name="topMargin"><number>0</number></property>
+               <property name="rightMargin"><number>0</number></property>
+               <property name="bottomMargin"><number>0</number></property>
+               <item><widget class="QLabel" name="rootLockLabel"><property name="text"><string>Lock position:</string></property></widget></item>
+               <item><widget class="QCheckBox" name="lockXCheck"><property name="text"><string>X</string></property></widget></item>
+               <item><widget class="QCheckBox" name="lockYCheck"><property name="text"><string>Y</string></property></widget></item>
+               <item><widget class="QCheckBox" name="lockZCheck"><property name="text"><string>Z</string></property></widget></item>
+               <item><spacer name="rootLocksSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint"><size><width>0</width><height>0</height></size></property></spacer></item>
+              </layout>
+             </widget>
+            </widget></item>
+           </layout>
+          </widget>
+         </widget></item>
+         <item><spacer name="motionSpacer">
+          <property name="orientation"><enum>Qt::Vertical</enum></property>
+          <property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property>
+         </spacer></item>
+        </layout>
+          </widget>
+         </widget></item>
+        </layout>
+       </widget>
+       <widget class="QWidget" name="playbackTab">
+        <attribute name="title"><string>Playback</string></attribute>
+        <layout class="QVBoxLayout" name="playbackSettingsLayout">
+         <item><layout class="QFormLayout" name="playbackSettingsForm">
+          <item row="0" column="0"><widget class="QLabel" name="speedLabel"><property name="text"><string>Speed:</string></property></widget></item>
+          <item row="0" column="1"><widget class="QDoubleSpinBox" name="speedSpin">
+           <property name="minimum"><double>0.10</double></property>
+           <property name="maximum"><double>4.00</double></property>
+           <property name="singleStep"><double>0.05</double></property>
+           <property name="value"><double>1.00</double></property>
+           <property name="suffix"><string>×</string></property>
+          </widget></item>
+          <item row="1" column="0"><widget class="QLabel" name="durationSourceLabel"><property name="text"><string>Duration source:</string></property></widget></item>
+          <item row="1" column="1"><layout class="QHBoxLayout" name="durationSourceLayout">
+           <item><widget class="QComboBox" name="durationSourceCombo">
+            <item><property name="text"><string>Longest track</string></property></item>
+            <item><property name="text"><string>Motion</string></property></item>
+            <item><property name="text"><string>Audio</string></property></item>
+           </widget></item>
+           <item><widget class="QToolButton" name="helpDurationSource"><property name="autoRaise"><bool>true</bool></property></widget></item>
+          </layout></item>
+          <item row="2" column="0"><widget class="QLabel" name="endBehaviorLabel"><property name="text"><string>End behavior:</string></property></widget></item>
+          <item row="2" column="1"><layout class="QHBoxLayout" name="endBehaviorLayout">
+           <item><widget class="QComboBox" name="endBehaviorCombo">
+            <item><property name="text"><string>Return to idle</string></property></item>
+            <item><property name="text"><string>Hold final pose</string></property></item>
+           </widget></item>
+           <item><widget class="QToolButton" name="helpEndBehavior"><property name="autoRaise"><bool>true</bool></property></widget></item>
+          </layout></item>
+         </layout></item>
+         <item><spacer name="playbackSettingsSpacer">
+          <property name="orientation"><enum>Qt::Vertical</enum></property>
+          <property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property>
+         </spacer></item>
+        </layout>
+       </widget>
+       <widget class="QWidget" name="audioTab">
+        <attribute name="title"><string>Audio</string></attribute>
+        <layout class="QVBoxLayout" name="audioLayout">
+         <item><layout class="QFormLayout" name="audioForm">
+          <property name="fieldGrowthPolicy"><enum>QFormLayout::ExpandingFieldsGrow</enum></property>
+          <item row="0" column="0"><widget class="QLabel" name="audioLabel"><property name="text"><string>Paired audio:</string></property></widget></item>
+          <item row="0" column="1"><layout class="QHBoxLayout" name="audioFileLayout">
+           <item><widget class="QLineEdit" name="audioEdit"><property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Fixed"><horstretch>1</horstretch><verstretch>0</verstretch></sizepolicy></property><property name="minimumSize"><size><width>80</width><height>0</height></size></property><property name="readOnly"><bool>true</bool></property><property name="placeholderText"><string>No paired audio</string></property></widget></item>
+           <item><widget class="QPushButton" name="pairAudio"><property name="text"><string>Browse…</string></property></widget></item>
+           <item><widget class="QPushButton" name="clearAudio"><property name="text"><string>Clear</string></property></widget></item>
+          </layout></item>
+          <item row="1" column="0"><widget class="QLabel" name="offsetLabel"><property name="text"><string>Audio offset:</string></property></widget></item>
+          <item row="1" column="1"><layout class="QHBoxLayout" name="offsetRow">
+           <item><widget class="QSpinBox" name="audioOffset">
+            <property name="suffix"><string> ms</string></property>
+            <property name="minimum"><number>-60000</number></property>
+            <property name="maximum"><number>60000</number></property>
+            <property name="singleStep"><number>10</number></property>
+           </widget></item>
+           <item><widget class="QToolButton" name="helpAudioOffset"><property name="autoRaise"><bool>true</bool></property></widget></item>
+           <item><spacer name="offsetSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>10</height></size></property></spacer></item>
+          </layout></item>
+          <item row="2" column="0"><widget class="QLabel" name="emoteVolumeLabelTitle"><property name="text"><string>Emote volume:</string></property></widget></item>
+          <item row="2" column="1"><layout class="QHBoxLayout" name="emoteVolumeLayout">
+           <item><widget class="QSlider" name="emoteVolumeSlider">
+            <property name="orientation"><enum>Qt::Horizontal</enum></property>
+            <property name="maximum"><number>100</number></property>
+            <property name="value"><number>100</number></property>
+           </widget></item>
+           <item><widget class="QLabel" name="emoteVolumeLabel"><property name="text"><string>100%</string></property><property name="minimumSize"><size><width>40</width><height>0</height></size></property></widget></item>
+           <item><widget class="QToolButton" name="helpEmoteVolume"><property name="autoRaise"><bool>true</bool></property></widget></item>
+          </layout></item>
+          <item row="3" column="1"><widget class="QCheckBox" name="audioLoopCheck"><property name="text"><string>Repeat audio track</string></property></widget></item>
+         </layout></item>
+         <item><spacer name="audioSpacer">
+          <property name="orientation"><enum>Qt::Vertical</enum></property>
+          <property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property>
+         </spacer></item>
+        </layout>
+       </widget>
+       <widget class="QWidget" name="performersTab">
+        <attribute name="title"><string>Performers</string></attribute>
+        <layout class="QVBoxLayout" name="performersLayout">
+         <item><layout class="QGridLayout" name="performerControlsGrid">
+          <property name="horizontalSpacing"><number>10</number></property>
+          <property name="verticalSpacing"><number>6</number></property>
+          <item row="0" column="0"><widget class="QLabel" name="performerModeLabel"><property name="text"><string>Mode:</string></property></widget></item>
+          <item row="0" column="1"><widget class="QComboBox" name="performerModeCombo">
+           <property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Fixed"><horstretch>1</horstretch><verstretch>0</verstretch></sizepolicy></property>
+           <item><property name="text"><string>Automatic</string></property></item>
+           <item><property name="text"><string>Fixed slots</string></property></item>
+          </widget></item>
+          <item row="0" column="2"><widget class="QLabel" name="formationLabel"><property name="text"><string>Layout:</string></property></widget></item>
+          <item row="0" column="3"><widget class="QComboBox" name="formationCombo">
+           <property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Fixed"><horstretch>1</horstretch><verstretch>0</verstretch></sizepolicy></property>
+           <item><property name="text"><string>Default</string></property></item>
+           <item><property name="text"><string>Custom</string></property></item>
+           <item><property name="text"><string>Line</string></property></item>
+           <item><property name="text"><string>Wedge</string></property></item>
+           <item><property name="text"><string>Circle</string></property></item>
+           <item><property name="text"><string>Grid</string></property></item>
+          </widget></item>
+          <item row="0" column="4"><widget class="QCheckBox" name="previewLayoutCheck"><property name="text"><string>Preview</string></property></widget></item>
+          <item row="0" column="5"><widget class="QToolButton" name="helpPerformers"><property name="autoRaise"><bool>true</bool></property></widget></item>
+          <item row="1" column="0"><widget class="QLabel" name="spacingLabel"><property name="text"><string>Spacing:</string></property></widget></item>
+          <item row="1" column="1"><widget class="QDoubleSpinBox" name="spacingSpin">
+           <property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Fixed"><horstretch>1</horstretch><verstretch>0</verstretch></sizepolicy></property>
+           <property name="suffix"><string> m</string></property>
+           <property name="decimals"><number>2</number></property>
+           <property name="minimum"><double>0.00</double></property>
+           <property name="maximum"><double>10.00</double></property>
+           <property name="singleStep"><double>0.10</double></property>
+           <property name="value"><double>1.00</double></property>
+          </widget></item>
+          <item row="1" column="2"><widget class="QLabel" name="placementLabel"><property name="text"><string>Placement:</string></property></widget></item>
+          <item row="1" column="3"><widget class="QComboBox" name="placementCombo">
+           <property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Fixed"><horstretch>1</horstretch><verstretch>0</verstretch></sizepolicy></property>
+           <item><property name="text"><string>Automatic</string></property></item>
+           <item><property name="text"><string>Manual</string></property></item>
+          </widget></item>
+         </layout></item>
+         <item><widget class="QWidget" name="automaticPerformersPane">
+          <layout class="QVBoxLayout" name="autoPerformersLayout">
+           <property name="leftMargin"><number>0</number></property>
+           <property name="topMargin"><number>0</number></property>
+           <property name="rightMargin"><number>0</number></property>
+           <property name="bottomMargin"><number>0</number></property>
+           <item><layout class="QHBoxLayout" name="autoHeader">
+            <item><widget class="QLabel" name="charactersLabel"><property name="text"><string>Characters</string></property></widget></item>
+            <item><spacer name="autoSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
+            <item><widget class="QPushButton" name="selectAllButton"><property name="text"><string>All</string></property></widget></item>
+            <item><widget class="QPushButton" name="selectNoneButton"><property name="text"><string>None</string></property></widget></item>
+           </layout></item>
+           <item><widget class="QListWidget" name="charactersList">
+            <property name="alternatingRowColors"><bool>true</bool></property>
+           </widget></item>
+          </layout>
+         </widget></item>
+         <item><widget class="QWidget" name="fixedSlotsPane">
+          <layout class="QVBoxLayout" name="fixedSlotsLayout">
+           <property name="leftMargin"><number>0</number></property>
+           <property name="topMargin"><number>0</number></property>
+           <property name="rightMargin"><number>0</number></property>
+           <property name="bottomMargin"><number>0</number></property>
+           <item><widget class="QTableWidget" name="performersTable">
+            <property name="columnCount"><number>6</number></property>
+            <property name="selectionBehavior"><enum>QAbstractItemView::SelectRows</enum></property>
+            <property name="selectionMode"><enum>QAbstractItemView::SingleSelection</enum></property>
+            <property name="dragEnabled"><bool>true</bool></property>
+            <property name="acceptDrops"><bool>true</bool></property>
+            <property name="dropIndicatorShown"><bool>true</bool></property>
+            <property name="dragDropOverwriteMode"><bool>false</bool></property>
+            <property name="dragDropMode"><enum>QAbstractItemView::DragDrop</enum></property>
+            <property name="defaultDropAction"><enum>Qt::IgnoreAction</enum></property>
+            <attribute name="verticalHeaderVisible"><bool>false</bool></attribute>
+            <column><property name="text"><string>Slot</string></property></column>
+            <column><property name="text"><string>Character</string></property></column>
+            <column><property name="text"><string>Motion</string></property></column>
+            <column><property name="text"><string>Offset (ms)</string></property></column>
+            <column><property name="text"><string>Pos (X, Y, Z)</string></property></column>
+            <column><property name="text"><string>Yaw (°)</string></property></column>
+           </widget></item>
+           <item><layout class="QHBoxLayout" name="slotActions">
+            <item><widget class="QPushButton" name="addSlot"><property name="text"><string>+ Add slot</string></property></widget></item>
+            <item><widget class="QPushButton" name="removeSlot"><property name="text"><string>Remove</string></property></widget></item>
+            <item><spacer name="slotsSpacer">
+             <property name="orientation"><enum>Qt::Horizontal</enum></property>
+             <property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property>
+            </spacer></item>
+           </layout></item>
+          </layout>
+         </widget></item>
+        </layout>
+       </widget>
+       <widget class="QWidget" name="cameraTab">
+        <attribute name="title"><string>Camera</string></attribute>
+        <layout class="QVBoxLayout" name="cameraLayout">
+         <item><layout class="QHBoxLayout" name="cameraEnableRow">
+          <item><widget class="QCheckBox" name="cameraEnabledCheck"><property name="text"><string>Use emote camera</string></property></widget></item>
+          <item><widget class="QToolButton" name="helpCamera"><property name="autoRaise"><bool>true</bool></property></widget></item>
+          <item><spacer name="cameraEnableSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>10</height></size></property></spacer></item>
+          <item><widget class="QPushButton" name="resetCamera"><property name="text"><string>Reset</string></property></widget></item>
+         </layout></item>
+         <item><widget class="QScrollArea" name="cameraScroll">
+          <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
+          <property name="widgetResizable"><bool>true</bool></property>
+          <widget class="QWidget" name="cameraOptions">
+          <layout class="QVBoxLayout" name="cameraOptionsLayout">
+           <property name="leftMargin"><number>0</number></property>
+           <property name="topMargin"><number>0</number></property>
+           <property name="rightMargin"><number>0</number></property>
+           <property name="bottomMargin"><number>0</number></property>
+           <item><widget class="CollapsibleGroupBox" name="cameraLensSection">
+            <property name="title"><string>Lens</string></property>
+            <property name="alignment"><set>Qt::AlignHCenter</set></property>
+            <property name="collapsible"><bool>true</bool></property>
+            <widget class="QWidget" name="cameraLensBody">
+             <layout class="QFormLayout" name="cameraLensForm">
+              <property name="leftMargin"><number>0</number></property>
+              <property name="rightMargin"><number>0</number></property>
+              <property name="topMargin"><number>0</number></property>
+              <property name="bottomMargin"><number>0</number></property>
+              <item row="0" column="0"><widget class="QLabel" name="cameraFovLabel"><property name="text"><string>Field of view:</string></property></widget></item>
+              <item row="0" column="1"><layout class="QHBoxLayout" name="cameraFovRow">
+               <item><widget class="QDoubleSpinBox" name="cameraFovValue"><property name="minimum"><double>1.0</double></property><property name="maximum"><double>179.0</double></property><property name="singleStep"><double>1.0</double></property><property name="suffix"><string>°</string></property></widget></item>
+               <item><widget class="QLabel" name="cameraFovContext"/></item>
+               <item><spacer name="cameraLensSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint"><size><width>16</width><height>0</height></size></property></spacer></item>
+              </layout></item>
+             </layout>
+            </widget>
+           </widget></item>
+           <item><widget class="CollapsibleGroupBox" name="cameraSourceSection">
+            <property name="title"><string>Emote Camera Source</string></property>
+            <property name="alignment"><set>Qt::AlignHCenter</set></property>
+            <property name="collapsible"><bool>true</bool></property>
+            <widget class="QWidget" name="cameraSourceBody">
+              <layout class="QVBoxLayout" name="cameraSourceBodyLayout">
+               <property name="leftMargin"><number>0</number></property>
+               <property name="rightMargin"><number>0</number></property>
+               <property name="topMargin"><number>0</number></property>
+               <property name="bottomMargin"><number>0</number></property>
+               <item><layout class="QFormLayout" name="cameraForm">
+                <property name="fieldGrowthPolicy"><enum>QFormLayout::ExpandingFieldsGrow</enum></property>
+                <item row="0" column="0"><widget class="QLabel" name="cameraMotionLabel"><property name="text"><string>Camera motion:</string></property></widget></item>
+                <item row="0" column="1"><layout class="QHBoxLayout" name="cameraMotionRow">
+                 <item><widget class="QLineEdit" name="cameraMotionEdit"><property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Fixed"><horstretch>1</horstretch><verstretch>0</verstretch></sizepolicy></property><property name="minimumSize"><size><width>80</width><height>0</height></size></property><property name="readOnly"><bool>true</bool></property><property name="placeholderText"><string>No camera motion (.vmd)</string></property></widget></item>
+                 <item><widget class="QPushButton" name="browseCameraMotion"><property name="text"><string>Browse…</string></property></widget></item>
+                 <item><widget class="QPushButton" name="clearCameraMotion"><property name="text"><string>Clear</string></property></widget></item>
+                </layout></item>
+                <item row="1" column="0"><widget class="QLabel" name="cameraRigLabel"><property name="text"><string>Camera rig:</string></property></widget></item>
+                <item row="1" column="1"><layout class="QHBoxLayout" name="cameraRigRow">
+                 <item><widget class="QLineEdit" name="cameraRigEdit"><property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Fixed"><horstretch>1</horstretch><verstretch>0</verstretch></sizepolicy></property><property name="minimumSize"><size><width>80</width><height>0</height></size></property><property name="readOnly"><bool>true</bool></property><property name="placeholderText"><string>Optional camera rig (.pmx)</string></property></widget></item>
+                 <item><widget class="QPushButton" name="browseCameraRig"><property name="text"><string>Browse…</string></property></widget></item>
+                 <item><widget class="QPushButton" name="clearCameraRig"><property name="text"><string>Clear</string></property></widget></item>
+                </layout></item>
+                <item row="2" column="1" alignment="Qt::AlignLeft"><widget class="QPushButton" name="snapCameraFov"><property name="text"><string>Snap FOV to keyframe</string></property></widget></item>
+               </layout></item>
+              </layout>
+            </widget>
+           </widget></item>
+           <item><widget class="CollapsibleGroupBox" name="cameraPropertiesSection">
+            <property name="title"><string>Emote Camera Properties</string></property>
+            <property name="alignment"><set>Qt::AlignHCenter</set></property>
+            <property name="collapsible"><bool>true</bool></property>
+            <widget class="QWidget" name="cameraPropertiesBody">
+              <layout class="QVBoxLayout" name="cameraPropertiesBodyLayout">
+               <property name="leftMargin"><number>0</number></property>
+               <property name="rightMargin"><number>0</number></property>
+               <property name="topMargin"><number>0</number></property>
+               <property name="bottomMargin"><number>0</number></property>
+               <item><layout class="QFormLayout" name="cameraPropertiesForm">
+                <item row="0" column="0"><widget class="QLabel" name="cameraProjectionLabel"><property name="text"><string>Projection:</string></property></widget></item>
+                <item row="0" column="1"><widget class="QComboBox" name="cameraProjection"><item><property name="text"><string>Perspective</string></property></item><item><property name="text"><string>Orthographic</string></property></item></widget></item>
+                <item row="1" column="0"><widget class="QLabel" name="cameraDistanceLabel"><property name="text"><string>Distance:</string></property></widget></item>
+                <item row="1" column="1"><layout class="QHBoxLayout" name="cameraDistanceRow">
+                 <item><widget class="QLabel" name="cameraDistanceReadout"/></item>
+                 <item><widget class="QDoubleSpinBox" name="cameraDistanceValue"><property name="minimum"><double>0.0</double></property><property name="maximum"><double>4.0</double></property><property name="singleStep"><double>0.05</double></property><property name="suffix"><string>×</string></property></widget></item>
+                </layout></item>
+                <item row="2" column="0"><widget class="QLabel" name="cameraViewHeightLabel"><property name="text"><string>View height:</string></property></widget></item>
+                <item row="2" column="1"><layout class="QHBoxLayout" name="cameraViewHeightRow">
+                 <item><widget class="QDoubleSpinBox" name="cameraViewHeightValue"><property name="minimum"><double>0.1</double></property><property name="maximum"><double>100.0</double></property><property name="singleStep"><double>0.1</double></property><property name="suffix"><string> m</string></property></widget></item>
+                </layout></item>
+               </layout></item>
+              </layout>
+            </widget>
+           </widget></item>
+           <item><widget class="CollapsibleGroupBox" name="cameraFramingSection">
+            <property name="title"><string>Emote Camera Framing</string></property>
+            <property name="alignment"><set>Qt::AlignHCenter</set></property>
+            <property name="collapsible"><bool>true</bool></property>
+            <widget class="QWidget" name="cameraFramingBody">
+              <layout class="QVBoxLayout" name="cameraFramingBodyLayout">
+               <property name="leftMargin"><number>0</number></property>
+               <property name="rightMargin"><number>0</number></property>
+               <property name="topMargin"><number>0</number></property>
+               <property name="bottomMargin"><number>0</number></property>
+               <item><layout class="QFormLayout" name="cameraFramingForm">
+                <item row="0" column="0"><widget class="QLabel" name="cameraDisplayAspectLabel"><property name="text"><string>Display aspect:</string></property></widget></item>
+                <item row="0" column="1"><widget class="QLineEdit" name="cameraDisplayAspect"><property name="readOnly"><bool>true</bool></property></widget></item>
+                <item row="1" column="0"><widget class="QLabel" name="cameraFramingAspectLabel"><property name="text"><string>Framing aspect:</string></property><property name="buddy"><cstring>cameraFramingAspect</cstring></property></widget></item>
+                <item row="1" column="1"><widget class="QLineEdit" name="cameraFramingAspect"><property name="maxLength"><number>24</number></property><property name="placeholderText"><string>Width:height</string></property></widget></item>
+                <item row="2" column="0"><widget class="QLabel" name="cameraDimensionModeLabel"><property name="text"><string>Framing mode:</string></property></widget></item>
+                <item row="2" column="1"><layout class="QHBoxLayout" name="cameraFramingModeRow">
+                 <item><widget class="QRadioButton" name="cameraFit"><property name="text"><string>Fit</string></property><property name="checked"><bool>true</bool></property></widget></item>
+                 <item><widget class="QRadioButton" name="cameraStretch"><property name="text"><string>Stretch</string></property></widget></item>
+                 <item><widget class="QRadioButton" name="cameraCrop"><property name="text"><string>Crop</string></property></widget></item>
+                 <item><spacer name="cameraFramingSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint"><size><width>16</width><height>0</height></size></property></spacer></item>
+                </layout></item>
+               </layout></item>
+              </layout>
+            </widget>
+           </widget></item>
+           <item><spacer name="cameraSpacer">
+            <property name="orientation"><enum>Qt::Vertical</enum></property>
+            <property name="sizeHint"><size><width>0</width><height>0</height></size></property>
+           </spacer></item>
+          </layout>
+          </widget>
+         </widget></item>
+        </layout>
+       </widget>
+      </widget></item>
+     </layout>
+    </widget>
+   </widget></item>
+   <item><widget class="QGroupBox" name="playbackGroup">
+    <property name="sizePolicy"><sizepolicy hsizetype="Preferred" vsizetype="Maximum"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+    <property name="title"><string>Playback</string></property>
+    <layout class="QVBoxLayout" name="playbackLayout">
+     <property name="spacing"><number>4</number></property>
+     <property name="leftMargin"><number>8</number></property>
+     <property name="topMargin"><number>4</number></property>
+     <property name="rightMargin"><number>8</number></property>
+     <property name="bottomMargin"><number>6</number></property>
+     <item><layout class="QHBoxLayout" name="seekLayout">
+      <item><widget class="TimelineSlider" name="seekSlider"><property name="orientation"><enum>Qt::Horizontal</enum></property></widget></item>
+      <item><widget class="QLabel" name="timeLabel"><property name="text"><string>0:00 / 0:00</string></property></widget></item>
+     </layout></item>
+     <item><layout class="QHBoxLayout" name="transportLayout">
+      <item><widget class="QPushButton" name="playButton"><property name="text"><string>Play</string></property></widget></item>
+      <item><widget class="QPushButton" name="stopButton"><property name="text"><string>Stop</string></property></widget></item>
+      <item><widget class="QCheckBox" name="loopCheck"><property name="text"><string>Loop emote</string></property></widget></item>
+      <item><widget class="QToolButton" name="helpLoop"><property name="autoRaise"><bool>true</bool></property></widget></item>
+      <item><widget class="QPushButton" name="muteButton"><property name="flat"><bool>true</bool></property><property name="maximumSize"><size><width>28</width><height>28</height></size></property></widget></item>
+      <item><widget class="QLabel" name="volumeLabel"><property name="text"><string>Volume:</string></property></widget></item>
+      <item><widget class="QSlider" name="volumeSlider">
+       <property name="maximumSize"><size><width>120</width><height>16777215</height></size></property>
+       <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       <property name="maximum"><number>100</number></property>
+       <property name="value"><number>80</number></property>
+      </widget></item>
+      <item><spacer name="transportSpacer">
+       <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       <property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property>
+      </spacer></item>
+     </layout></item>
+    </layout>
+   </widget></item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>CollapsibleGroupBox</class>
+   <extends>QGroupBox</extends>
+   <header>CollapsibleGroupBox.h</header>
+   <addpagemethod>setContentWidget</addpagemethod>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>TimelineSlider</class>
+   <extends>QSlider</extends>
+   <header>TimelineSlider.h</header>
+  </customwidget>
+ </customwidgets>
+ <resources/>
+ <connections/>
+</ui>

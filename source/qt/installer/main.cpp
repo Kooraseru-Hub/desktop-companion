@@ -20,8 +20,8 @@ int main(int argc, char *argv[])
     QString payloadDir = QProcessEnvironment::systemEnvironment().value(QStringLiteral("DESKTOP_COMPANION_PAYLOAD"));
     if (payloadDir.isEmpty()) {
         const QString siblingPayload = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("payload"));
-        if (QFileInfo::exists(siblingPayload + QStringLiteral("/bin/desktop-companion")))
-            payloadDir = siblingPayload;
+        payloadDir = QFileInfo::exists(siblingPayload + QStringLiteral("/bin/desktop-companion"))
+            ? siblingPayload : QCoreApplication::applicationDirPath();
     }
     if (payloadDir.isEmpty() || !QFileInfo::exists(payloadDir + QStringLiteral("/bin/desktop-companion")))
         previewMode = true;

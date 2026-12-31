@@ -391,7 +391,13 @@ fn vca_rig_snapshot(model: &vca::Model) -> RigSnapshot {
             spring_default: spring_default.remove(&index),
         }
     }).collect();
-    RigSnapshot { nodes, mapping_targets: Vec::new() }
+    RigSnapshot {
+        nodes,
+        mapping_targets: Vec::new(),
+        automatic_springs: Vec::new(),
+        append_constraints_count: model.append_constraints.len(),
+        cycle_diagnostics: 0,
+    }
 }
 
 fn gltf_rig_snapshot(path: &Path) -> Result<RigSnapshot> {
@@ -495,7 +501,13 @@ fn gltf_rig_snapshot(path: &Path) -> Result<RigSnapshot> {
             spring_default: spring_default.remove(&index),
         }
     }).collect();
-    Ok(RigSnapshot { nodes, mapping_targets: Vec::new() })
+    Ok(RigSnapshot {
+        nodes,
+        mapping_targets: Vec::new(),
+        automatic_springs: Vec::new(),
+        append_constraints_count: 0,
+        cycle_diagnostics: 0,
+    })
 }
 
 fn camel_to_pascal(serialized: &str) -> String {

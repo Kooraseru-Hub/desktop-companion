@@ -1,4 +1,5 @@
 #include "RadialWidget.h"
+#include "AppDataLocation.h"
 #include "RuntimeBridge.h"
 
 #include <QApplication>
@@ -29,6 +30,7 @@ int main(int argc, char *argv[])
     const QPoint anchor(parser.value(xOpt).toInt(), parser.value(yOpt).toInt());
     const bool followStdin = parser.isSet(followOpt);
 
+    initializeCompanionData();
     RuntimeBridge bridge;
     RadialWidget widget(&bridge, targetId, hasAnchor, anchor, followStdin);
     widget.show();

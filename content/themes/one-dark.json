@@ -1,0 +1,40 @@
+{
+  "family": "One Dark",
+  "upstream": {
+    "repository": "https://github.com/atom/one-dark-ui",
+    "license": "MIT",
+    "attribution": "Atom"
+  },
+  "variants": [
+    {
+      "id": "preset:one-dark/default",
+      "variant": "One Dark",
+      "isDark": true,
+      "tokens": {
+        "bg": "#282C34",
+        "base": "#21252B",
+        "surface": "#323842",
+        "fg": "#ABB2BF",
+        "subtext": "#5C6370",
+        "accent": "#61AFEF",
+        "link": "#56B6C2",
+        "border": "#3E4451"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    }
+  ],
+  "widgetStyle": "modern"
+}

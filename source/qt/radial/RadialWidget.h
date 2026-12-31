@@ -5,7 +5,7 @@
 #include <QCheckBox>
 #include <QLabel>
 #include <QProcess>
-#include <QPushButton>
+#include <QToolButton>
 #include <QSocketNotifier>
 #include <QVariantAnimation>
 #include <QWidget>
@@ -48,6 +48,8 @@ private:
     void setRadialOpen(bool open);
     void setSubmenu(const QString &submenu);
     void rebuildItems();
+    QVariantMap targetCharacter() const;
+    QString managementExecutable() const;
     std::vector<SectorItem> currentPageItems() const;
     int totalPages() const;
     int hitTestSector(const QPointF &pos) const;
@@ -57,6 +59,7 @@ private:
     RuntimeBridge *m_bridge = nullptr;
     QString m_targetCharacterId;
     bool m_overlayMode = false;
+    bool m_closeAfterRequest = false;
     QProcess m_vrmProcess;
 
     bool m_radialOpen = true;
@@ -81,12 +84,12 @@ private:
     bool m_vrmLaunchAttempted = false;
 
     // Q / E side buttons + compact native control bar
-    QPushButton *m_leftSideBtn = nullptr;
-    QPushButton *m_rightSideBtn = nullptr;
+    QToolButton *m_leftSideBtn = nullptr;
+    QToolButton *m_rightSideBtn = nullptr;
     QWidget *m_hudBar = nullptr;
     QLabel *m_statusLabel = nullptr;
-    QPushButton *m_prevPageBtn = nullptr;
+    QToolButton *m_prevPageBtn = nullptr;
     QLabel *m_pageLabel = nullptr;
-    QPushButton *m_nextPageBtn = nullptr;
+    QToolButton *m_nextPageBtn = nullptr;
     QCheckBox *m_maskCheck = nullptr;
 };

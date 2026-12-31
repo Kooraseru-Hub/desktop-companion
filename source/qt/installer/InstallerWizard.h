@@ -1,10 +1,10 @@
 #pragma once
 
 #include <QCheckBox>
-#include <QComboBox>
+#include <QFormLayout>
 #include <QLabel>
 #include <QLineEdit>
-#include <QPlainTextEdit>
+#include <QListWidget>
 #include <QProgressBar>
 #include <QRadioButton>
 #include <QTimer>
@@ -16,14 +16,13 @@ class InstallerWizard : public QWizard {
 
 public:
     enum PageId {
-        Page_Home = 0,
+        Page_Welcome = 0,
+        Page_Home,
         Page_Scope,
         Page_InstallPath,
         Page_StoragePaths,
-        Page_Graphics,
         Page_Integration,
         Page_Summary,
-        Page_MeowAgreement,
         Page_Progress,
         Page_Complete
     };
@@ -46,7 +45,6 @@ public:
     int nextId() const override;
 
 private:
-    QComboBox *m_languageCombo = nullptr;
     QRadioButton *m_customRadio = nullptr;
     QRadioButton *m_expressRadio = nullptr;
     QRadioButton *m_repairRadio = nullptr;
@@ -108,19 +106,6 @@ private:
     QCheckBox *m_cacheInsideStorage = nullptr;
 };
 
-class GraphicsPage : public QWizardPage {
-    Q_OBJECT
-
-public:
-    explicit GraphicsPage(QWidget *parent = nullptr);
-    int nextId() const override;
-
-private:
-    QCheckBox *m_hwAccelCheck = nullptr;
-    QCheckBox *m_vulkanCheck = nullptr;
-    QCheckBox *m_precompileCheck = nullptr;
-};
-
 class IntegrationPage : public QWizardPage {
     Q_OBJECT
 
@@ -129,8 +114,6 @@ public:
     int nextId() const override;
 
 private:
-    QCheckBox *m_optSamples = nullptr;
-    QCheckBox *m_optTray = nullptr;
     QCheckBox *m_optDesktopEntry = nullptr;
     QCheckBox *m_optAutostart = nullptr;
 };
@@ -144,21 +127,7 @@ public:
     int nextId() const override;
 
 private:
-    QPlainTextEdit *m_summaryView = nullptr;
-};
-
-class MeowAgreementPage : public QWizardPage {
-    Q_OBJECT
-
-public:
-    explicit MeowAgreementPage(QWidget *parent = nullptr);
-    bool isComplete() const override;
-    int nextId() const override;
-
-private:
-    QRadioButton *m_meowRadio = nullptr;
-    QRadioButton *m_hissRadio = nullptr;
-    QLabel *m_statusLabel = nullptr;
+    QFormLayout *m_settings = nullptr;
 };
 
 class ProgressPage : public QWizardPage {
@@ -175,8 +144,10 @@ private slots:
 
 private:
     QLabel *m_statusLabel = nullptr;
+    void addActivity(const QString &text, bool failed = false);
+
     QProgressBar *m_progressBar = nullptr;
-    QPlainTextEdit *m_logView = nullptr;
+    QListWidget *m_logView = nullptr;
     QTimer m_timer;
     int m_step = 0;
     bool m_finished = false;
@@ -191,5 +162,6 @@ public:
 
 private:
     QLabel *m_summaryLabel = nullptr;
+    QFormLayout *m_paths = nullptr;
     QCheckBox *m_launchCheck = nullptr;
 };

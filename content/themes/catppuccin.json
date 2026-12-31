@@ -1,0 +1,127 @@
+{
+  "family": "Catppuccin",
+  "upstream": {
+    "repository": "https://github.com/catppuccin/palette",
+    "license": "MIT",
+    "attribution": "Catppuccin"
+  },
+  "variants": [
+    {
+      "id": "preset:catppuccin/latte",
+      "variant": "Latte",
+      "isDark": false,
+      "tokens": {
+        "bg": "#EFF1F5",
+        "base": "#FFFFFF",
+        "surface": "#CCD0DA",
+        "fg": "#4C4F69",
+        "subtext": "#6C6F85",
+        "accent": "#8839EF",
+        "link": "#1E66F5",
+        "border": "#BCC0CC"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    },
+    {
+      "id": "preset:catppuccin/frappe",
+      "variant": "Frappé",
+      "isDark": true,
+      "tokens": {
+        "bg": "#303446",
+        "base": "#232634",
+        "surface": "#414559",
+        "fg": "#C6D0F5",
+        "subtext": "#A5ADCE",
+        "accent": "#CA9EE6",
+        "link": "#8CAAEE",
+        "border": "#51576D"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    },
+    {
+      "id": "preset:catppuccin/macchiato",
+      "variant": "Macchiato",
+      "isDark": true,
+      "tokens": {
+        "bg": "#24273A",
+        "base": "#181926",
+        "surface": "#363A4F",
+        "fg": "#CAD3F5",
+        "subtext": "#A5ADCB",
+        "accent": "#C6A0F6",
+        "link": "#8AADF4",
+        "border": "#494D64"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    },
+    {
+      "id": "preset:catppuccin/mocha",
+      "variant": "Mocha",
+      "isDark": true,
+      "tokens": {
+        "bg": "#1E1E2E",
+        "base": "#11111B",
+        "surface": "#313244",
+        "fg": "#CDD6F4",
+        "subtext": "#A6ADC8",
+        "accent": "#CBA6F7",
+        "link": "#89B4FA",
+        "border": "#45475A"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    }
+  ],
+  "widgetStyle": "modern"
+}

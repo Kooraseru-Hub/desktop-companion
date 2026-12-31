@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use virtual_character_asset as vca;
 
-const MODEL_CACHE_VERSION: &str = "dcnc-v6";
+const MODEL_CACHE_VERSION: &str = "dcnc-v8";
 
 #[derive(Component, Clone)]
 pub(super) struct NativeMaterialSpec {
@@ -280,6 +280,7 @@ mod tests {
                     skin: None,
                     first_person: None,
                     morph_weights: None,
+                    evaluation: None,
                 },
                 vca::Node {
                     name: Some("Model".into()),
@@ -291,6 +292,7 @@ mod tests {
                     skin: Some(0),
                     first_person: None,
                     morph_weights: None,
+                    evaluation: None,
                 },
             ],
             meshes: vec![vca::Mesh {
@@ -320,6 +322,7 @@ mod tests {
             humanoid: vec![],
             expressions: vec![],
             spring_chains: vec![],
+            append_constraints: vec![],
         };
         let cached = crate::app::rendering::native_cache::from_vca(&model).unwrap();
         crate::app::rendering::native_cache::spawn_cached(

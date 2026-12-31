@@ -1,9 +1,11 @@
 //! App-wide setup and provider-backed character configuration, independent of native windows.
 
-use super::{content::providers, preferences::Store};
+use super::{content::providers, emotes, preferences::Store};
 use crate::management::{
     BUNDLED_IDLE, BUNDLED_WALK, Character, CharacterSettings, DanceCommand, DancePlayback,
-    DragHitArea, Language, Overrides, Playlist, Request, SharedSettings, Snapshot, TaskbarPlacement, WanderArea,
+    DragHitArea, EmoteDefinition, EmoteLibrary, EmoteLibraryCommand, EndBehavior, Language,
+    Overrides, Playlist, Request, RootMotionSettings, SharedSettings, Snapshot, TaskbarPlacement,
+    WanderArea,
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -11,7 +13,23 @@ use std::{io::Read, path::Path};
 
 const STATE: &str = "management.configuration";
 pub(crate) const RENDERER_STATUS: &str = "management.renderer_status";
+pub(crate) const MODEL_GPU_STATUS: &str = "management.model_gpu_status";
 pub(crate) const FOOT_PLANT_STATUS: &str = "management.foot_plant_status";
+
+pub(crate) fn configured_model_gpu(store: &Store) -> Option<String> {
+    configuration(store)
+        .ok()
+        .and_then(|cfg| cfg.model_gpu)
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
+}
+
+pub(crate) fn record_model_gpu_status(
+    store: &Store,
+    status: &crate::management::ActiveGraphicsStatus,
+) {
+    let _ = store.set(MODEL_GPU_STATUS, status);
+}
 pub(crate) const OVERLAY_PAUSED: &str = "management.overlay_paused";
 pub(crate) const DANCE_PLAYBACK: &str = "management.dance_playback";
 
@@ -21,121 +39,856 @@ fn now_unix_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
+fn character_is_sitting(store: &Store, id: &str) -> bool {
+    store
+        .get::<Configuration>(STATE)
+        .ok()
+        .flatten()
+        .is_some_and(|mut state| {
+            state.resolve();
+            state
+                .companions
+                .iter()
+                .any(|character| character.id == id && character.taskbar_placement.is_some())
+        })
+}
+
+fn reconcile_dance_with_sitting(
+    state: &Configuration,
+    current: &mut Option<DancePlayback>,
+) -> bool {
+    let Some(dance) = current else {
+        return false;
+    };
+    let can_dance = |id: &str| {
+        state
+            .companions
+            .iter()
+            .any(|c| c.id == id && c.enabled && c.taskbar_placement.is_none())
+    };
+    let mut changed = false;
+    let before = dance.assignments.len();
+    dance.assignments.retain(|id, _| can_dance(id));
+    if dance.assignments.len() != before {
+        changed = true;
+    }
+    if !can_dance(&dance.character_id) {
+        if let Some((next_id, next_clip)) = dance.assignments.iter().next() {
+            dance.character_id = next_id.clone();
+            dance.clip = next_clip.clone();
+            dance.has_audio = super::content::motions::audio_path(Path::new(&dance.clip)).is_some();
+            changed = true;
+        } else {
+            *current = None;
+            return true;
+        }
+    }
+    changed
+}
+
+pub(crate) fn character_z_depth(store: &Store, id: &str) -> f32 {
+    store
+        .get::<f32>(&character_key("character.z_depth", id))
+        .ok()
+        .flatten()
+        .unwrap_or(0.0)
+        .clamp(-10.0, 10.0)
+}
+
+pub(crate) fn set_character_z_depth(store: &mut Store, id: &str, z_depth: f32) -> Result<()> {
+    let z_depth = z_depth.clamp(-10.0, 10.0);
+    store.set(&character_key("character.z_depth", id), &z_depth)?;
+    store.update::<Configuration>(STATE, |state| {
+        if let Some(position) = state.companions.iter_mut().find(|character| character.id == id)
+            .and_then(|character| character.canvas_position.as_mut())
+        {
+            position.z = z_depth;
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+pub(crate) fn report_canvas_position(store: &Store, character: &Character, x: f32, y: f32) {
+    let _ = store.set(
+        &character_key("character.canvas_report", &character.id),
+        &(character.position_revision, x, y),
+    );
+}
+
+fn snapshot_companions(store: &Store, mut characters: Vec<Character>) -> Vec<Character> {
+    for character in &mut characters {
+        let key = character_key("character.canvas_report", &character.id);
+        if let Some((revision, x, y)) = store.get::<(u64, f32, f32)>(&key)
+            .ok().flatten()
+            && revision == character.position_revision
+        {
+            let z = character.canvas_position.map_or_else(
+                || character_z_depth(store, &character.id),
+                |requested| requested.z,
+            );
+            character.canvas_position = Some(crate::management::CanvasPosition { x, y, z });
+        }
+    }
+    characters
+}
+
+fn handle_emote_library(store: &mut Store, command: &EmoteLibraryCommand) -> Result<Option<serde_json::Value>> {
+    match command {
+        EmoteLibraryCommand::List => Ok(None),
+        EmoteLibraryCommand::Save { emote } => {
+            store.update::<EmoteLibrary>(emotes::EMOTE_LIBRARY, |lib| {
+                if let Some(existing) = lib.emotes.iter_mut().find(|e| e.id == emote.id) {
+                    *existing = emote.clone();
+                } else {
+                    lib.emotes.push(emote.clone());
+                }
+                Ok(())
+            })?;
+            // Live-update active sessions using this emote so formation/spacing/yaw
+            // changes move performers immediately without restarting playback.
+            let mut sessions = emotes::load_sessions(store)?;
+            let mut updated_sessions = false;
+            let cfg = configuration(store).ok();
+            for session in &mut sessions {
+                if session.emote_id.as_deref() != Some(emote.id.as_str()) {
+                    continue;
+                }
+                let speed = f64::from(emote.speed.clamp(0.1, 4.0));
+                if session.speed != speed || session.looping != emote.looping {
+                    emotes::reanchor_session(session, emotes::monotonic_now_ms());
+                    session.speed = speed;
+                }
+                if let Some(cfg) = &cfg {
+                    let ids: Vec<_> = session.performers.iter().map(|p| p.character_id.clone()).collect();
+                    let slots = session.performers.iter().filter_map(|p| {
+                        Some((p.character_id.clone(), p.slot_id.clone()?))
+                    }).collect();
+                    let performers = resolve_emote_performers(emote, cfg, &ids, &slots);
+                    update_emote_performers(store, session, emote, performers);
+                }
+                session.emote_name = Some(emote.name.clone());
+                session.placement_mode = emote.placement_mode;
+                session.formation = emote.formation;
+                session.root_motion = emote.root_motion.clone();
+                session.looping = emote.looping;
+                session.motion_loop = emote.motion_loop;
+                session.audio_loop = emote.audio_loop;
+                session.end_behavior = emote.end_behavior;
+                session.audio_offset_ms = emote.audio_offset_ms;
+                session.emote_volume = emote.audio_volume.clamp(0.0, 1.0);
+                session.camera_enabled = emote.camera_enabled;
+                session.camera_motion_path = emote.camera_motion_path.clone();
+                session.camera_rig_path = emote.camera_rig_path.clone();
+                session.camera_scale = emote.camera_scale.clamp(0.0, 4.0);
+                session.camera_framing = emote.camera_framing;
+                session.camera_fov_deg = emote.camera_fov_deg;
+                session.camera_settings = emote.camera_settings;
+                updated_sessions = true;
+            }
+            if updated_sessions {
+                let _ = emotes::save_sessions(store, &sessions);
+            }
+            // Live-update transient editor preview state if it matches this emote.
+            if let Ok(Some(mut preview)) = emotes::load_preview(store)
+                && preview.emote_id == emote.id
+            {
+                let avg_scale = cfg.as_ref().map_or(1.0, |c| {
+                    let mut sum = 0.0_f32;
+                    let mut n = 0_usize;
+                    for p in &preview.performers {
+                        if let Some(ch) = c.companions.iter().find(|ch| ch.id == p.character_id) {
+                            sum += ch.settings.shared.size as f32 / 100.0;
+                            n += 1;
+                        }
+                    }
+                    if n > 0 { sum / n as f32 } else { 1.0 }
+                });
+                emotes::refresh_formation(emote, &mut preview.performers, avg_scale);
+                preview.formation = emote.formation;
+                preview.spacing_percent = emote.spacing_percent;
+                preview.placement_mode = emote.placement_mode;
+                let _ = emotes::save_preview(store, &Some(preview));
+            }
+            Ok(None)
+        }
+        EmoteLibraryCommand::Create { name, motion_path } => {
+            let trimmed = name.trim();
+            ensure!(!trimmed.is_empty(), "Emote name cannot be empty");
+            let id = emotes::new_id();
+            let audio_path = motion_path
+                .as_deref()
+                .and_then(|p| super::content::motions::audio_path(Path::new(p)))
+                .map(|p| p.to_string_lossy().into_owned());
+            let emote = EmoteDefinition {
+                id: id.clone(),
+                name: trimmed.to_owned(),
+                shared_motion_path: motion_path.clone().filter(|p| !p.is_empty()),
+                audio_path,
+                ..Default::default()
+            };
+            store.update::<EmoteLibrary>(emotes::EMOTE_LIBRARY, |lib| {
+                lib.emotes.push(emote);
+                Ok(())
+            })?;
+            Ok(Some(serde_json::json!({ "createdId": id })))
+        }
+        EmoteLibraryCommand::Rename { id, name } => {
+            let trimmed = name.trim();
+            ensure!(!trimmed.is_empty(), "Emote name cannot be empty");
+            store.update::<EmoteLibrary>(emotes::EMOTE_LIBRARY, |lib| {
+                if let Some(emote) = lib.emotes.iter_mut().find(|e| e.id == *id) {
+                    emote.name = trimmed.to_owned();
+                }
+                Ok(())
+            })?;
+            Ok(None)
+        }
+        EmoteLibraryCommand::Duplicate { id } => {
+            let mut new_id_out = None;
+            store.update::<EmoteLibrary>(emotes::EMOTE_LIBRARY, |lib| {
+                if let Some(orig) = lib.emotes.iter().find(|e| e.id == *id).cloned() {
+                    let dup_id = emotes::new_id();
+                    let mut dup = orig;
+                    dup.id = dup_id.clone();
+                    dup.name = format!("{} (Copy)", dup.name);
+                    lib.emotes.push(dup);
+                    new_id_out = Some(dup_id);
+                }
+                Ok(())
+            })?;
+            Ok(new_id_out.map(|dup_id| serde_json::json!({ "createdId": dup_id })))
+        }
+        EmoteLibraryCommand::Delete { id } => {
+            store.update::<EmoteLibrary>(emotes::EMOTE_LIBRARY, |lib| {
+                lib.emotes.retain(|e| e.id != *id);
+                Ok(())
+            })?;
+            Ok(None)
+        }
+        EmoteLibraryCommand::RelinkMotion { id, slot_id, path } => {
+            store.update::<EmoteLibrary>(emotes::EMOTE_LIBRARY, |lib| {
+                if let Some(emote) = lib.emotes.iter_mut().find(|e| e.id == *id) {
+                    if let Some(sid) = slot_id.as_deref() {
+                        if let Some(slot) = emote.slots.iter_mut().find(|s| s.id == sid) {
+                            slot.motion_path = Some(path.clone());
+                        }
+                    } else {
+                        emote.shared_motion_path = Some(path.clone());
+                    }
+                }
+                Ok(())
+            })?;
+            Ok(None)
+        }
+        EmoteLibraryCommand::RelinkAudio { id, path } => {
+            store.update::<EmoteLibrary>(emotes::EMOTE_LIBRARY, |lib| {
+                if let Some(emote) = lib.emotes.iter_mut().find(|e| e.id == *id) {
+                    emote.audio_path = path.clone().filter(|p| !p.is_empty());
+                }
+                Ok(())
+            })?;
+            Ok(None)
+        }
+        EmoteLibraryCommand::ImportManifest { json } => {
+            let emote = emotes::import_manifest(json)?;
+            let created_id = emote.id.clone();
+            store.update::<EmoteLibrary>(emotes::EMOTE_LIBRARY, |lib| {
+                lib.emotes.push(emote);
+                Ok(())
+            })?;
+            Ok(Some(serde_json::json!({ "createdId": created_id })))
+        }
+        EmoteLibraryCommand::ImportFolder { directory } => {
+            let emote = emotes::import_folder(Path::new(directory))?;
+            let created_id = emote.id.clone();
+            store.update::<EmoteLibrary>(emotes::EMOTE_LIBRARY, |lib| {
+                lib.emotes.push(emote);
+                Ok(())
+            })?;
+            Ok(Some(serde_json::json!({ "createdId": created_id })))
+        }
+        EmoteLibraryCommand::SetPreview { preview } => {
+            emotes::save_preview(store, preview)?;
+            Ok(None)
+        }
+        EmoteLibraryCommand::ExportManifest { id } => {
+            let lib = emotes::load_library(store)?;
+            let emote = lib
+                .emotes
+                .iter()
+                .find(|e| e.id == *id)
+                .context("Emote not found")?;
+            let manifest = emotes::export_manifest(emote)?;
+            Ok(Some(serde_json::json!({ "manifest": manifest })))
+        }
+        EmoteLibraryCommand::MigrateLegacy { dances } => {
+            let defaults = configuration(store)?.defaults;
+            let root_motion = RootMotionSettings {
+                preserve_movement: false,
+                lock_x: defaults.dance_lock_x,
+                lock_y: defaults.dance_lock_y,
+                lock_z: defaults.dance_lock_z,
+                ..Default::default()
+            };
+            emotes::migrate_legacy_dances(store, dances, &root_motion)?;
+            Ok(None)
+        }
+        EmoteLibraryCommand::ComputeFormation {
+            preset,
+            count,
+            spacing_percent,
+            character_scale,
+            slots,
+        } => {
+            let poses = if *preset == crate::management::FormationPreset::None {
+                let paths: Vec<&str> = slots
+                    .iter()
+                    .map(|slot| slot.motion_path.as_deref().unwrap_or_default())
+                    .collect();
+                emotes::compute_authored_offsets(&paths)
+            } else {
+                emotes::compute_formation(
+                    *preset,
+                    *count,
+                    *spacing_percent,
+                    *character_scale,
+                    slots,
+                )
+            };
+            Ok(Some(serde_json::json!({ "formation": poses })))
+        }
+        EmoteLibraryCommand::SetGlobalVolume { volume } => {
+            let clamped = volume.clamp(0.0, 1.0);
+            store.update::<EmoteLibrary>(emotes::EMOTE_LIBRARY, |lib| {
+                lib.global_volume = clamped;
+                Ok(())
+            })?;
+            let mut sessions = emotes::load_sessions(store)?;
+            for s in &mut sessions {
+                s.volume = clamped;
+            }
+            emotes::save_sessions(store, &sessions)?;
+            Ok(None)
+        }
+    }
+}
+
+fn find_session_idx(sessions: &[DancePlayback], session_id: Option<&str>, character_id: &str) -> Option<usize> {
+    if let Some(sid) = session_id.filter(|s| !s.is_empty()) {
+        return sessions.iter().position(|s| s.session_id == sid);
+    }
+    sessions
+        .iter()
+        .position(|s| {
+            s.performers.iter().any(|p| p.character_id == character_id)
+                || s.assignments.contains_key(character_id)
+                || s.character_id == character_id
+        })
+        .or_else(|| (!sessions.is_empty()).then_some(0))
+}
+
+fn motion_duration_seconds(clip: &str, store: &Store) -> f64 {
+    let clip_path = Path::new(clip);
+    if let Some(cached) = emotes::lookup_cached_duration(store, clip_path) {
+        return cached;
+    }
+    let dur = super::content::motions::duration_seconds(clip_path)
+        .unwrap_or_else(|| providers::motion_asset(clip_path, store).map_or(10.0, |c| c.duration))
+        as f64;
+    emotes::store_cached_duration(store, clip_path, dur);
+    dur
+}
+
+fn audio_duration_seconds_cached(path: &Path, store: &Store) -> Option<f64> {
+    if let Some(cached) = emotes::lookup_cached_duration(store, path) {
+        return Some(cached);
+    }
+    let dur = super::audio::duration_seconds(path)?;
+    emotes::store_cached_duration(store, path, dur);
+    Some(dur)
+}
+
+fn resolve_emote_performers(
+    emote: &EmoteDefinition,
+    cfg: &Configuration,
+    ids: &[String],
+    slots: &std::collections::BTreeMap<String, String>,
+) -> Vec<crate::management::ActivePerformer> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut used_slots = std::collections::BTreeSet::new();
+    let eligible: Vec<_> = ids.iter().filter_map(|id| {
+        let companion = cfg.companions.iter().find(|c| &c.id == id && c.enabled && c.taskbar_placement.is_none())?;
+        if !seen.insert(id) {
+            return None;
+        }
+        if emote.performer_mode == crate::management::PerformerMode::FixedSlots {
+            let slot = slots.get(id)?;
+            if !emote.slots.iter().any(|definition| &definition.id == slot) || !used_slots.insert(slot) {
+                return None;
+            }
+        }
+        Some(companion)
+    }).collect();
+    let scale = if eligible.is_empty() {
+        1.0
+    } else {
+        eligible.iter().map(|c| c.settings.shared.size as f32).sum::<f32>() / (eligible.len() as f32 * 100.0)
+    };
+    let eligible_ids: Vec<_> = eligible.iter().map(|c| c.id.clone()).collect();
+    emotes::assign_performers(emote, &eligible_ids, slots, scale).unwrap_or_default()
+}
+
+fn emote_media(
+    store: &Store,
+    emote: &EmoteDefinition,
+    performers: &[crate::management::ActivePerformer],
+) -> (f64, Option<String>) {
+    let paths: std::collections::BTreeSet<_> = performers.iter().map(|p| p.motion_path.as_str()).collect();
+    let motion_duration = paths.into_iter().map(|path| motion_duration_seconds(path, store)).fold(0.0, f64::max);
+    let audio_path = emote.audio_path.clone().filter(|path| !path.is_empty());
+    let audio_duration = audio_path.as_deref().and_then(|path| audio_duration_seconds_cached(Path::new(path), store));
+    (emotes::compute_performance_duration(emote.duration_source, motion_duration, audio_duration), audio_path)
+}
+
+fn update_emote_performers(
+    store: &Store,
+    session: &mut DancePlayback,
+    emote: &EmoteDefinition,
+    performers: Vec<crate::management::ActivePerformer>,
+) {
+    let next_lead = performers.first();
+    session.character_id = next_lead.map_or_else(String::new, |lead| lead.character_id.clone());
+    session.clip = next_lead.map_or_else(String::new, |lead| lead.motion_path.clone());
+    if !performers.iter().any(|p| p.character_id == session.audio_owner_id) {
+        session.audio_owner_id = session.character_id.clone();
+    }
+    session.assignments = performers.iter().map(|p| (p.character_id.clone(), p.motion_path.clone())).collect();
+    if !session.preview_only && !performers.is_empty() {
+        let (duration, audio_path) = emote_media(store, emote, &performers);
+        if duration != session.duration_seconds {
+            emotes::reanchor_session(session, emotes::monotonic_now_ms());
+            session.duration_seconds = duration;
+        }
+        session.has_audio = audio_path.is_some();
+        session.audio_path = audio_path;
+    }
+    session.performers = performers;
+}
+
 fn handle_dance_control(store: &Store, request: &Request) -> Result<Option<DancePlayback>> {
-    let mut current = store.get::<DancePlayback>(DANCE_PLAYBACK)?;
+    let mut sessions = emotes::load_sessions(store)?;
     let Request::DanceControl {
         character_id,
         command,
     } = request
     else {
-        return Ok(current);
+        return Ok(sessions.first().cloned());
     };
 
-    let now = now_unix_ms();
+    let now_mono = emotes::monotonic_now_ms();
+    let now_unix = now_unix_ms();
+    let library = emotes::load_library(store)?;
+
     match command {
         DanceCommand::Play { clip } => {
-            let clip_path = Path::new(clip);
-            let duration_seconds = super::content::motions::duration_seconds(clip_path)
-                .unwrap_or_else(|| {
-                    providers::motion_asset(clip_path, store)
-                        .map_or(10.0, |c| c.duration)
-                }) as f64;
-            let has_audio = super::content::motions::audio_path(clip_path).is_some();
-            let volume = current.as_ref().map_or(0.8, |c| c.volume);
+            if character_is_sitting(store, character_id) {
+                return Ok(sessions.first().cloned());
+            }
+            emotes::detach_character_from_sessions(&mut sessions, character_id);
+            let duration_seconds = motion_duration_seconds(clip, store);
+            let has_audio = super::content::motions::audio_path(Path::new(clip)).is_some();
+            let audio_path = super::content::motions::audio_path(Path::new(clip))
+                .map(|p| p.to_string_lossy().into_owned());
             let mut assignments = std::collections::BTreeMap::new();
             assignments.insert(character_id.clone(), clip.clone());
-            current = Some(DancePlayback {
-                character_id: character_id.clone(),
-                clip: clip.clone(),
-                assignments,
-                playing: true,
-                position_seconds: 0.0,
-                duration_seconds,
-                volume,
-                has_audio,
-                updated_unix_ms: now,
-            });
+            sessions.insert(
+                0,
+                DancePlayback {
+                    session_id: emotes::new_id(),
+                    emote_id: None,
+                    emote_name: None,
+                    character_id: character_id.clone(),
+                    audio_owner_id: character_id.clone(),
+                    clip: clip.clone(),
+                    assignments,
+                    performers: vec![crate::management::ActivePerformer {
+                        character_id: character_id.clone(),
+                        slot_id: None,
+                        slot_label: None,
+                        motion_path: clip.clone(),
+                        timing_offset_ms: 0,
+                        pre_start: crate::management::PreStartBehavior::HoldFirstPose,
+                        offset_x: 0.0,
+                        offset_y: 0.0,
+                        offset_z: 0.0,
+                        yaw_degrees: 0.0,
+                    }],
+                    playing: true,
+                    position_seconds: 0.0,
+                    duration_seconds,
+                    speed: 1.0,
+                    looping: false,
+                    motion_loop: false,
+                    audio_loop: false,
+                    end_behavior: EndBehavior::ReturnToIdle,
+                    root_motion: RootMotionSettings::default(),
+                    placement_mode: crate::management::PlacementMode::Automatic,
+                    formation: crate::management::FormationPreset::None,
+                    volume: library.global_volume,
+                    emote_volume: 1.0,
+                    audio_path,
+                    audio_offset_ms: 0,
+                    has_audio,
+                    anchor_monotonic_ms: now_mono,
+                    updated_unix_ms: now_unix,
+                    camera_enabled: false,
+                    camera_motion_path: None,
+                    camera_rig_path: None,
+                    camera_scale: 1.0,
+                    camera_framing: Default::default(),
+                    camera_fov_deg: crate::management::EMOTE_CAMERA_DEFAULT_FOV_DEG,
+                    camera_settings: None,
+                    hold_at_end: false,
+                    preview_only: false,
+                },
+            );
         }
         DanceCommand::PlayAll { assignments } => {
-            let Some((lead_id, lead_clip)) = assignments.iter().next() else {
-                current = None;
-                store.set(DANCE_PLAYBACK, &current)?;
-                return Ok(current);
+            let filtered: std::collections::BTreeMap<String, String> = assignments
+                .iter()
+                .filter(|(id, _)| !character_is_sitting(store, id))
+                .map(|(id, clip)| (id.clone(), clip.clone()))
+                .collect();
+            let Some((lead_id, lead_clip)) = filtered.iter().next() else {
+                emotes::save_sessions(store, &sessions)?;
+                return Ok(sessions.first().cloned());
             };
+            for id in filtered.keys() {
+                emotes::detach_character_from_sessions(&mut sessions, id);
+            }
             let mut duration_seconds = 0.0_f64;
             let mut has_audio = false;
-            for clip in assignments.values() {
-                let clip_path = Path::new(clip);
-                let dur = super::content::motions::duration_seconds(clip_path)
-                    .unwrap_or_else(|| {
-                        providers::motion_asset(clip_path, store)
-                            .map_or(10.0, |c| c.duration)
-                    }) as f64;
-                duration_seconds = duration_seconds.max(dur);
-                if super::content::motions::audio_path(clip_path).is_some() {
+            let mut audio_path = None;
+            let mut performers = Vec::new();
+            let mut measured = std::collections::BTreeSet::new();
+            for (cid, clip) in &filtered {
+                if measured.insert(clip.as_str()) {
+                    let dur = motion_duration_seconds(clip, store);
+                    duration_seconds = duration_seconds.max(dur);
+                }
+                if audio_path.is_none()
+                    && let Some(a) = super::content::motions::audio_path(Path::new(clip))
+                {
                     has_audio = true;
+                    audio_path = Some(a.to_string_lossy().into_owned());
+                }
+                performers.push(crate::management::ActivePerformer {
+                    character_id: cid.clone(),
+                    slot_id: None,
+                    slot_label: None,
+                    motion_path: clip.clone(),
+                    timing_offset_ms: 0,
+                    pre_start: crate::management::PreStartBehavior::HoldFirstPose,
+                    offset_x: 0.0,
+                    offset_y: 0.0,
+                    offset_z: 0.0,
+                    yaw_degrees: 0.0,
+                });
+            }
+            sessions.insert(
+                0,
+                DancePlayback {
+                    session_id: emotes::new_id(),
+                    emote_id: None,
+                    emote_name: None,
+                    character_id: lead_id.clone(),
+                    audio_owner_id: lead_id.clone(),
+                    clip: lead_clip.clone(),
+                    assignments: filtered,
+                    performers,
+                    playing: true,
+                    position_seconds: 0.0,
+                    duration_seconds: duration_seconds.max(1.0),
+                    speed: 1.0,
+                    looping: false,
+                    motion_loop: false,
+                    audio_loop: false,
+                    end_behavior: EndBehavior::ReturnToIdle,
+                    root_motion: RootMotionSettings::default(),
+                    placement_mode: crate::management::PlacementMode::Automatic,
+                    formation: crate::management::FormationPreset::None,
+                    volume: library.global_volume,
+                    emote_volume: 1.0,
+                    audio_path,
+                    audio_offset_ms: 0,
+                    has_audio,
+                    anchor_monotonic_ms: now_mono,
+                    updated_unix_ms: now_unix,
+                    camera_enabled: false,
+                    camera_motion_path: None,
+                    camera_rig_path: None,
+                    camera_scale: 1.0,
+                    camera_framing: Default::default(),
+                    camera_fov_deg: crate::management::EMOTE_CAMERA_DEFAULT_FOV_DEG,
+                    camera_settings: None,
+                    hold_at_end: false,
+                    preview_only: false,
+                },
+            );
+        }
+        DanceCommand::StartPerformance {
+            emote_id,
+            character_ids,
+            slot_assignments,
+            placement_mode,
+            preview_only,
+        } => {
+            let emote = library
+                .emotes
+                .iter()
+                .find(|e| e.id == *emote_id)
+                .context("Emote not found in library")?;
+            let cfg = configuration(store)?;
+            // The radial menu supplies a character without an explicit slot.
+            let implicit_slots;
+            let slot_assignments = if slot_assignments.is_empty()
+                && emote.performer_mode == crate::management::PerformerMode::FixedSlots
+            {
+                implicit_slots = character_ids.iter().zip(&emote.slots)
+                    .map(|(id, slot)| (id.clone(), slot.id.clone()))
+                    .collect();
+                &implicit_slots
+            } else {
+                slot_assignments
+            };
+            let performers = resolve_emote_performers(emote, &cfg, character_ids, slot_assignments);
+            if performers.is_empty() {
+                return Ok(sessions.first().cloned());
+            }
+            for p in &performers {
+                emotes::detach_character_from_sessions(&mut sessions, &p.character_id);
+            }
+            let assignments = performers.iter().map(|p| (p.character_id.clone(), p.motion_path.clone())).collect();
+            let (duration_seconds, audio_path) = if *preview_only {
+                (0.0, None)
+            } else {
+                emote_media(store, emote, &performers)
+            };
+            let has_audio = audio_path.is_some();
+            let playing = !*preview_only;
+            let lead = &performers[0];
+            sessions.insert(
+                0,
+                DancePlayback {
+                    session_id: emotes::new_id(),
+                    emote_id: Some(emote.id.clone()),
+                    emote_name: Some(emote.name.clone()),
+                    character_id: lead.character_id.clone(),
+                    audio_owner_id: lead.character_id.clone(),
+                    clip: lead.motion_path.clone(),
+                    assignments,
+                    performers,
+                    playing,
+                    position_seconds: 0.0,
+                    duration_seconds,
+                    speed: emote.speed.clamp(0.1, 4.0) as f64,
+                    looping: emote.looping,
+                    motion_loop: emote.motion_loop,
+                    audio_loop: emote.audio_loop,
+                    end_behavior: emote.end_behavior,
+                    root_motion: emote.root_motion.clone(),
+                    placement_mode: *placement_mode,
+                    formation: emote.formation,
+                    volume: library.global_volume,
+                    emote_volume: emote.audio_volume.clamp(0.0, 1.0),
+                    has_audio,
+                    audio_path,
+                    audio_offset_ms: emote.audio_offset_ms,
+                    anchor_monotonic_ms: now_mono,
+                    updated_unix_ms: now_unix,
+                    camera_enabled: emote.camera_enabled,
+                    camera_motion_path: emote.camera_motion_path.clone(),
+                    camera_rig_path: emote.camera_rig_path.clone(),
+                    camera_scale: emote.camera_scale.clamp(0.0, 4.0),
+                    camera_framing: emote.camera_framing,
+                    camera_fov_deg: emote.camera_fov_deg,
+                    camera_settings: emote.camera_settings,
+                    hold_at_end: false,
+                    preview_only: *preview_only,
+                },
+            );
+        }
+        DanceCommand::SetPerformers { session_id, character_ids, slot_assignments } => {
+            if let Some(index) = sessions.iter().position(|session| &session.session_id == session_id)
+                && let Some(emote) = library.emotes.iter().find(|emote| Some(emote.id.as_str()) == sessions[index].emote_id.as_deref())
+            {
+                let cfg = configuration(store)?;
+                let performers = resolve_emote_performers(emote, &cfg, character_ids, slot_assignments);
+                let mut session = sessions.remove(index);
+                for performer in &performers {
+                    emotes::detach_character_from_sessions(&mut sessions, &performer.character_id);
+                }
+                update_emote_performers(store, &mut session, emote, performers);
+                sessions.insert(index.min(sessions.len()), session);
+            }
+        }
+        DanceCommand::AddPerformer {
+            session_id,
+            character_id: joining_id,
+            slot_id,
+        } => {
+            if character_is_sitting(store, joining_id) {
+                return Ok(sessions.first().cloned());
+            }
+            if let Some(idx) = find_session_idx(&sessions, session_id.as_deref(), character_id) {
+                let target_sid = sessions[idx].session_id.clone();
+                // Detach from any *other* session without disturbing the target session.
+                if sessions.len() > 1 {
+                    let target = sessions.remove(idx);
+                    emotes::detach_character_from_sessions(&mut sessions, joining_id);
+                    sessions.insert(0, target);
+                }
+                let Some(session) = sessions.iter_mut().find(|s| s.session_id == target_sid) else {
+                    emotes::save_sessions(store, &sessions)?;
+                    return Ok(sessions.first().cloned());
+                };
+                if !session.performers.iter().any(|p| p.character_id == *joining_id) {
+                    let (motion_path, timing_offset_ms, pre_start, slot_label) = session
+                        .emote_id
+                        .as_deref()
+                        .and_then(|eid| library.emotes.iter().find(|e| e.id == eid))
+                        .and_then(|e| {
+                            slot_id
+                                .as_deref()
+                                .and_then(|sid| e.slots.iter().find(|s| s.id == sid))
+                                .map(|s| {
+                                    (
+                                        s.motion_path
+                                            .clone()
+                                            .or_else(|| e.shared_motion_path.clone())
+                                            .unwrap_or_else(|| session.clip.clone()),
+                                        s.timing_offset_ms,
+                                        s.pre_start,
+                                        Some(s.label.clone()),
+                                    )
+                                })
+                        })
+                        .unwrap_or_else(|| {
+                            (
+                                session.clip.clone(),
+                                0,
+                                crate::management::PreStartBehavior::HoldFirstPose,
+                                None,
+                            )
+                        });
+                    session.assignments.insert(joining_id.clone(), motion_path.clone());
+                    session.performers.push(crate::management::ActivePerformer {
+                        character_id: joining_id.clone(),
+                        slot_id: slot_id.clone(),
+                        slot_label,
+                        motion_path,
+                        timing_offset_ms,
+                        pre_start,
+                        offset_x: 0.0,
+                        offset_y: 0.0,
+                        offset_z: 0.0,
+                        yaw_degrees: 0.0,
+                    });
                 }
             }
-            let volume = current.as_ref().map_or(0.8, |c| c.volume);
-            current = Some(DancePlayback {
-                character_id: lead_id.clone(),
-                clip: lead_clip.clone(),
-                assignments: assignments.clone(),
-                playing: true,
-                position_seconds: 0.0,
-                duration_seconds: duration_seconds.max(1.0),
-                volume,
-                has_audio,
-                updated_unix_ms: now,
-            });
         }
-        DanceCommand::Pause => {
-            if let Some(state) = &mut current
-                && state.playing
-            {
-                let elapsed = (now.saturating_sub(state.updated_unix_ms)) as f64 / 1000.0;
-                state.position_seconds = (state.position_seconds + elapsed).min(state.duration_seconds);
-                state.playing = false;
-                state.updated_unix_ms = now;
+        DanceCommand::RemovePerformer {
+            session_id,
+            character_id: leaving_id,
+        } => {
+            if let Some(sid) = session_id.as_deref() {
+                let mut kept = Vec::new();
+                for s in sessions.drain(..) {
+                    if s.session_id == sid {
+                        let mut one = vec![s];
+                        emotes::detach_character_from_sessions(&mut one, leaving_id);
+                        kept.extend(one);
+                    } else {
+                        kept.push(s);
+                    }
+                }
+                sessions = kept;
+            } else {
+                emotes::detach_character_from_sessions(&mut sessions, leaving_id);
             }
         }
-        DanceCommand::Resume => {
-            if let Some(state) = &mut current
-                && !state.playing
+        DanceCommand::Pause { session_id } => {
+            if let Some(idx) = find_session_idx(&sessions, session_id.as_deref(), character_id)
+                && sessions[idx].playing
             {
-                state.playing = true;
-                state.updated_unix_ms = now;
+                emotes::reanchor_session(&mut sessions[idx], now_mono);
+                sessions[idx].playing = false;
             }
         }
-        DanceCommand::Stop => {
-            current = None;
+        DanceCommand::Resume { session_id } => {
+            if let Some(idx) = find_session_idx(&sessions, session_id.as_deref(), character_id) {
+                let state = &mut sessions[idx];
+                if !state.playing {
+                    if state.hold_at_end && state.position_seconds >= state.duration_seconds {
+                        state.position_seconds = 0.0;
+                    }
+                    state.hold_at_end = false;
+                    state.playing = true;
+                    state.anchor_monotonic_ms = now_mono;
+                    state.updated_unix_ms = now_unix;
+                }
+            }
         }
-        DanceCommand::Seek { seconds } => {
-            if let Some(state) = &mut current {
+        DanceCommand::Stop { session_id } => {
+            if let Some(sid) = session_id.as_deref() {
+                sessions.retain(|s| s.session_id != sid);
+            } else {
+                sessions.clear();
+            }
+        }
+        DanceCommand::Seek { session_id, seconds } => {
+            if let Some(idx) = find_session_idx(&sessions, session_id.as_deref(), character_id) {
+                let state = &mut sessions[idx];
                 state.position_seconds = seconds.clamp(0.0, state.duration_seconds);
-                state.updated_unix_ms = now;
+                state.hold_at_end = false;
+                state.anchor_monotonic_ms = now_mono;
+                state.updated_unix_ms = now_unix;
             }
         }
-        DanceCommand::SetVolume { volume } => {
-            if let Some(state) = &mut current {
-                state.volume = volume.clamp(0.0, 1.0);
+        DanceCommand::SetVolume { volume } | DanceCommand::SetGlobalVolume { volume } => {
+            let clamped = volume.clamp(0.0, 1.0);
+            for s in &mut sessions {
+                s.volume = clamped;
+            }
+        }
+        DanceCommand::SetEmoteVolume { session_id, volume } => {
+            if let Some(idx) = find_session_idx(&sessions, session_id.as_deref(), character_id) {
+                sessions[idx].emote_volume = volume.clamp(0.0, 1.0);
+            }
+        }
+        DanceCommand::SetSpeed { session_id, speed } => {
+            if let Some(idx) = find_session_idx(&sessions, session_id.as_deref(), character_id) {
+                emotes::reanchor_session(&mut sessions[idx], now_mono);
+                sessions[idx].speed = speed.clamp(0.1, 4.0);
             }
         }
         DanceCommand::PairAudio { clip, audio_path } => {
-            super::content::motions::set_audio(
+            let _ = super::content::motions::set_audio(
                 Path::new(clip),
                 audio_path.as_deref().map(Path::new),
-            )?;
-            if let Some(state) = &mut current
-                && state.clip == *clip
-            {
-                state.has_audio = audio_path.is_some();
-                state.updated_unix_ms = now;
+            );
+            for s in &mut sessions {
+                if s.clip == *clip {
+                    s.has_audio = audio_path.is_some();
+                    s.audio_path = audio_path.clone();
+                    s.updated_unix_ms = now_unix;
+                }
             }
         }
     }
-    store.set(DANCE_PLAYBACK, &current)?;
-    Ok(current)
+    emotes::save_sessions(store, &sessions)?;
+    Ok(sessions.first().cloned())
 }
 
 #[cfg(target_os = "linux")]
@@ -194,7 +947,8 @@ pub(crate) fn enabled_slot(store: &Store, id: &str) -> Result<Option<f32>> {
 
 pub(crate) fn set_taskbar_placement(id: &str, placement: Option<TaskbarPlacement>) -> Result<()> {
     let mut store = Store::user()?;
-    store.update::<Configuration>(STATE, |state| {
+    let sitting = placement.is_some();
+    let state = store.update::<Configuration>(STATE, |state| {
         state.resolve();
         let character = state.companions.iter_mut().find(|character| character.id == id)
             .context("Character no longer exists")?;
@@ -202,6 +956,14 @@ pub(crate) fn set_taskbar_placement(id: &str, placement: Option<TaskbarPlacement
         character.position_revision = character.position_revision.wrapping_add(1);
         Ok(())
     })?;
+    if sitting
+        && let Some(dance) = store.get::<DancePlayback>(DANCE_PLAYBACK)?
+    {
+        let mut current = Some(dance);
+        if reconcile_dance_with_sitting(&state, &mut current) {
+            store.set(DANCE_PLAYBACK, &current)?;
+        }
+    }
     Ok(())
 }
 
@@ -248,6 +1010,8 @@ struct Configuration {
     render_mode: crate::management::RenderMode,
     #[serde(default = "default_render_scale")]
     render_scale: f32,
+    #[serde(default)]
+    model_gpu: Option<String>,
     next_id: u64,
     companions: Vec<Character>,
     #[serde(default)]
@@ -396,6 +1160,8 @@ impl Configuration {
                 dance_lock_x: None,
                 dance_lock_y: None,
                 dance_lock_z: None,
+                bone_assignment_policy: None,
+                bone_assignment_rules: None,
                 hover_behavior: None,
                 idle_playlist: legacy_playlist(settings.idle_clip.take()),
                 walk_playlist: legacy_playlist(settings.walk_clip.take()),
@@ -417,8 +1183,18 @@ impl Configuration {
             } else {
                 overrides.taskbar_playlist = None;
             }
+            if let Some(percent) = overrides.size.take() {
+                character.scale_override.get_or_insert(crate::management::CharacterScale {
+                    mode: crate::management::ScaleMode::FitToHeight,
+                    percent,
+                });
+            }
             let independent = overrides.is_independent();
             settings.shared = overrides.resolve(&self.defaults);
+            if let Some(scale) = character.scale_override {
+                settings.shared.size = scale.percent;
+                settings.shared.scale_mode = scale.mode;
+            }
             // Axis constraints are Emotes playback controls, not transferable
             // character settings. Ignore and discard legacy per-character
             // values so an older snapshot cannot contradict the Emotes UI.
@@ -594,7 +1370,7 @@ fn validate_settings(settings: &CharacterSettings) -> Result<()> {
             || settings.rig.organization.as_ref().is_some_and(|organization| {
                 organization.groups.iter().any(|group| group.id == *owner)
             });
-        ensure!(valid_node_id(node) && known_owner, "Invalid motion owner assignment");
+        ensure!(valid_node_id(node) && (known_owner || owner == crate::management::DEFAULT_BONE_GROUP), "Invalid motion owner assignment");
     }
     ensure!(settings.rig.mapping_overrides.len() <= 4096, "Too many manual bone mappings");
     let mut mapped_targets = std::collections::HashSet::new();
@@ -650,7 +1426,9 @@ fn validate_settings(settings: &CharacterSettings) -> Result<()> {
                 "Physics settings reference an unknown bone group");
         }
         ensure!(
-            (settings.rig.bone_grouping.is_some() || !group.node_ids.is_empty())
+            (settings.rig.organization.is_some()
+                || settings.rig.bone_grouping.is_some()
+                || !group.node_ids.is_empty())
                 && group.node_ids.len() <= 4096
                 && group.node_ids.iter().all(|id| valid_node_id(id)),
             "Secondary-motion group has invalid or excessive bone identifiers"
@@ -696,12 +1474,94 @@ pub(crate) fn run() -> Result<()> {
         "Management request exceeds its size limit"
     );
     let mut request = serde_json::from_slice::<Request>(&input)?;
+    if let Request::CameraSample { path, time_seconds } = &request {
+        let sample = emotes::load_camera_track_cached(path)
+            .map(|track| track.editor_sample(*time_seconds));
+        println!("{}", serde_json::json!({ "cameraSample": sample }));
+        return Ok(());
+    }
+    if let Request::RootMotionReview { emote_id, character_ids, slot_assignments } = &request {
+        let store = Store::user()?;
+        let library = emotes::load_library(&store)?;
+        let emote = library.emotes.iter().find(|emote| emote.id == *emote_id).context("Emote not found")?;
+        let cfg = configuration(&store)?;
+        let mut performers = resolve_emote_performers(emote, &cfg, character_ids, slot_assignments);
+        if performers.is_empty() {
+            let ids: Vec<_> = (0..emote.slots.len().max(1)).map(|i| format!("review:{i}")).collect();
+            let slots = ids.iter().zip(&emote.slots).map(|(id, slot)| (id.clone(), slot.id.clone())).collect();
+            performers = emotes::assign_performers(emote, &ids, &slots, 1.0).unwrap_or_default();
+        }
+        let review = super::root_motion::resolve(&emote.root_motion, &performers,
+            emote.camera_motion_path.as_deref(), emote.formation == crate::management::FormationPreset::None,
+            emote.motion_loop || emote.looping);
+        println!("{}", serde_json::json!({ "rows": review.rows, "roles": review.roles, "cameraStatus": review.camera_status }));
+        return Ok(());
+    }
     if matches!(&request, Request::DanceStatus) {
         let store = Store::user()?;
+        let cfg = store.get::<Configuration>(STATE)?;
+        let render_mode_str = cfg
+            .as_ref()
+            .map(|c| match c.render_mode {
+                crate::management::RenderMode::SharedWorld => "sharedWorld",
+                crate::management::RenderMode::PerCharacter => "perCharacter",
+            })
+            .unwrap_or("perCharacter");
+        let sitting_ids: Vec<String> = cfg
+            .map(|mut state| {
+                state.resolve();
+                state
+                    .companions
+                    .into_iter()
+                    .filter(|c| c.taskbar_placement.is_some())
+                    .map(|c| c.id)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let sessions = emotes::load_sessions(&store)?;
+        let now_mono = emotes::monotonic_now_ms();
+        let diagnostics: Vec<_> = sessions
+            .iter()
+            .map(|s| emotes::build_diagnostics(s, render_mode_str, None, now_mono))
+            .collect();
         println!(
             "{}",
-            serde_json::json!({ "dance": store.get::<DancePlayback>(DANCE_PLAYBACK)? })
+            serde_json::json!({
+                "dance": sessions.first(),
+                "danceSessions": sessions,
+                "diagnostics": diagnostics,
+                "clockSource": "monotonic",
+                "monotonicNowMs": now_mono,
+                "sittingIds": sitting_ids,
+            })
         );
+        return Ok(());
+    }
+    if let Request::EmoteLibrary { command } = &request {
+        let mut store = Store::user()?;
+        let extra = handle_emote_library(&mut store, command)?;
+        let library = emotes::load_library(&store)?;
+        let statuses: Vec<_> = library
+            .emotes
+            .iter()
+            .map(emotes::compute_asset_status)
+            .collect();
+        let mut response = serde_json::json!({
+            "emoteLibrary": library,
+            "emoteAssetStatuses": statuses,
+        });
+        if let (Some(obj), Some(extra_obj)) = (response.as_object_mut(), extra.as_ref().and_then(|v| v.as_object())) {
+            for (k, v) in extra_obj {
+                obj.insert(k.clone(), v.clone());
+            }
+        }
+        println!("{}", serde_json::to_string(&response)?);
+        return Ok(());
+    }
+    if let Request::SetCharacterZDepth { id, z_depth } = &request {
+        let mut store = Store::user()?;
+        set_character_z_depth(&mut store, id, *z_depth)?;
+        println!("{}", serde_json::json!({ "ok": true, "id": id, "zDepth": z_depth.clamp(-10.0, 10.0) }));
         return Ok(());
     }
     let rig_character_id = match &request {
@@ -726,17 +1586,30 @@ pub(crate) fn run() -> Result<()> {
             drag_hit_area: state.drag_hit_area,
             render_mode: state.render_mode,
             render_scale: if state.render_scale > 0.0 { state.render_scale } else { 1.0 },
+            graphics_adapters: super::rendering::enumerate_graphics_adapters(),
+            model_gpu: state.model_gpu.clone(),
+            model_gpu_status: store
+                .get::<crate::management::ActiveGraphicsStatus>(MODEL_GPU_STATUS)
+                .ok()
+                .flatten()
+                .unwrap_or_default(),
             providers: providers::file_catalog(&store, providers::Kind::Model)?,
             motion_providers: providers::file_catalog(&store, providers::Kind::Motion)?,
             built_in_plugins: providers::built_in_catalog(&store)?,
             animation_directory,
             motion_names: state.motion_names(),
-            companions: state.companions,
+            companions: snapshot_companions(&store, state.companions),
             defaults: state.defaults,
             environment: state.environment,
             wander_area: state.wander_area,
             pause_processes: state.pause_processes,
             dance: store.get::<DancePlayback>(DANCE_PLAYBACK)?,
+            dance_sessions: emotes::load_sessions(&store).unwrap_or_default(),
+            emote_preview: emotes::load_preview(&store).unwrap_or_default(),
+            emote_library: emotes::load_library(&store).unwrap_or_default(),
+            emote_asset_statuses: emotes::load_library(&store)
+                .map(|l| l.emotes.iter().map(emotes::compute_asset_status).collect())
+                .unwrap_or_default(),
             rig: None,
             spring_presets: providers::secondary_motion_presets()?,
         };
@@ -838,13 +1711,14 @@ pub(crate) fn run() -> Result<()> {
     #[cfg(target_os = "linux")]
     let is_render_mode_change = matches!(
         &request,
-        Request::SetRenderMode { .. } | Request::SetRenderScale { .. }
+        Request::SetRenderMode { .. } | Request::SetRenderScale { .. } | Request::SetModelGpu { .. }
     );
     #[cfg(target_os = "linux")]
     let explicit_start = matches!(
         &request,
         Request::Save { id: None, .. }
             | Request::SetRenderMode { .. }
+            | Request::SetModelGpu { .. }
             | Request::Update {
                 enabled: Some(true),
                 ..
@@ -859,9 +1733,15 @@ pub(crate) fn run() -> Result<()> {
                 item.identity.model == identity.model && item.identity.provider == identity.provider
             });
         if !unchanged_model {
+            let model_path = Path::new(&identity.model);
+            if emotes::is_camera_only_pmx(model_path) {
+                anyhow::bail!(
+                    "This PMX file appears to be a camera rig, not a character model. Attach it in Emotes → Camera instead."
+                );
+            }
             providers::validate_model_import(
                 &identity.provider,
-                Path::new(&identity.model),
+                model_path,
                 &store,
             )?;
         }
@@ -874,7 +1754,11 @@ pub(crate) fn run() -> Result<()> {
                 .into_owned();
         }
     }
-    let dance = handle_dance_control(&store, &request)?;
+    let removed_performer = match &request {
+        Request::Remove { id } | Request::Update { id, enabled: Some(false), .. } => Some(id.clone()),
+        _ => None,
+    };
+    let mut dance = handle_dance_control(&store, &request)?;
     let state = if matches!(&request, Request::Snapshot | Request::RigTree { .. }) {
         configuration(&store)?
     } else if let Request::SetPaused { paused } = request {
@@ -914,6 +1798,8 @@ pub(crate) fn run() -> Result<()> {
                             settings: default_settings(),
                             position_revision: 0,
                             overrides: Some(Overrides::default()),
+                            scale_override: None,
+                            canvas_position: None,
                             taskbar_placement: None,
                         });
                     }
@@ -924,7 +1810,12 @@ pub(crate) fn run() -> Result<()> {
                     ensure!(scale.is_finite() && (0.5..=1.5).contains(&scale), "Render scale must be between 0.5 and 1.5");
                     state.render_scale = scale;
                 }
-                Request::SetPaused { .. } | Request::DanceControl { .. } => {}
+                Request::SetModelGpu { adapter } => {
+                    state.model_gpu = adapter
+                        .map(|s| s.trim().to_owned())
+                        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"));
+                }
+                Request::SetPaused { .. } | Request::DanceControl { .. } | Request::EmoteLibrary { .. } | Request::SetCharacterZDepth { .. } => {}
                 Request::SetPauseProcesses { processes } => {
                     let mut normalized = Vec::new();
                     for process in processes {
@@ -945,6 +1836,7 @@ pub(crate) fn run() -> Result<()> {
                 }
                 Request::SetDefaults { defaults } => state.defaults = defaults,
                 Request::SetEnvironment { environment } => state.environment = environment,
+                Request::SetPickingDebug { enabled } => state.environment.picking_debug = enabled,
                 Request::ReleaseWindow { id } => {
                     let character = state.companions.iter_mut().find(|item| item.id == id)
                         .context("Character no longer exists")?;
@@ -965,6 +1857,15 @@ pub(crate) fn run() -> Result<()> {
                     let character = state.companions.iter_mut().find(|item| item.id == id)
                         .context("Character no longer exists")?;
                     character.overrides = Some(Overrides::default());
+                    character.scale_override = None;
+                }
+                Request::SetCharacterScale { id, scale } => {
+                    if let Some(scale) = scale {
+                        ensure!((25..=200).contains(&scale.percent), "Size must be between 25% and 200%");
+                    }
+                    let character = state.companions.iter_mut().find(|item| item.id == id)
+                        .context("Character no longer exists")?;
+                    character.scale_override = scale;
                 }
                 Request::SetWanderArea { area } => {
                     state.wander_area = Some(area);
@@ -983,6 +1884,15 @@ pub(crate) fn run() -> Result<()> {
                         .find(|item| item.id == id)
                         .context("Character no longer exists")?;
                     if let Some(next) = &mut overrides {
+                        // Older shells can still edit size through the generic update.
+                        if let Some(percent) = next.size.take()
+                            && percent != item.settings.shared.size
+                        {
+                            item.scale_override = Some(crate::management::CharacterScale {
+                                mode: item.settings.shared.scale_mode,
+                                percent,
+                            });
+                        }
                         next.dance_lock_x = None;
                         next.dance_lock_y = None;
                         next.dance_lock_z = None;
@@ -1024,6 +1934,16 @@ pub(crate) fn run() -> Result<()> {
                     }
                     overrides.follow_cursor = Some(follow);
                 }
+                Request::SetCanvasPosition { id, position } => {
+                    ensure!(position.x.is_finite() && position.y.is_finite()
+                        && position.x.abs() <= 100_000.0 && position.y.abs() <= 100_000.0
+                        && (-10.0..=10.0).contains(&position.z), "Invalid canvas position");
+                    let item = state.companions.iter_mut().find(|item| item.id == id)
+                        .context("Character no longer exists")?;
+                    item.canvas_position = Some(position);
+                    item.taskbar_placement = None;
+                    item.position_revision = item.position_revision.wrapping_add(1);
+                }
                 Request::ResetPosition { id } => {
                     let item = state
                         .companions
@@ -1035,11 +1955,14 @@ pub(crate) fn run() -> Result<()> {
                         "Enable the companion before resetting its position"
                     );
                     item.taskbar_placement = None;
+                    item.canvas_position = None;
                     item.position_revision = item.position_revision.wrapping_add(1);
                 }
                 Request::Remove { id } => state.companions.retain(|item| item.id != id),
                 Request::Snapshot
                 | Request::DanceStatus
+                | Request::CameraSample { .. }
+                | Request::RootMotionReview { .. }
                 | Request::RigTree { .. }
                 | Request::Shutdown
                 | Request::SetLanguage { .. } => {}
@@ -1048,6 +1971,20 @@ pub(crate) fn run() -> Result<()> {
             Ok(())
         })?
     };
+    if let Some(id) = removed_performer {
+        let mut sessions = emotes::load_sessions(&store)?;
+        if emotes::detach_character_from_sessions(&mut sessions, &id) {
+            emotes::save_sessions(&store, &sessions)?;
+            dance = sessions.first().cloned();
+        }
+        if let Some(mut preview) = emotes::load_preview(&store)? {
+            let count = preview.performers.len();
+            preview.performers.retain(|performer| performer.character_id != id);
+            if preview.performers.len() != count {
+                emotes::save_preview(&store, &Some(preview).filter(|preview| !preview.performers.is_empty()))?;
+            }
+        }
+    }
     #[cfg(target_os = "linux")]
     if is_render_mode_change
         && std::env::var_os("DESKTOP_COMPANION_MANAGE_RENDERER").is_some()
@@ -1113,10 +2050,47 @@ pub(crate) fn run() -> Result<()> {
                     node.canonical_id = mapping.clone();
                 }
             }
+            if character.settings.shared.bone_assignment_policy == crate::management::BoneAssignmentPolicy::Auto {
+                use crate::app::animation::secondary_auto::{self, Node};
+                let config = &character.settings.rig;
+                let candidates: Vec<_> = rig.nodes.iter().map(|node| Node {
+                    id: &node.id,
+                    name: &node.name,
+                    parent: node.parent_id.as_deref(),
+                    eligible: node.canonical_id.is_none()
+                        && node.spring_default.is_none()
+                        && !config.mapping_overrides.contains_key(&node.id),
+                }).collect();
+                let mut groups = std::collections::BTreeMap::<_, crate::management::SpringGroupSettings>::new();
+                for edge in secondary_auto::detect(&candidates) {
+                    if config.motion_owners.contains_key(&edge.node)
+                        || config.bone_grouping.as_ref().is_some_and(|group| group.primary_group(&edge.node)
+                            != crate::management::DEFAULT_BONE_GROUP)
+                    { continue; }
+                    let (id, name, preset) = edge.family.settings();
+                    let Some(preset) = providers::secondary_motion_preset(preset) else { continue; };
+                    let group = groups.entry(id).or_insert_with(|| crate::management::SpringGroupSettings {
+                        id: id.into(), name: name.into(), node_ids: Vec::new(), preset_id: preset.id,
+                        enabled: true, damping: preset.damping, influence: 0.65, gravity_scale: 1.0,
+                        collision_enabled: true, collision_scale: 1.0,
+                    });
+                    if !group.node_ids.contains(&edge.node) {
+                        group.node_ids.push(edge.node);
+                    }
+                }
+                rig.automatic_springs = groups.into_values().collect();
+            }
             Ok::<_, anyhow::Error>(rig)
         })
             .transpose()?
     };
+    let emote_library = emotes::load_library(&store)?;
+    let emote_asset_statuses = emote_library
+        .emotes
+        .iter()
+        .map(emotes::compute_asset_status)
+        .collect();
+    let dance_sessions = emotes::load_sessions(&store)?;
     let snapshot = Snapshot {
         renderer_status: renderer_status(&store, &state.companions)?,
         foot_plant_statuses: foot_plant_statuses(&store, &state.companions)?,
@@ -1125,17 +2099,28 @@ pub(crate) fn run() -> Result<()> {
         drag_hit_area: state.drag_hit_area,
         render_mode: state.render_mode,
         render_scale: if state.render_scale > 0.0 { state.render_scale } else { 1.0 },
+        graphics_adapters: super::rendering::enumerate_graphics_adapters(),
+        model_gpu: state.model_gpu.clone(),
+        model_gpu_status: store
+            .get::<crate::management::ActiveGraphicsStatus>(MODEL_GPU_STATUS)
+            .ok()
+            .flatten()
+            .unwrap_or_default(),
         providers,
         motion_providers,
         built_in_plugins: providers::built_in_catalog(&store)?,
         animation_directory,
         motion_names: state.motion_names(),
-        companions: state.companions,
+        companions: snapshot_companions(&store, state.companions),
         defaults: state.defaults,
         environment: state.environment,
         wander_area: state.wander_area,
         pause_processes: state.pause_processes,
         dance,
+        dance_sessions,
+        emote_preview: emotes::load_preview(&store).unwrap_or_default(),
+        emote_library,
+        emote_asset_statuses,
         rig,
         spring_presets: providers::secondary_motion_presets()?,
     };
@@ -1162,6 +2147,70 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stage_projection_defaults_to_perspective_and_preserves_saved_orthographic() -> Result<()> {
+        use crate::management::CameraProjection;
+
+        let store = Store::open(Path::new(":memory:"))?;
+        assert_eq!(environment(&store)?.camera_projection, CameraProjection::Perspective);
+
+        let state: Configuration = serde_json::from_value(serde_json::json!({
+            "next_id": 1, "companions": [], "environment": {"alwaysOnTop": true}
+        }))?;
+        assert_eq!(state.environment.camera_projection, CameraProjection::Perspective);
+
+        let state: Configuration = serde_json::from_value(serde_json::json!({
+            "next_id": 1, "companions": [], "environment": {"cameraProjection": "orthographic"}
+        }))?;
+        store.set(STATE, &state)?;
+        assert_eq!(environment(&store)?.camera_projection, CameraProjection::Orthographic);
+        Ok(())
+    }
+
+    #[test]
+    fn stage_performance_carries_preset_when_slot_depth_is_zero() -> Result<()> {
+        use crate::management::{FormationPreset, PlacementMode};
+
+        let mut store = Store::open(Path::new(":memory:"))?;
+        let state: Configuration = serde_json::from_value(serde_json::json!({
+            "next_id": 2,
+            "companions": [{
+                "id": "1", "name": "A", "model": "a.vrm", "provider": "vrm", "enabled": true,
+                "settings": {"roamingWidth": 1920, "roamingHeight": 1080,
+                    "debugIk": false, "debugSkeleton": false, "debugGaze": false},
+                "overrides": {}
+            }]
+        }))?;
+        store.set(STATE, &state)?;
+        let mut emote = EmoteDefinition {
+            id: "stage-test".into(),
+            name: "Stage test".into(),
+            shared_motion_path: Some("motion.vmd".into()),
+            formation: FormationPreset::Circle,
+            ..Default::default()
+        };
+        handle_emote_library(&mut store, &EmoteLibraryCommand::Save { emote: emote.clone() })?;
+        let request = Request::DanceControl {
+            character_id: "1".into(),
+            command: DanceCommand::StartPerformance {
+                emote_id: emote.id.clone(),
+                character_ids: vec!["1".into()],
+                slot_assignments: Default::default(),
+                placement_mode: PlacementMode::Automatic,
+                preview_only: true,
+            },
+        };
+        let active = handle_dance_control(&store, &request)?.expect("performance started");
+        assert_eq!(active.formation, FormationPreset::Circle);
+        assert_eq!(active.performers[0].offset_z, 0.0);
+        assert_eq!(emotes::load_sessions(&store)?[0].formation, FormationPreset::Circle);
+
+        emote.formation = FormationPreset::None;
+        handle_emote_library(&mut store, &EmoteLibraryCommand::Save { emote })?;
+        assert_eq!(emotes::load_sessions(&store)?[0].formation, FormationPreset::None);
+        Ok(())
+    }
+
+    #[test]
     fn legacy_taskbar_playlist_migrates_to_lay() {
         let legacy = Playlist {
             clips: vec!["/poses/window-lay.vrma".into()],
@@ -1186,24 +2235,132 @@ mod tests {
     fn stopping_a_dance_clears_the_shared_playback_state() {
         let store = Store::open(Path::new(":memory:")).unwrap();
         let dance = DancePlayback {
+            session_id: "sess-1".into(),
+            emote_id: None,
+            emote_name: None,
             character_id: "1".into(),
+            audio_owner_id: "1".into(),
             clip: "dance.vrma".into(),
             assignments: std::collections::BTreeMap::from([("1".into(), "dance.vrma".into())]),
+            performers: Vec::new(),
             playing: true,
             position_seconds: 1.0,
             duration_seconds: 10.0,
+            speed: 1.0,
+            looping: false,
+            motion_loop: false,
+            audio_loop: false,
+            end_behavior: EndBehavior::ReturnToIdle,
+            root_motion: RootMotionSettings::default(),
+            placement_mode: crate::management::PlacementMode::Automatic,
+            formation: crate::management::FormationPreset::None,
             volume: 0.8,
+            emote_volume: 1.0,
+            audio_path: None,
+            audio_offset_ms: 0,
             has_audio: false,
+            anchor_monotonic_ms: emotes::monotonic_now_ms(),
             updated_unix_ms: now_unix_ms(),
+            camera_enabled: false,
+            camera_motion_path: None,
+            camera_rig_path: None,
+            camera_scale: 1.0,
+            camera_framing: Default::default(),
+            camera_fov_deg: crate::management::EMOTE_CAMERA_DEFAULT_FOV_DEG,
+            camera_settings: None,
+            hold_at_end: false,
+            preview_only: false,
         };
         store.set(DANCE_PLAYBACK, &Some(dance)).unwrap();
         let request = Request::DanceControl {
             character_id: "1".into(),
-            command: DanceCommand::Stop,
+            command: DanceCommand::Stop { session_id: None },
         };
 
         assert!(handle_dance_control(&store, &request).unwrap().is_none());
         assert!(store.get::<DancePlayback>(DANCE_PLAYBACK).unwrap().is_none());
+    }
+
+    #[test]
+    fn sitting_characters_cannot_play_and_unload_active_dance() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        let mut config = Configuration {
+            companions: vec![
+                Character {
+                    id: "1".into(),
+                    identity: crate::management::CharacterIdentity {
+                        name: "Marche".into(),
+                        model: "model.vrm".into(),
+                        provider: "vrm".into(),
+                    },
+                    enabled: true,
+                    overrides: Default::default(),
+                    settings: default_settings(),
+                    position_revision: 0,
+                    scale_override: None,
+                    canvas_position: None,
+                    taskbar_placement: Some(crate::management::TaskbarPlacement {
+                        x: 100,
+                        y: 100,
+                        window: Some("win-1".into()),
+                        window_offset: None,
+                        panel: None,
+                        support_edge: false,
+                    }),
+                },
+                Character {
+                    id: "2".into(),
+                    identity: crate::management::CharacterIdentity {
+                        name: "Other".into(),
+                        model: "model2.vrm".into(),
+                        provider: "vrm".into(),
+                    },
+                    enabled: true,
+                    overrides: Default::default(),
+                    settings: default_settings(),
+                    position_revision: 0,
+                    scale_override: None,
+                    canvas_position: None,
+                    taskbar_placement: None,
+                },
+            ],
+            ..Default::default()
+        };
+        config.resolve();
+        store.set(STATE, &config).unwrap();
+
+        let blocked_play = Request::DanceControl {
+            character_id: "1".into(),
+            command: DanceCommand::Play {
+                clip: "dance.vrma".into(),
+            },
+        };
+        assert!(handle_dance_control(&store, &blocked_play).unwrap().is_none());
+
+        let play_all = Request::DanceControl {
+            character_id: "1".into(),
+            command: DanceCommand::PlayAll {
+                assignments: std::collections::BTreeMap::from([
+                    ("1".into(), "dance1.vrma".into()),
+                    ("2".into(), "dance2.vrma".into()),
+                ]),
+            },
+        };
+        let active = handle_dance_control(&store, &play_all).unwrap().unwrap();
+        assert_eq!(active.character_id, "2");
+        assert!(!active.assignments.contains_key("1"));
+
+        config.companions[1].taskbar_placement = Some(crate::management::TaskbarPlacement {
+            x: 200,
+            y: 200,
+            window: Some("win-2".into()),
+            window_offset: None,
+            panel: None,
+            support_edge: false,
+        });
+        let mut current = Some(active);
+        assert!(reconcile_dance_with_sitting(&config, &mut current));
+        assert!(current.is_none());
     }
 
     #[test]
@@ -1267,7 +2424,10 @@ mod tests {
     #[test]
     fn manual_mapping_conflicts_with_an_automatically_inferred_target_are_rejected() {
         let rig = crate::management::RigSnapshot {
+            automatic_springs: Vec::new(),
             mapping_targets: vec![],
+            append_constraints_count: 0,
+            cycle_diagnostics: 0,
             nodes: vec![
                 crate::management::RigNodeSnapshot {
                     id: "n:1".into(), name: "hips".into(), parent_id: None,
@@ -1380,6 +2540,7 @@ mod tests {
         assert_eq!(state.companions[0].settings.shared.size, 125);
         assert_eq!(state.companions[0].settings.shared.wander_mode, state.defaults.wander_mode);
         state.companions[0].overrides = Some(Overrides::default());
+        state.companions[0].scale_override = None;
         state.resolve();
         assert_eq!(state.companions[0].settings.shared.size, 150);
         assert!(state.companions[0].settings.debug_ik);
@@ -1393,6 +2554,55 @@ mod tests {
         assert!(!synced.settings.shared.foot_ik);
         assert!(!synced.overrides.as_ref().unwrap().is_independent());
         assert!(synced.settings.debug_ik);
+    }
+
+    #[test]
+    fn character_scaling_migrates_legacy_size_without_freezing_behavior() -> Result<()> {
+        use crate::management::{CharacterScale, ScaleMode};
+        let mut state: Configuration = serde_json::from_value(serde_json::json!({
+            "next_id": 3,
+            "defaults": {"size": 150},
+            "companions": [{
+                "id": "1", "name": "Legacy", "model": "a.vrm", "provider": "vrm", "enabled": true,
+                "settings": {"size": 125, "roamingWidth": 1920, "roamingHeight": 1080,
+                    "debugIk": false, "debugSkeleton": false, "debugGaze": false},
+                "overrides": {"size": 125}
+            }, {
+                "id": "2", "name": "Local behavior", "model": "b.vrm", "provider": "vrm", "enabled": true,
+                "settings": {"roamingWidth": 1920, "roamingHeight": 1080,
+                    "debugIk": false, "debugSkeleton": false, "debugGaze": false},
+                "overrides": {"followCursor": true}
+            }]
+        }))?;
+        state.resolve();
+        assert_eq!(state.companions[0].settings.shared.size, 125);
+        assert_eq!(state.companions[0].settings.shared.scale_mode, ScaleMode::FitToHeight);
+        assert!(!state.companions[0].overrides.as_ref().unwrap().is_independent());
+        assert_eq!(state.companions[1].settings.shared.size, 150);
+
+        state.defaults.scale_mode = ScaleMode::ModelScale;
+        state.defaults.size = 170;
+        state.defaults.foot_ik = true;
+        state.resolve();
+        assert_eq!(state.companions[0].settings.shared.size, 125);
+        assert!(state.companions[0].settings.shared.foot_ik);
+        assert_eq!(state.companions[1].settings.shared.size, 170);
+        assert_eq!(state.companions[1].settings.shared.scale_mode, ScaleMode::ModelScale);
+        assert!(state.companions[1].settings.shared.follow_cursor);
+
+        let first = &mut state.companions[0];
+        first.scale_override = Some(CharacterScale { mode: ScaleMode::ModelScale, percent: 137 });
+        let mut reloaded: Configuration = serde_json::from_value(serde_json::to_value(state)?)?;
+        reloaded.resolve();
+        assert_eq!(reloaded.companions[0].settings.shared.size, 137);
+        reloaded.companions[1].scale_override = Some(CharacterScale { mode: ScaleMode::FitToHeight, percent: 135 });
+        reloaded.resolve();
+        assert_eq!(reloaded.companions[1].settings.shared.size, 135);
+        reloaded.companions[1].scale_override = None;
+        reloaded.resolve();
+        assert_eq!(reloaded.companions[1].settings.shared.size, 170);
+        assert!(reloaded.companions[1].settings.shared.follow_cursor);
+        Ok(())
     }
 
     #[test]
@@ -1457,5 +2667,160 @@ mod tests {
         assert!(overrides.get("danceLockX").is_none());
         assert!(overrides.get("danceLockY").is_none());
         assert!(overrides.get("danceLockZ").is_none());
+    }
+
+    #[test]
+    fn save_resets_offsets_for_default_layout() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(&dir.path().join("state.sqlite"))?;
+        let preview = crate::management::EmotePreviewState {
+            emote_id: "e1".into(),
+            formation: crate::management::FormationPreset::Line,
+            spacing_percent: 100.0,
+            placement_mode: crate::management::PlacementMode::Automatic,
+            performers: vec![crate::management::ActivePerformer {
+                character_id: "c1".into(),
+                slot_id: None,
+                slot_label: None,
+                motion_path: "a.vmd".into(),
+                timing_offset_ms: 0,
+                pre_start: crate::management::PreStartBehavior::HoldFirstPose,
+                offset_x: 1.5,
+                offset_y: 0.25,
+                offset_z: -0.75,
+                yaw_degrees: 30.0,
+            }],
+        };
+        emotes::save_preview(&store, &Some(preview))?;
+        let emote = EmoteDefinition {
+            id: "e1".into(),
+            name: "Reset".into(),
+            formation: crate::management::FormationPreset::None,
+            ..Default::default()
+        };
+        handle_emote_library(&mut store, &EmoteLibraryCommand::Save { emote })?;
+        let updated = emotes::load_preview(&store)?.expect("preview preserved");
+        assert_eq!(updated.performers[0].offset_x, 0.0);
+        assert_eq!(updated.performers[0].offset_y, 0.0);
+        assert_eq!(updated.performers[0].offset_z, 0.0);
+        assert_eq!(updated.performers[0].yaw_degrees, 0.0);
+        Ok(())
+    }
+
+    #[test]
+    fn replacing_fixed_performers_preserves_the_running_session() -> Result<()> {
+        use crate::management::{PerformerMode, PerformerSlotDefinition, PlacementMode};
+
+        let mut store = Store::open(Path::new(":memory:"))?;
+        let companions = ["1", "2"].map(|id| serde_json::json!({
+            "id": id, "name": id, "model": "a.vrm", "provider": "vrm", "enabled": true,
+            "settings": {"roamingWidth": 1920, "roamingHeight": 1080,
+                "debugIk": false, "debugSkeleton": false, "debugGaze": false},
+            "overrides": {}
+        }));
+        let state: Configuration = serde_json::from_value(serde_json::json!({ "next_id": 3, "companions": companions }))?;
+        store.set(STATE, &state)?;
+        let emote = EmoteDefinition {
+            id: "fixed-test".into(),
+            name: "Fixed test".into(),
+            shared_motion_path: Some("motion.vmd".into()),
+            performer_mode: PerformerMode::FixedSlots,
+            slots: vec![PerformerSlotDefinition { id: "lead".into(), ..Default::default() }],
+            ..Default::default()
+        };
+        handle_emote_library(&mut store, &EmoteLibraryCommand::Save { emote: emote.clone() })?;
+        let command = |command| Request::DanceControl { character_id: String::new(), command };
+        let started = handle_dance_control(&store, &command(DanceCommand::StartPerformance {
+            emote_id: emote.id,
+            character_ids: vec!["1".into()],
+            slot_assignments: [("1".into(), "lead".into())].into(),
+            placement_mode: PlacementMode::Automatic,
+            preview_only: false,
+        }))?.context("performance started")?;
+
+        let updated = handle_dance_control(&store, &command(DanceCommand::SetPerformers {
+            session_id: started.session_id.clone(),
+            character_ids: vec!["2".into(), "1".into()],
+            slot_assignments: [("2".into(), "lead".into())].into(),
+        }))?.context("performance continued")?;
+        assert_eq!(updated.session_id, started.session_id);
+        assert_eq!(updated.anchor_monotonic_ms, started.anchor_monotonic_ms);
+        assert_eq!(updated.audio_owner_id, "2");
+        assert_eq!(updated.performers.len(), 1);
+        assert!(emotes::session_for_character(std::slice::from_ref(&updated), "1").is_none());
+        assert!(emotes::session_for_character(&[updated], "2").is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn seek_pause_resume_preserves_monotonic_position() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::open(&dir.path().join("state.sqlite"))?;
+        let session = DancePlayback {
+            session_id: "s1".into(),
+            emote_id: Some("e1".into()),
+            emote_name: Some("Test".into()),
+            character_id: "c1".into(),
+            audio_owner_id: "c1".into(),
+            clip: "a.vmd".into(),
+            assignments: std::collections::BTreeMap::from([("c1".into(), "a.vmd".into())]),
+            performers: Vec::new(),
+            playing: true,
+            position_seconds: 0.0,
+            duration_seconds: 120.0,
+            speed: 1.0,
+            looping: false,
+            motion_loop: false,
+            audio_loop: false,
+            end_behavior: EndBehavior::ReturnToIdle,
+            root_motion: RootMotionSettings::default(),
+            placement_mode: crate::management::PlacementMode::Automatic,
+            formation: crate::management::FormationPreset::None,
+            volume: 0.8,
+            emote_volume: 1.0,
+            audio_path: None,
+            audio_offset_ms: 0,
+            has_audio: false,
+            anchor_monotonic_ms: emotes::monotonic_now_ms(),
+            updated_unix_ms: now_unix_ms(),
+            camera_enabled: false,
+            camera_motion_path: None,
+            camera_rig_path: None,
+            camera_scale: 1.0,
+            camera_framing: Default::default(),
+            camera_fov_deg: crate::management::EMOTE_CAMERA_DEFAULT_FOV_DEG,
+            camera_settings: None,
+            hold_at_end: false,
+            preview_only: false,
+        };
+        emotes::save_sessions(&store, &[session])?;
+        let req_seek = Request::DanceControl {
+            character_id: "c1".into(),
+            command: DanceCommand::Seek {
+                session_id: Some("s1".into()),
+                seconds: 42.5,
+            },
+        };
+        let after_seek = handle_dance_control(&store, &req_seek)?.expect("active session");
+        assert!((after_seek.position_seconds - 42.5).abs() < 1e-6);
+
+        let req_pause = Request::DanceControl {
+            character_id: "c1".into(),
+            command: DanceCommand::Pause {
+                session_id: Some("s1".into()),
+            },
+        };
+        let after_pause = handle_dance_control(&store, &req_pause)?.expect("paused session");
+        assert!(!after_pause.playing);
+        assert!(after_pause.position_seconds >= 42.5);
+
+        let req_stop = Request::DanceControl {
+            character_id: "c1".into(),
+            command: DanceCommand::Stop {
+                session_id: Some("s1".into()),
+            },
+        };
+        assert!(handle_dance_control(&store, &req_stop)?.is_none());
+        Ok(())
     }
 }

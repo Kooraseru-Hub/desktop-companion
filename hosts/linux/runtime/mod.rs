@@ -1,7 +1,11 @@
 //! Linux application integration and native Wayland/Plasma coordination.
 
+pub(crate) mod attach_surface;
 pub(crate) mod backdrop;
 mod behavior;
+pub(crate) mod diagnostics;
+mod diagnostics_control;
+mod diagnostics_profile;
 pub(crate) mod cursor;
 mod frame;
 mod hit_area;
@@ -14,6 +18,7 @@ pub(crate) mod panels;
 pub(crate) mod present;
 mod session;
 mod world;
+mod xdg_experimental;
 pub(crate) use session::validate_wander_area;
 mod area_picker;
 use crate::management::WanderArea;
@@ -34,6 +39,9 @@ pub(crate) struct Native;
 
 impl DesktopHost for Native {
     fn run(options: Options) -> Result<()> {
+        if options.experimental_xdg_attach {
+            return xdg_experimental::run(options);
+        }
         let store = Store::user()?;
         let factory = resources::Factory::locate()?;
         let mut selection = Selection::read(&store, factory.as_ref())?;

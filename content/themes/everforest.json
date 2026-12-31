@@ -1,0 +1,69 @@
+{
+  "family": "Everforest",
+  "upstream": {
+    "repository": "https://github.com/sainnhe/everforest",
+    "license": "MIT",
+    "attribution": "sainnhe"
+  },
+  "variants": [
+    {
+      "id": "preset:everforest/dark",
+      "variant": "Dark Medium",
+      "isDark": true,
+      "tokens": {
+        "bg": "#2D353B",
+        "base": "#232A2E",
+        "surface": "#343F44",
+        "fg": "#D3C6AA",
+        "subtext": "#859289",
+        "accent": "#A7C080",
+        "link": "#7FBBB3",
+        "border": "#475258"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    },
+    {
+      "id": "preset:everforest/light",
+      "variant": "Light Medium",
+      "isDark": false,
+      "tokens": {
+        "bg": "#FDF6E3",
+        "base": "#FFFBEF",
+        "surface": "#F4F0D9",
+        "fg": "#5C6A72",
+        "subtext": "#829181",
+        "accent": "#8DA101",
+        "link": "#3A94C5",
+        "border": "#E0DCC7"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    }
+  ],
+  "widgetStyle": "modern"
+}

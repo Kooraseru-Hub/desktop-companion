@@ -1,0 +1,1834 @@
+{
+  "schemaVersion": 1,
+  "family": "Liquid Glass",
+  "subcategory": "Materials",
+  "baseStyle": "system",
+  "upstream": {
+    "repository": "Desktop Companion",
+    "license": "Original preview material",
+    "attribution": "Desktop Companion"
+  },
+  "parameters": [
+    {
+      "id": "foregroundMode",
+      "type": "enum",
+      "label": "Text Color Mode",
+      "description": "Sets a single foreground polarity on the window surface. Adaptive follows the interface palette and uses neutral compensation behind the foreground.",
+      "group": "Surface",
+      "default": "adaptive",
+      "options": [
+        {
+          "value": "adaptive",
+          "label": "Adaptive"
+        },
+        {
+          "value": "light",
+          "label": "Light"
+        },
+        {
+          "value": "dark",
+          "label": "Dark"
+        },
+        {
+          "value": "custom",
+          "label": "Custom"
+        }
+      ],
+      "requiresThemeForeground": true
+    },
+    {
+      "id": "foregroundColor",
+      "type": "color",
+      "label": "Custom Text Color",
+      "description": "Sets the preferred foreground color for the glass window.",
+      "group": "Surface",
+      "default": "#FFFFFF",
+      "requiresThemeForeground": true,
+      "enabledBy": "foregroundMode",
+      "enabledByValue": "custom",
+      "disabledReason": "Set Text Color Mode to Custom."
+    },
+    {
+      "id": "glassOpacity",
+      "type": "int",
+      "label": "Opacity",
+      "description": "Controls the neutral backing opacity without fading text or icons. Accessibility contrast may raise the effective opacity while preserving this value.",
+      "group": "Surface",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "default": 65
+    },
+    {
+      "id": "tintStrength",
+      "type": "int",
+      "label": "Tint Intensity",
+      "description": "Controls how strongly the selected tint influences the material.",
+      "group": "Surface",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "default": 0,
+      "requiresManagedCompositor": true
+    },
+    {
+      "id": "tintColor",
+      "type": "color",
+      "label": "Glass Tint",
+      "description": "Determines the color introduced by the glass material.",
+      "group": "Surface",
+      "default": "#FFFFFF",
+      "requiresManagedCompositor": true
+    },
+    {
+      "id": "compositorSaturation",
+      "type": "int",
+      "label": "Saturation",
+      "description": "Adjusts the saturation of colors transmitted through the glass.",
+      "group": "Surface",
+      "min": 0,
+      "max": 200,
+      "step": 1,
+      "unit": "%",
+      "default": 100,
+      "requiresManagedCompositor": true
+    },
+    {
+      "id": "compositorBrightness",
+      "type": "int",
+      "label": "Brightness",
+      "description": "Adjusts the brightness of colors transmitted through the glass.",
+      "group": "Surface",
+      "min": 0,
+      "max": 200,
+      "step": 1,
+      "unit": "%",
+      "default": 100,
+      "requiresManagedCompositor": true
+    },
+    {
+      "id": "compositorContrast",
+      "type": "int",
+      "label": "Contrast",
+      "description": "Adjusts the contrast of colors transmitted through the glass.",
+      "group": "Surface",
+      "min": 0,
+      "max": 200,
+      "step": 1,
+      "unit": "%",
+      "default": 100,
+      "requiresManagedCompositor": true
+    },
+    {
+      "id": "diffusionLevel",
+      "type": "int",
+      "label": "Diffusion Level",
+      "description": "Selects one of the upstream compositor’s discrete blur kernels.",
+      "group": "Optics",
+      "min": 1,
+      "max": 15,
+      "step": 1,
+      "unit": "",
+      "default": 4,
+      "requiresManagedCompositor": true
+    },
+    {
+      "id": "refractionEnabled",
+      "type": "bool",
+      "label": "Refraction",
+      "description": "Enables optical displacement without changing the diffusion kernel or disabling the theme.",
+      "group": "Optics",
+      "default": true,
+      "requiresManagedCompositor": true
+    },
+    {
+      "id": "refractionStrength",
+      "type": "int",
+      "label": "Refraction Strength",
+      "description": "Controls how much the transmitted backdrop is displaced.",
+      "group": "Optics",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "default": 45,
+      "requiresManagedCompositor": true,
+      "enabledBy": "refractionEnabled",
+      "disabledReason": "Enable Refraction to adjust its strength."
+    },
+    {
+      "id": "refractionWidth",
+      "type": "int",
+      "label": "Refraction Width",
+      "description": "Controls how far the refractive region extends inward. The shader bounds the result by the window size.",
+      "group": "Optics",
+      "min": 0,
+      "max": 200,
+      "step": 1,
+      "unit": " px",
+      "default": 30,
+      "requiresManagedCompositor": true,
+      "enabledBy": "refractionEnabled",
+      "activeWhenAny": [
+        "refractionStrength"
+      ],
+      "disabledReason": "Enable Refraction and set its strength above zero."
+    },
+    {
+      "id": "chromaticDispersion",
+      "type": "int",
+      "label": "Chromatic Dispersion",
+      "description": "Controls the separation of color channels during refraction.",
+      "group": "Optics",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "default": 0,
+      "requiresManagedCompositor": true,
+      "enabledBy": "refractionEnabled",
+      "activeWhenAny": [
+        "refractionStrength"
+      ],
+      "disabledReason": "Enable Refraction and set its strength above zero."
+    },
+    {
+      "id": "cornerRadius",
+      "type": "double",
+      "label": "Window corner radius",
+      "description": "Sets the management window's client-side silhouette.",
+      "group": "Geometry",
+      "min": 10,
+      "max": 30,
+      "step": 1,
+      "unit": " px",
+      "default": 19,
+      "requiresManagedCompositor": true
+    },
+    {
+      "id": "controlCornerRadius",
+      "type": "double",
+      "label": "Control corner radius",
+      "description": "Sets the geometry radius used by material-backed controls.",
+      "group": "Elements",
+      "min": 0,
+      "max": 24,
+      "step": 1,
+      "unit": " px",
+      "default": 7,
+      "scope": "All Elements"
+    },
+    {
+      "id": "glossIntensity",
+      "type": "int",
+      "label": "Control specular",
+      "description": "Controls liquid-rust's actual specular lighting on GPU-rendered control materials. The desktop window surface has no app-readable backdrop for this shader.",
+      "group": "Elements",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "default": 65,
+      "requiresOpticalWorker": true,
+      "scope": "All Elements"
+    },
+    {
+      "id": "edgeGloss",
+      "type": "int",
+      "label": "Edge gloss",
+      "description": "Controls the brightness of the upstream control material’s inner rim highlights.",
+      "group": "Elements",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "default": 75,
+      "requiresOpticalWorker": true,
+      "scope": "All Elements"
+    },
+    {
+      "id": "controlHighlightSpread",
+      "type": "int",
+      "label": "Control Highlight Spread",
+      "description": "Widens the upstream specular highlight around control edges. Requires the GPU material worker.",
+      "group": "Elements",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "default": 20,
+      "requiresOpticalWorker": true,
+      "activeWhenAny": [
+        "glossIntensity"
+      ],
+      "disabledReason": "Set Control Specular above 0% to adjust its spread.",
+      "scope": "All Elements"
+    },
+    {
+      "id": "controlEdgeShade",
+      "type": "int",
+      "label": "Control Edge Shading",
+      "description": "Scales the upstream soft shadow along the lit edge of control materials. Requires the GPU material worker.",
+      "group": "Elements",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "default": 75,
+      "requiresOpticalWorker": true,
+      "scope": "All Elements"
+    },
+    {
+      "id": "controlLightAngle",
+      "type": "int",
+      "label": "Control light direction",
+      "description": "Rotates liquid-rust’s light for compatible control materials. Zero degrees points from the top. This does not change the window’s backdrop.",
+      "group": "Elements",
+      "min": 0,
+      "max": 360,
+      "step": 1,
+      "unit": "°",
+      "default": 0,
+      "requiresOpticalWorker": true,
+      "activeWhenAny": [
+        "glossIntensity",
+        "edgeGloss"
+      ],
+      "disabledReason": "Enable a control gloss property to adjust light direction.",
+      "scope": "All Elements"
+    },
+    {
+      "id": "controlOpacity",
+      "type": "int",
+      "label": "Control Opacity",
+      "description": "Sets the fill strength of recessed and foreground controls over the shared glass surface.",
+      "group": "Elements",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "default": 34,
+      "scope": "All Elements"
+    },
+    {
+      "id": "color_all_fill",
+      "type": "color",
+      "label": "Control Fill Color",
+      "description": "Overrides the control surface color.",
+      "group": "Elements",
+      "scope": "All Elements",
+      "default": "inherit",
+      "controlColor": {
+        "role": "all",
+        "slot": "fill"
+      }
+    },
+    {
+      "id": "color_all_text",
+      "type": "color",
+      "label": "Control Text",
+      "description": "Overrides the color of control text or its indicator.",
+      "group": "Elements",
+      "scope": "All Elements",
+      "default": "inherit",
+      "controlColor": {
+        "role": "all",
+        "slot": "text"
+      },
+      "requiresThemeForeground": true
+    },
+    {
+      "id": "color_all_selection",
+      "type": "color",
+      "label": "Selection Color",
+      "description": "Overrides the color used to show selection or progress.",
+      "group": "Elements",
+      "scope": "All Elements",
+      "default": "inherit",
+      "controlColor": {
+        "role": "all",
+        "slot": "selection"
+      }
+    },
+    {
+      "id": "color_all_focus",
+      "type": "color",
+      "label": "Focus Outline",
+      "description": "Overrides the keyboard focus outline color.",
+      "disabledReason": "Accessibility is managing the focus outline.",
+      "group": "Elements",
+      "scope": "All Elements",
+      "default": "inherit",
+      "controlColor": {
+        "role": "all",
+        "slot": "focus"
+      }
+    },
+    {
+      "id": "role_buttons_override",
+      "type": "bool",
+      "label": "Inherit Default Material",
+      "description": "Uses the theme’s default material properties for the selected category.",
+      "group": "Elements",
+      "scope": "Buttons",
+      "default": false,
+      "invertToggle": true
+    },
+    {
+      "id": "role_buttons_opacity",
+      "type": "int",
+      "label": "Opacity",
+      "description": "Controls the opacity of the coat in this scope. Text and icons keep their normal opacity.",
+      "group": "Elements",
+      "scope": "Buttons",
+      "default": 34,
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "enabledBy": "role_buttons_override",
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "role_buttons_radius",
+      "type": "double",
+      "label": "Corner Radius",
+      "description": "Controls the corner radius in this scope, limited by the height of the control.",
+      "group": "Elements",
+      "scope": "Buttons",
+      "default": 7,
+      "min": 0,
+      "max": 24,
+      "step": 1,
+      "unit": "px",
+      "enabledBy": "role_buttons_override",
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "role_buttons_variant",
+      "type": "enum",
+      "label": "Material Variant",
+      "description": "Selects an upstream liquid-rust material preset. Automatic keeps the default material for each control state. GPU material worker required.",
+      "group": "Elements",
+      "scope": "Buttons",
+      "default": "auto",
+      "options": [
+        {
+          "value": "auto",
+          "label": "Automatic"
+        },
+        {
+          "value": "regular",
+          "label": "Regular"
+        },
+        {
+          "value": "clear",
+          "label": "Clear"
+        },
+        {
+          "value": "tinted",
+          "label": "Tinted"
+        }
+      ],
+      "enabledBy": "role_buttons_override",
+      "requiresOpticalWorker": true,
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "color_buttons_fill",
+      "type": "color",
+      "label": "Button Fill",
+      "description": "Overrides the control surface color.",
+      "group": "Elements",
+      "scope": "Buttons",
+      "default": "inherit",
+      "controlColor": {
+        "role": "buttons",
+        "slot": "fill"
+      }
+    },
+    {
+      "id": "color_buttons_text",
+      "type": "color",
+      "label": "Button Text",
+      "description": "Overrides the color of control text or its indicator.",
+      "group": "Elements",
+      "scope": "Buttons",
+      "default": "inherit",
+      "controlColor": {
+        "role": "buttons",
+        "slot": "text"
+      },
+      "requiresThemeForeground": true
+    },
+    {
+      "id": "response_buttons_hover",
+      "type": "int",
+      "label": "Hover response",
+      "description": "Controls how strongly the element responds to hover input.",
+      "group": "Elements",
+      "scope": "Buttons",
+      "default": -1,
+      "min": -1,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "elementResponse": {
+        "role": "buttons",
+        "state": "hover"
+      }
+    },
+    {
+      "id": "response_buttons_press",
+      "type": "int",
+      "label": "Press response",
+      "description": "Controls how strongly the element responds to press input.",
+      "group": "Elements",
+      "scope": "Buttons",
+      "default": -1,
+      "min": -1,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "elementResponse": {
+        "role": "buttons",
+        "state": "press"
+      }
+    },
+    {
+      "id": "color_primary_fill",
+      "type": "color",
+      "label": "Action Fill",
+      "description": "Overrides the control surface color.",
+      "group": "Elements",
+      "scope": "Primary Actions",
+      "default": "inherit",
+      "controlColor": {
+        "role": "primary",
+        "slot": "fill"
+      }
+    },
+    {
+      "id": "color_primary_text",
+      "type": "color",
+      "label": "Action Text",
+      "description": "Overrides the color of control text or its indicator.",
+      "group": "Elements",
+      "scope": "Primary Actions",
+      "default": "inherit",
+      "controlColor": {
+        "role": "primary",
+        "slot": "text"
+      },
+      "requiresThemeForeground": true
+    },
+    {
+      "id": "response_primary_hover",
+      "type": "int",
+      "label": "Hover response",
+      "description": "Controls how strongly the element responds to hover input.",
+      "group": "Elements",
+      "scope": "Primary Actions",
+      "default": -1,
+      "min": -1,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "elementResponse": {
+        "role": "primary",
+        "state": "hover"
+      }
+    },
+    {
+      "id": "response_primary_press",
+      "type": "int",
+      "label": "Press response",
+      "description": "Controls how strongly the element responds to press input.",
+      "group": "Elements",
+      "scope": "Primary Actions",
+      "default": -1,
+      "min": -1,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "elementResponse": {
+        "role": "primary",
+        "state": "press"
+      }
+    },
+    {
+      "id": "color_destructive_fill",
+      "type": "color",
+      "label": "Action Fill",
+      "description": "Overrides the control surface color.",
+      "group": "Elements",
+      "scope": "Destructive Actions",
+      "default": "inherit",
+      "controlColor": {
+        "role": "destructive",
+        "slot": "fill"
+      }
+    },
+    {
+      "id": "color_destructive_text",
+      "type": "color",
+      "label": "Action Text",
+      "description": "Overrides the color of control text or its indicator.",
+      "group": "Elements",
+      "scope": "Destructive Actions",
+      "default": "inherit",
+      "controlColor": {
+        "role": "destructive",
+        "slot": "text"
+      },
+      "requiresThemeForeground": true
+    },
+    {
+      "id": "response_destructive_hover",
+      "type": "int",
+      "label": "Hover response",
+      "description": "Controls how strongly the element responds to hover input.",
+      "group": "Elements",
+      "scope": "Destructive Actions",
+      "default": -1,
+      "min": -1,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "elementResponse": {
+        "role": "destructive",
+        "state": "hover"
+      }
+    },
+    {
+      "id": "response_destructive_press",
+      "type": "int",
+      "label": "Press response",
+      "description": "Controls how strongly the element responds to press input.",
+      "group": "Elements",
+      "scope": "Destructive Actions",
+      "default": -1,
+      "min": -1,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "elementResponse": {
+        "role": "destructive",
+        "state": "press"
+      }
+    },
+    {
+      "id": "role_navigation_override",
+      "type": "bool",
+      "label": "Inherit Default Material",
+      "description": "Uses the theme’s default material properties for the selected category.",
+      "group": "Elements",
+      "scope": "Navigation Buttons",
+      "default": false,
+      "invertToggle": true
+    },
+    {
+      "id": "role_navigation_opacity",
+      "type": "int",
+      "label": "Opacity",
+      "description": "Controls the opacity of the coat in this scope. Text and icons keep their normal opacity.",
+      "group": "Elements",
+      "scope": "Navigation Buttons",
+      "default": 34,
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "enabledBy": "role_navigation_override",
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "role_navigation_radius",
+      "type": "double",
+      "label": "Corner Radius",
+      "description": "Controls the corner radius in this scope, limited by the height of the control.",
+      "group": "Elements",
+      "scope": "Navigation Buttons",
+      "default": 7,
+      "min": 0,
+      "max": 24,
+      "step": 1,
+      "unit": "px",
+      "enabledBy": "role_navigation_override",
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "role_navigation_variant",
+      "type": "enum",
+      "label": "Material Variant",
+      "description": "Selects an upstream liquid-rust material preset. Automatic keeps the default material for each control state. GPU material worker required.",
+      "group": "Elements",
+      "scope": "Navigation Buttons",
+      "default": "auto",
+      "options": [
+        {
+          "value": "auto",
+          "label": "Automatic"
+        },
+        {
+          "value": "regular",
+          "label": "Regular"
+        },
+        {
+          "value": "clear",
+          "label": "Clear"
+        },
+        {
+          "value": "tinted",
+          "label": "Tinted"
+        }
+      ],
+      "enabledBy": "role_navigation_override",
+      "requiresOpticalWorker": true,
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "color_navigation_fill",
+      "type": "color",
+      "label": "Button Fill",
+      "description": "Overrides the control surface color.",
+      "group": "Elements",
+      "scope": "Navigation Buttons",
+      "default": "inherit",
+      "controlColor": {
+        "role": "navigation",
+        "slot": "fill"
+      }
+    },
+    {
+      "id": "color_navigation_text",
+      "type": "color",
+      "label": "Button Text",
+      "description": "Overrides the color of control text or its indicator.",
+      "group": "Elements",
+      "scope": "Navigation Buttons",
+      "default": "inherit",
+      "controlColor": {
+        "role": "navigation",
+        "slot": "text"
+      },
+      "requiresThemeForeground": true
+    },
+    {
+      "id": "color_navigation_selection",
+      "type": "color",
+      "label": "Selected Fill",
+      "description": "Overrides the color used to show selection or progress.",
+      "group": "Elements",
+      "scope": "Navigation Buttons",
+      "default": "inherit",
+      "controlColor": {
+        "role": "navigation",
+        "slot": "selection"
+      }
+    },
+    {
+      "id": "response_navigation_hover",
+      "type": "int",
+      "label": "Hover response",
+      "description": "Controls how strongly the element responds to hover input.",
+      "group": "Elements",
+      "scope": "Navigation Buttons",
+      "default": -1,
+      "min": -1,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "elementResponse": {
+        "role": "navigation",
+        "state": "hover"
+      }
+    },
+    {
+      "id": "response_navigation_press",
+      "type": "int",
+      "label": "Press response",
+      "description": "Controls how strongly the element responds to press input.",
+      "group": "Elements",
+      "scope": "Navigation Buttons",
+      "default": -1,
+      "min": -1,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "elementResponse": {
+        "role": "navigation",
+        "state": "press"
+      }
+    },
+    {
+      "id": "role_tabs_override",
+      "type": "bool",
+      "label": "Inherit Default Material",
+      "description": "Uses the theme’s default material properties for the selected category.",
+      "group": "Elements",
+      "scope": "Tabs",
+      "default": false,
+      "invertToggle": true
+    },
+    {
+      "id": "role_tabs_opacity",
+      "type": "int",
+      "label": "Opacity",
+      "description": "Controls the opacity of the coat in this scope. Text and icons keep their normal opacity.",
+      "group": "Elements",
+      "scope": "Tabs",
+      "default": 34,
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "enabledBy": "role_tabs_override",
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "role_tabs_radius",
+      "type": "double",
+      "label": "Corner Radius",
+      "description": "Controls the corner radius in this scope, limited by the height of the control.",
+      "group": "Elements",
+      "scope": "Tabs",
+      "default": 7,
+      "min": 0,
+      "max": 24,
+      "step": 1,
+      "unit": "px",
+      "enabledBy": "role_tabs_override",
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "role_tabs_variant",
+      "type": "enum",
+      "label": "Material Variant",
+      "description": "Selects an upstream liquid-rust material preset. Automatic keeps the default material for each control state. GPU material worker required.",
+      "group": "Elements",
+      "scope": "Tabs",
+      "default": "auto",
+      "options": [
+        {
+          "value": "auto",
+          "label": "Automatic"
+        },
+        {
+          "value": "regular",
+          "label": "Regular"
+        },
+        {
+          "value": "clear",
+          "label": "Clear"
+        },
+        {
+          "value": "tinted",
+          "label": "Tinted"
+        }
+      ],
+      "enabledBy": "role_tabs_override",
+      "requiresOpticalWorker": true,
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "color_tabs_fill",
+      "type": "color",
+      "label": "Tab Fill",
+      "description": "Overrides the control surface color.",
+      "group": "Elements",
+      "scope": "Tabs",
+      "default": "inherit",
+      "controlColor": {
+        "role": "tabs",
+        "slot": "fill"
+      }
+    },
+    {
+      "id": "color_tabs_text",
+      "type": "color",
+      "label": "Tab Text",
+      "description": "Overrides the color of control text or its indicator.",
+      "group": "Elements",
+      "scope": "Tabs",
+      "default": "inherit",
+      "controlColor": {
+        "role": "tabs",
+        "slot": "text"
+      },
+      "requiresThemeForeground": true
+    },
+    {
+      "id": "color_tabs_selection",
+      "type": "color",
+      "label": "Selected Fill",
+      "description": "Overrides the color used to show selection or progress.",
+      "group": "Elements",
+      "scope": "Tabs",
+      "default": "inherit",
+      "controlColor": {
+        "role": "tabs",
+        "slot": "selection"
+      }
+    },
+    {
+      "id": "response_tabs_hover",
+      "type": "int",
+      "label": "Hover response",
+      "description": "Controls how strongly the element responds to hover input.",
+      "group": "Elements",
+      "scope": "Tabs",
+      "default": -1,
+      "min": -1,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "elementResponse": {
+        "role": "tabs",
+        "state": "hover"
+      }
+    },
+    {
+      "id": "response_tabs_press",
+      "type": "int",
+      "label": "Press response",
+      "description": "Controls how strongly the element responds to press input.",
+      "group": "Elements",
+      "scope": "Tabs",
+      "default": -1,
+      "min": -1,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "elementResponse": {
+        "role": "tabs",
+        "state": "press"
+      }
+    },
+    {
+      "id": "role_inputs_override",
+      "type": "bool",
+      "label": "Inherit Default Material",
+      "description": "Uses the theme’s default material properties for the selected category.",
+      "group": "Elements",
+      "scope": "Text Inputs",
+      "default": false,
+      "invertToggle": true
+    },
+    {
+      "id": "role_inputs_opacity",
+      "type": "int",
+      "label": "Opacity",
+      "description": "Controls the opacity of the coat in this scope. Text and icons keep their normal opacity.",
+      "group": "Elements",
+      "scope": "Text Inputs",
+      "default": 34,
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "enabledBy": "role_inputs_override",
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "role_inputs_radius",
+      "type": "double",
+      "label": "Corner Radius",
+      "description": "Controls the corner radius in this scope, limited by the height of the control.",
+      "group": "Elements",
+      "scope": "Text Inputs",
+      "default": 7,
+      "min": 0,
+      "max": 24,
+      "step": 1,
+      "unit": "px",
+      "enabledBy": "role_inputs_override",
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "role_inputs_variant",
+      "type": "enum",
+      "label": "Material Variant",
+      "description": "Selects an upstream liquid-rust material preset. Automatic keeps the default material for each control state. GPU material worker required.",
+      "group": "Elements",
+      "scope": "Text Inputs",
+      "default": "auto",
+      "options": [
+        {
+          "value": "auto",
+          "label": "Automatic"
+        },
+        {
+          "value": "regular",
+          "label": "Regular"
+        },
+        {
+          "value": "clear",
+          "label": "Clear"
+        },
+        {
+          "value": "tinted",
+          "label": "Tinted"
+        }
+      ],
+      "enabledBy": "role_inputs_override",
+      "requiresOpticalWorker": true,
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "color_inputs_fill",
+      "type": "color",
+      "label": "Input Fill",
+      "description": "Overrides the control surface color.",
+      "group": "Elements",
+      "scope": "Text Inputs",
+      "default": "inherit",
+      "controlColor": {
+        "role": "inputs",
+        "slot": "fill"
+      }
+    },
+    {
+      "id": "color_inputs_text",
+      "type": "color",
+      "label": "Input Text",
+      "description": "Overrides the color of control text or its indicator.",
+      "group": "Elements",
+      "scope": "Text Inputs",
+      "default": "inherit",
+      "controlColor": {
+        "role": "inputs",
+        "slot": "text"
+      },
+      "requiresThemeForeground": true
+    },
+    {
+      "id": "color_inputs_selection",
+      "type": "color",
+      "label": "Text Selection",
+      "description": "Overrides the color used to show selection or progress.",
+      "group": "Elements",
+      "scope": "Text Inputs",
+      "default": "inherit",
+      "controlColor": {
+        "role": "inputs",
+        "slot": "selection"
+      }
+    },
+    {
+      "id": "response_inputs_hover",
+      "type": "int",
+      "label": "Hover response",
+      "description": "Controls how strongly the element responds to hover input.",
+      "group": "Elements",
+      "scope": "Text Inputs",
+      "default": -1,
+      "min": -1,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "elementResponse": {
+        "role": "inputs",
+        "state": "hover"
+      }
+    },
+    {
+      "id": "response_inputs_press",
+      "type": "int",
+      "label": "Press response",
+      "description": "Controls how strongly the element responds to press input.",
+      "group": "Elements",
+      "scope": "Text Inputs",
+      "default": -1,
+      "min": -1,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "elementResponse": {
+        "role": "inputs",
+        "state": "press"
+      }
+    },
+    {
+      "id": "role_selection_override",
+      "type": "bool",
+      "label": "Inherit Default Material",
+      "description": "Uses the theme’s default material properties for the selected category.",
+      "group": "Elements",
+      "scope": "Selection Indicators",
+      "default": false,
+      "invertToggle": true
+    },
+    {
+      "id": "role_selection_opacity",
+      "type": "int",
+      "label": "Opacity",
+      "description": "Controls the opacity of the coat in this scope. Text and icons keep their normal opacity.",
+      "group": "Elements",
+      "scope": "Selection Indicators",
+      "default": 34,
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "enabledBy": "role_selection_override",
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "role_selection_radius",
+      "type": "double",
+      "label": "Corner Radius",
+      "description": "Controls the corner radius in this scope, limited by the height of the control.",
+      "group": "Elements",
+      "scope": "Selection Indicators",
+      "default": 7,
+      "min": 0,
+      "max": 24,
+      "step": 1,
+      "unit": "px",
+      "enabledBy": "role_selection_override",
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "role_selection_variant",
+      "type": "enum",
+      "label": "Material Variant",
+      "description": "Selects an upstream liquid-rust material preset. Automatic keeps the default material for each control state. GPU material worker required.",
+      "group": "Elements",
+      "scope": "Selection Indicators",
+      "default": "auto",
+      "options": [
+        {
+          "value": "auto",
+          "label": "Automatic"
+        },
+        {
+          "value": "regular",
+          "label": "Regular"
+        },
+        {
+          "value": "clear",
+          "label": "Clear"
+        },
+        {
+          "value": "tinted",
+          "label": "Tinted"
+        }
+      ],
+      "enabledBy": "role_selection_override",
+      "requiresOpticalWorker": true,
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "color_selection_selection",
+      "type": "color",
+      "label": "Selected Fill",
+      "description": "Overrides the color used to show selection or progress.",
+      "group": "Elements",
+      "scope": "Selection Indicators",
+      "default": "inherit",
+      "controlColor": {
+        "role": "selection",
+        "slot": "selection"
+      }
+    },
+    {
+      "id": "color_selection_text",
+      "type": "color",
+      "label": "Selected Text",
+      "description": "Overrides the color of control text or its indicator.",
+      "group": "Elements",
+      "scope": "Selection Indicators",
+      "default": "inherit",
+      "controlColor": {
+        "role": "selection",
+        "slot": "text"
+      },
+      "requiresThemeForeground": true
+    },
+    {
+      "id": "response_selection_hover",
+      "type": "int",
+      "label": "Hover response",
+      "description": "Controls how strongly the element responds to hover input.",
+      "group": "Elements",
+      "scope": "Selection Indicators",
+      "default": -1,
+      "min": -1,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "elementResponse": {
+        "role": "selection",
+        "state": "hover"
+      }
+    },
+    {
+      "id": "role_sliderThumbs_override",
+      "type": "bool",
+      "label": "Inherit Default Material",
+      "description": "Uses the theme’s default material properties for the selected category.",
+      "group": "Elements",
+      "scope": "Slider Thumbs",
+      "default": false,
+      "invertToggle": true
+    },
+    {
+      "id": "role_sliderThumbs_opacity",
+      "type": "int",
+      "label": "Opacity",
+      "description": "Controls the opacity of the coat in this scope. Text and icons keep their normal opacity.",
+      "group": "Elements",
+      "scope": "Slider Thumbs",
+      "default": 34,
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "enabledBy": "role_sliderThumbs_override",
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "role_sliderThumbs_variant",
+      "type": "enum",
+      "label": "Material Variant",
+      "description": "Selects an upstream liquid-rust material preset. Automatic keeps the default material for each control state. GPU material worker required.",
+      "group": "Elements",
+      "scope": "Slider Thumbs",
+      "default": "auto",
+      "options": [
+        {
+          "value": "auto",
+          "label": "Automatic"
+        },
+        {
+          "value": "regular",
+          "label": "Regular"
+        },
+        {
+          "value": "clear",
+          "label": "Clear"
+        },
+        {
+          "value": "tinted",
+          "label": "Tinted"
+        }
+      ],
+      "enabledBy": "role_sliderThumbs_override",
+      "requiresOpticalWorker": true,
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "color_sliderThumbs_fill",
+      "type": "color",
+      "label": "Thumb Fill",
+      "description": "Overrides the control surface color.",
+      "group": "Elements",
+      "scope": "Slider Thumbs",
+      "default": "inherit",
+      "controlColor": {
+        "role": "sliderThumbs",
+        "slot": "fill"
+      }
+    },
+    {
+      "id": "response_sliderThumbs_hover",
+      "type": "int",
+      "label": "Hover response",
+      "description": "Controls how strongly the element responds to hover input.",
+      "group": "Elements",
+      "scope": "Slider Thumbs",
+      "default": -1,
+      "min": -1,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "elementResponse": {
+        "role": "sliderThumbs",
+        "state": "hover"
+      }
+    },
+    {
+      "id": "response_sliderThumbs_press",
+      "type": "int",
+      "label": "Press response",
+      "description": "Controls how strongly the element responds to press input.",
+      "group": "Elements",
+      "scope": "Slider Thumbs",
+      "default": -1,
+      "min": -1,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "elementResponse": {
+        "role": "sliderThumbs",
+        "state": "press"
+      }
+    },
+    {
+      "id": "role_sliderTracks_override",
+      "type": "bool",
+      "label": "Inherit Default Material",
+      "description": "Uses the theme’s default material properties for the selected category.",
+      "group": "Elements",
+      "scope": "Slider Tracks",
+      "default": false,
+      "invertToggle": true
+    },
+    {
+      "id": "role_sliderTracks_opacity",
+      "type": "int",
+      "label": "Opacity",
+      "description": "Controls the opacity of the coat in this scope. Text and icons keep their normal opacity.",
+      "group": "Elements",
+      "scope": "Slider Tracks",
+      "default": 34,
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "enabledBy": "role_sliderTracks_override",
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "role_sliderTracks_variant",
+      "type": "enum",
+      "label": "Material Variant",
+      "description": "Selects an upstream liquid-rust material preset. Automatic keeps the default material for each control state. GPU material worker required.",
+      "group": "Elements",
+      "scope": "Slider Tracks",
+      "default": "auto",
+      "options": [
+        {
+          "value": "auto",
+          "label": "Automatic"
+        },
+        {
+          "value": "regular",
+          "label": "Regular"
+        },
+        {
+          "value": "clear",
+          "label": "Clear"
+        },
+        {
+          "value": "tinted",
+          "label": "Tinted"
+        }
+      ],
+      "enabledBy": "role_sliderTracks_override",
+      "requiresOpticalWorker": true,
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "color_sliderTracks_fill",
+      "type": "color",
+      "label": "Track Fill",
+      "description": "Overrides the control surface color.",
+      "group": "Elements",
+      "scope": "Slider Tracks",
+      "default": "inherit",
+      "controlColor": {
+        "role": "sliderTracks",
+        "slot": "fill"
+      }
+    },
+    {
+      "id": "color_sliderTracks_selection",
+      "type": "color",
+      "label": "Progress Fill",
+      "description": "Overrides the color used to show selection or progress.",
+      "group": "Elements",
+      "scope": "Slider Tracks",
+      "default": "inherit",
+      "controlColor": {
+        "role": "sliderTracks",
+        "slot": "selection"
+      }
+    },
+    {
+      "id": "role_toggles_override",
+      "type": "bool",
+      "label": "Inherit Default Material",
+      "description": "Uses the theme’s default material properties for the selected category.",
+      "group": "Elements",
+      "scope": "Checkboxes",
+      "default": false,
+      "invertToggle": true
+    },
+    {
+      "id": "role_toggles_opacity",
+      "type": "int",
+      "label": "Opacity",
+      "description": "Controls the opacity of the coat in this scope. Text and icons keep their normal opacity.",
+      "group": "Elements",
+      "scope": "Checkboxes",
+      "default": 34,
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "enabledBy": "role_toggles_override",
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "role_toggles_variant",
+      "type": "enum",
+      "label": "Material Variant",
+      "description": "Selects an upstream liquid-rust material preset. Automatic keeps the default material for each control state. GPU material worker required.",
+      "group": "Elements",
+      "scope": "Checkboxes",
+      "default": "auto",
+      "options": [
+        {
+          "value": "auto",
+          "label": "Automatic"
+        },
+        {
+          "value": "regular",
+          "label": "Regular"
+        },
+        {
+          "value": "clear",
+          "label": "Clear"
+        },
+        {
+          "value": "tinted",
+          "label": "Tinted"
+        }
+      ],
+      "enabledBy": "role_toggles_override",
+      "requiresOpticalWorker": true,
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "color_toggles_fill",
+      "type": "color",
+      "label": "Box Fill",
+      "description": "Overrides the control surface color.",
+      "group": "Elements",
+      "scope": "Checkboxes",
+      "default": "inherit",
+      "controlColor": {
+        "role": "toggles",
+        "slot": "fill"
+      }
+    },
+    {
+      "id": "color_toggles_selection",
+      "type": "color",
+      "label": "Checked Fill",
+      "description": "Overrides the color used to show selection or progress.",
+      "group": "Elements",
+      "scope": "Checkboxes",
+      "default": "inherit",
+      "controlColor": {
+        "role": "toggles",
+        "slot": "selection"
+      }
+    },
+    {
+      "id": "color_toggles_text",
+      "type": "color",
+      "label": "Check Mark",
+      "description": "Overrides the color of control text or its indicator.",
+      "group": "Elements",
+      "scope": "Checkboxes",
+      "default": "inherit",
+      "controlColor": {
+        "role": "toggles",
+        "slot": "text"
+      },
+      "requiresThemeForeground": true
+    },
+    {
+      "id": "response_toggles_hover",
+      "type": "int",
+      "label": "Hover response",
+      "description": "Controls how strongly the element responds to hover input.",
+      "group": "Elements",
+      "scope": "Checkboxes",
+      "default": -1,
+      "min": -1,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "elementResponse": {
+        "role": "toggles",
+        "state": "hover"
+      }
+    },
+    {
+      "id": "response_toggles_press",
+      "type": "int",
+      "label": "Press response",
+      "description": "Controls how strongly the element responds to press input.",
+      "group": "Elements",
+      "scope": "Checkboxes",
+      "default": -1,
+      "min": -1,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "elementResponse": {
+        "role": "toggles",
+        "state": "press"
+      }
+    },
+    {
+      "id": "role_menuSelection_override",
+      "type": "bool",
+      "label": "Inherit Default Material",
+      "description": "Uses the theme’s default material properties for the selected category.",
+      "group": "Elements",
+      "scope": "Menu Selection",
+      "default": false,
+      "invertToggle": true
+    },
+    {
+      "id": "role_menuSelection_opacity",
+      "type": "int",
+      "label": "Opacity",
+      "description": "Controls the opacity of the coat in this scope. Text and icons keep their normal opacity.",
+      "group": "Elements",
+      "scope": "Menu Selection",
+      "default": 34,
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "enabledBy": "role_menuSelection_override",
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "role_menuSelection_radius",
+      "type": "double",
+      "label": "Corner Radius",
+      "description": "Controls the corner radius in this scope, limited by the height of the control.",
+      "group": "Elements",
+      "scope": "Menu Selection",
+      "default": 7,
+      "min": 0,
+      "max": 24,
+      "step": 1,
+      "unit": "px",
+      "enabledBy": "role_menuSelection_override",
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "color_menuSelection_selection",
+      "type": "color",
+      "label": "Selected Fill",
+      "description": "Overrides the color used to show selection or progress.",
+      "group": "Elements",
+      "scope": "Menu Selection",
+      "default": "inherit",
+      "controlColor": {
+        "role": "menuSelection",
+        "slot": "selection"
+      }
+    },
+    {
+      "id": "color_menuSelection_text",
+      "type": "color",
+      "label": "Selected Text",
+      "description": "Overrides the color of control text or its indicator.",
+      "group": "Elements",
+      "scope": "Menu Selection",
+      "default": "inherit",
+      "controlColor": {
+        "role": "menuSelection",
+        "slot": "text"
+      },
+      "requiresThemeForeground": true
+    },
+    {
+      "id": "role_radio_override",
+      "type": "bool",
+      "label": "Inherit Default Material",
+      "description": "Uses the theme’s default material properties for the selected category.",
+      "group": "Elements",
+      "scope": "Radio Buttons",
+      "default": false,
+      "invertToggle": true
+    },
+    {
+      "id": "role_radio_opacity",
+      "type": "int",
+      "label": "Opacity",
+      "description": "Controls the opacity of the coat in this scope. Text and icons keep their normal opacity.",
+      "group": "Elements",
+      "scope": "Radio Buttons",
+      "default": 34,
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "enabledBy": "role_radio_override",
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "role_radio_variant",
+      "type": "enum",
+      "label": "Material Variant",
+      "description": "Selects an upstream liquid-rust material preset. Automatic keeps the default material for each control state. GPU material worker required.",
+      "group": "Elements",
+      "scope": "Radio Buttons",
+      "default": "auto",
+      "options": [
+        {
+          "value": "auto",
+          "label": "Automatic"
+        },
+        {
+          "value": "regular",
+          "label": "Regular"
+        },
+        {
+          "value": "clear",
+          "label": "Clear"
+        },
+        {
+          "value": "tinted",
+          "label": "Tinted"
+        }
+      ],
+      "enabledBy": "role_radio_override",
+      "requiresOpticalWorker": true,
+      "disabledReason": "Turn off Inherit Default Material to edit this property."
+    },
+    {
+      "id": "color_radio_fill",
+      "type": "color",
+      "label": "Button Fill",
+      "description": "Overrides the control surface color.",
+      "group": "Elements",
+      "scope": "Radio Buttons",
+      "default": "inherit",
+      "controlColor": {
+        "role": "radio",
+        "slot": "fill"
+      }
+    },
+    {
+      "id": "color_radio_selection",
+      "type": "color",
+      "label": "Selected Fill",
+      "description": "Overrides the color used to show selection or progress.",
+      "group": "Elements",
+      "scope": "Radio Buttons",
+      "default": "inherit",
+      "controlColor": {
+        "role": "radio",
+        "slot": "selection"
+      }
+    },
+    {
+      "id": "color_radio_text",
+      "type": "color",
+      "label": "Selection Dot",
+      "description": "Overrides the color of control text or its indicator.",
+      "group": "Elements",
+      "scope": "Radio Buttons",
+      "default": "inherit",
+      "controlColor": {
+        "role": "radio",
+        "slot": "text"
+      },
+      "requiresThemeForeground": true
+    },
+    {
+      "id": "response_radio_hover",
+      "type": "int",
+      "label": "Hover response",
+      "description": "Controls how strongly the element responds to hover input.",
+      "group": "Elements",
+      "scope": "Radio Buttons",
+      "default": -1,
+      "min": -1,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "elementResponse": {
+        "role": "radio",
+        "state": "hover"
+      }
+    },
+    {
+      "id": "response_radio_press",
+      "type": "int",
+      "label": "Press response",
+      "description": "Controls how strongly the element responds to press input.",
+      "group": "Elements",
+      "scope": "Radio Buttons",
+      "default": -1,
+      "min": -1,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "elementResponse": {
+        "role": "radio",
+        "state": "press"
+      }
+    },
+    {
+      "id": "hoverResponse",
+      "type": "int",
+      "label": "Hover Response",
+      "description": "Controls the intensity of the palette fill change when hovering over material-backed controls.",
+      "group": "Elements",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "default": 100,
+      "scope": "All Elements"
+    },
+    {
+      "id": "pressResponse",
+      "type": "int",
+      "label": "Press Response",
+      "description": "Controls the intensity of the accent fill change when pressing material-backed controls.",
+      "group": "Elements",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "default": 100,
+      "scope": "All Elements"
+    },
+    {
+      "id": "widgetRenderer",
+      "type": "enum",
+      "label": "Control material renderer",
+      "description": "Internal comparison choice for the live material implementations.",
+      "group": "Elements",
+      "hidden": true,
+      "default": "upstream",
+      "options": [
+        {
+          "value": "upstream",
+          "label": "Upstream liquid-rust (GPU)"
+        }
+      ],
+      "scope": "All Elements"
+    }
+  ],
+  "background": {
+    "type": "solid",
+    "edgeMode": "transmitted",
+    "opacity": "$param:glassOpacity",
+    "color": "$system:window",
+    "tint": "$param:tintColor",
+    "tintAmount": "$param:tintStrength",
+    "cornerRadius": "$param:cornerRadius",
+    "controlOpacity": "$param:controlOpacity",
+    "compositorMaterial": "kwin-glass",
+    "compositorBindings": {
+      "Saturation": "$param:compositorSaturation",
+      "Brightness": "$param:compositorBrightness",
+      "Contrast": "$param:compositorContrast",
+      "BlurStrength": "$param:diffusionLevel",
+      "RefractionStrength": "$param:refractionStrength",
+      "RefractionEdgeSize": "$param:refractionWidth",
+      "RefractionRGBFringing": "$param:chromaticDispersion",
+      "TopCornerRadius": "$param:cornerRadius",
+      "BottomCornerRadius": "$param:cornerRadius"
+    }
+  },
+  "widgetMaterial": {
+    "renderer": "$param:widgetRenderer",
+    "cornerRadius": "$param:controlCornerRadius",
+    "inputOpacity": "$param:controlOpacity",
+    "selectionOpacity": 0.42,
+    "edgeStrength": 0.81,
+    "specular": "$param:glossIntensity",
+    "edgeGloss": "$param:edgeGloss",
+    "hoverResponse": "$param:hoverResponse",
+    "lightAngle": "$param:controlLightAngle",
+    "pressResponse": "$param:pressResponse",
+    "roles": {
+      "buttons": {
+        "enabled": "$param:role_buttons_override",
+        "opacity": "$param:role_buttons_opacity",
+        "cornerRadius": "$param:role_buttons_radius",
+        "variant": "$param:role_buttons_variant"
+      },
+      "navigation": {
+        "enabled": "$param:role_navigation_override",
+        "opacity": "$param:role_navigation_opacity",
+        "cornerRadius": "$param:role_navigation_radius",
+        "variant": "$param:role_navigation_variant"
+      },
+      "tabs": {
+        "enabled": "$param:role_tabs_override",
+        "opacity": "$param:role_tabs_opacity",
+        "cornerRadius": "$param:role_tabs_radius",
+        "variant": "$param:role_tabs_variant"
+      },
+      "inputs": {
+        "enabled": "$param:role_inputs_override",
+        "opacity": "$param:role_inputs_opacity",
+        "cornerRadius": "$param:role_inputs_radius",
+        "variant": "$param:role_inputs_variant"
+      },
+      "selection": {
+        "enabled": "$param:role_selection_override",
+        "opacity": "$param:role_selection_opacity",
+        "cornerRadius": "$param:role_selection_radius",
+        "variant": "$param:role_selection_variant"
+      },
+      "sliderThumbs": {
+        "enabled": "$param:role_sliderThumbs_override",
+        "opacity": "$param:role_sliderThumbs_opacity",
+        "variant": "$param:role_sliderThumbs_variant"
+      },
+      "sliderTracks": {
+        "enabled": "$param:role_sliderTracks_override",
+        "opacity": "$param:role_sliderTracks_opacity",
+        "variant": "$param:role_sliderTracks_variant"
+      },
+      "toggles": {
+        "enabled": "$param:role_toggles_override",
+        "opacity": "$param:role_toggles_opacity",
+        "variant": "$param:role_toggles_variant"
+      },
+      "menuSelection": {
+        "enabled": "$param:role_menuSelection_override",
+        "opacity": "$param:role_menuSelection_opacity",
+        "cornerRadius": "$param:role_menuSelection_radius"
+      },
+      "radio": {
+        "enabled": "$param:role_radio_override",
+        "opacity": "$param:role_radio_opacity",
+        "variant": "$param:role_radio_variant"
+      }
+    },
+    "highlightSpread": "$param:controlHighlightSpread",
+    "edgeShade": "$param:controlEdgeShade"
+  },
+  "windowEffects": {
+    "translucentWindow": true,
+    "blurBehind": true,
+    "clientSideDecoration": true
+  },
+  "variants": [
+    {
+      "id": "preset:liquid-glass/system",
+      "variant": ""
+    }
+  ],
+  "paletteSource": "system",
+  "foreground": {
+    "modeParam": "foregroundMode",
+    "colorParam": "foregroundColor"
+  },
+  "previewSwatches": [
+    "#171717",
+    "#545454",
+    "#A0A0A0",
+    "#FFFFFF"
+  ]
+}

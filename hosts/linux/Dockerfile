@@ -16,7 +16,7 @@ WORKDIR /workspace
 COPY source/ source/
 COPY hosts/ hosts/
 COPY plugins/ plugins/
-COPY assets/ assets/
+COPY content/ content/
 ENV CARGO_TARGET_DIR=/workspace/build/temp/cargo CARGO_BUILD_JOBS=2
 FROM rust-source AS rust-build
 RUN cargo --config source/cargo/config.toml fmt --manifest-path source/cargo/Cargo.toml --all --check \
@@ -28,26 +28,32 @@ RUN --mount=type=cache,id=desktop-companion-cargo-release-${TARGETARCH},target=/
     && mkdir -p build/results/bin \
     && cp build/temp/cargo/release/desktop-companion build/results/bin/desktop-companion
 FROM rust-source AS management-build
-RUN dnf install -y nodejs24 nodejs24-npm webkit2gtk4.1-devel \
-    && ln -s /usr/bin/node-24 /usr/local/bin/node \
-    && dnf clean all
-RUN --mount=type=cache,id=desktop-companion-npm,target=/root/.npm,sharing=locked \
-    npm-24 --prefix source/frontend ci --ignore-scripts && npm-24 --prefix source/frontend run build
-RUN --mount=type=cache,id=desktop-companion-management-${TARGETARCH},target=/workspace/build/temp/management,sharing=locked \
-    cargo build --locked --manifest-path source/desktop/Cargo.toml --target-dir build/temp/management --features custom-protocol --release \
-    && install -Dm755 build/temp/management/release/desktop-companion-management build/results/bin/desktop-companion-management
+WORKDIR /workspace
+RUN dnf install -y qt6-qtsvg-devel yaml-cpp-devel extra-cmake-modules kwin-devel layer-shell-qt-devel kdecoration-devel libepoxy-devel libdrm-devel vulkan-loader-devel kf6-kconfig-devel kf6-ki18n-devel kf6-kcolorscheme-devel kf6-kwindowsystem-devel && dnf clean all \
+    && rustup toolchain install 1.99.0 --profile minimal
+COPY source/qt/ source/qt/
+COPY content/ content/
+COPY dependencies/vendor/liquid-rust/ dependencies/vendor/liquid-rust/
+RUN cmake -S source/qt -B build/temp/qt-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DDC_BUILD_KWIN_GLASS=ON \
+    && cmake --build build/temp/qt-release --parallel 2 \
+    && ctest --test-dir build/temp/qt-release --output-on-failure \
+    && cmake -S source/qt -B build/temp/qt-release -DBUILD_TESTING=OFF \
+    && cmake --build build/temp/qt-release --parallel 2 \
+    && cmake --install build/temp/qt-release --prefix /workspace/build/results --component management \
+    && cmake --install build/temp/qt-release --prefix /workspace/build/results --component setup
 
 FROM environment AS plasma-build
 WORKDIR /workspace
 COPY hosts/linux/runtime/plasma/ hosts/linux/runtime/plasma/
-COPY source/desktop/icons/icon.png source/desktop/icons/icon.png
-COPY --from=management-build /workspace/build/frontend/app build/frontend/app
+COPY content/icons/icon.png content/icons/icon.png
 RUN cmake -S hosts/linux/runtime/plasma -B build/temp/cmake/plasma -G Ninja -DCMAKE_BUILD_TYPE=Release \
     && cmake --build build/temp/cmake/plasma --parallel 2
 
 FROM scratch AS distribution
 COPY --from=rust-build /workspace/build/results/bin/desktop-companion /bin/desktop-companion
-COPY --from=management-build /workspace/build/results/bin/desktop-companion-management /bin/desktop-companion-management
+COPY --from=management-build /workspace/build/results/bin/ /bin/
+COPY --from=management-build /workspace/build/results/desktop-companion-setup /desktop-companion-setup
+COPY --from=management-build /workspace/build/results/share/ /share/
 COPY --from=plasma-build /workspace/build/temp/cmake/plasma/companion-cursor /bin/companion-cursor
 COPY --from=plasma-build /workspace/build/temp/cmake/plasma/package /plasma/package
 

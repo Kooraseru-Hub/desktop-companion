@@ -1,0 +1,69 @@
+{
+  "family": "Solarized",
+  "upstream": {
+    "repository": "https://github.com/altercation/solarized",
+    "license": "MIT",
+    "attribution": "Ethan Schoonover"
+  },
+  "variants": [
+    {
+      "id": "preset:solarized/dark",
+      "variant": "Dark",
+      "isDark": true,
+      "tokens": {
+        "bg": "#002B36",
+        "base": "#00212B",
+        "surface": "#073642",
+        "fg": "#839496",
+        "subtext": "#586E75",
+        "accent": "#268BD2",
+        "link": "#2AA198",
+        "border": "#0F4B5A"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    },
+    {
+      "id": "preset:solarized/light",
+      "variant": "Light",
+      "isDark": false,
+      "tokens": {
+        "bg": "#FDF6E3",
+        "base": "#FFFFFF",
+        "surface": "#EEE8D5",
+        "fg": "#657B83",
+        "subtext": "#93A1A1",
+        "accent": "#268BD2",
+        "link": "#2AA198",
+        "border": "#DDD6C1"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    }
+  ],
+  "widgetStyle": "modern"
+}

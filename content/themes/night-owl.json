@@ -1,0 +1,69 @@
+{
+  "family": "Night Owl",
+  "upstream": {
+    "repository": "https://github.com/sdras/night-owl-vscode-theme",
+    "license": "MIT",
+    "attribution": "Sarah Drasner"
+  },
+  "variants": [
+    {
+      "id": "preset:night-owl/dark",
+      "variant": "Night Owl",
+      "isDark": true,
+      "tokens": {
+        "bg": "#011627",
+        "base": "#01111D",
+        "surface": "#0B2942",
+        "fg": "#D6DEEB",
+        "subtext": "#637777",
+        "accent": "#82AAFF",
+        "link": "#7FDBCA",
+        "border": "#1D3B53"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    },
+    {
+      "id": "preset:night-owl/light",
+      "variant": "Light Owl",
+      "isDark": false,
+      "tokens": {
+        "bg": "#FBFBFB",
+        "base": "#FFFFFF",
+        "surface": "#F0F0F0",
+        "fg": "#403F53",
+        "subtext": "#989FB1",
+        "accent": "#4876D6",
+        "link": "#0C969B",
+        "border": "#D9D9D9"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    }
+  ],
+  "widgetStyle": "modern"
+}

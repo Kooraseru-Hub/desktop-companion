@@ -1,0 +1,69 @@
+{
+  "family": "GitHub",
+  "upstream": {
+    "repository": "https://github.com/primer/primitives",
+    "license": "MIT",
+    "attribution": "GitHub Primer"
+  },
+  "variants": [
+    {
+      "id": "preset:github/dark",
+      "variant": "Dark Default",
+      "isDark": true,
+      "tokens": {
+        "bg": "#0D1117",
+        "base": "#010409",
+        "surface": "#161B22",
+        "fg": "#E6EDF3",
+        "subtext": "#848D97",
+        "accent": "#2F81F7",
+        "link": "#58A6FF",
+        "border": "#30363D"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    },
+    {
+      "id": "preset:github/light",
+      "variant": "Light Default",
+      "isDark": false,
+      "tokens": {
+        "bg": "#FFFFFF",
+        "base": "#FFFFFF",
+        "surface": "#F6F8FA",
+        "fg": "#1F2328",
+        "subtext": "#656D76",
+        "accent": "#0969DA",
+        "link": "#0969DA",
+        "border": "#D0D7DE"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    }
+  ],
+  "widgetStyle": "modern"
+}

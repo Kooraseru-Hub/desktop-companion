@@ -18,6 +18,7 @@ struct Cycle {
     clips: Vec<Arc<Clip>>,
     weights: Vec<u16>,
     random: u64,
+    has_authored_clips: bool,
 }
 
 impl Cycle {
@@ -48,6 +49,7 @@ impl Cycle {
                 Some((Arc::new(clip), weight))
             })
             .unzip();
+        let has_authored_clips = !clips.is_empty();
         if clips.is_empty() {
             clips.push(Arc::new(canonical_bundle(bundled)));
             weights.push(1);
@@ -59,6 +61,7 @@ impl Cycle {
             clips,
             weights,
             random,
+            has_authored_clips,
         }
     }
 
@@ -96,7 +99,7 @@ pub(super) struct PlaybackLists {
     drag_time: f32,
     drag_warning: Option<String>,
     was_walking: bool,
-    dance_clip: Option<(String, Arc<Clip>)>,
+    dance_clip: Option<(String, Option<crate::app::root_motion::FileRevision>, Arc<Clip>)>,
     dance_facial: Option<Arc<Clip>>,
     pub(super) warning: Option<String>,
     idle_warnings: Vec<String>,
@@ -257,6 +260,27 @@ impl PlaybackLists {
         playback.managed_idle = Some((Arc::clone(&self.idle_clip), self.idle_time));
     }
 
+    pub(super) fn support_pose(&self, playback: &Playback) -> &'static str {
+        match (&self.snap_key, &playback.managed_idle) {
+            (Some(window), Some((clip, _))) if Arc::ptr_eq(clip, &self.taskbar_clip) => {
+                match window {
+                    Some(_) if self.sit.has_authored_clips => "sit",
+                    None if self.lay.has_authored_clips => "lay",
+                    _ => "none",
+                }
+            }
+            _ => "none",
+        }
+    }
+
+    pub(super) fn support_state(&self, playback: &Playback) -> &'static str {
+        match self.snap_key.as_ref().filter(|_| playback.snapping) {
+            Some(Some(_)) => "seated",
+            Some(None) => "lying",
+            None => "none",
+        }
+    }
+
     pub(super) fn advance_taskbar(&mut self, playback: &mut Playback, dt: f32, window: Option<&str>) {
         playback.facial_overlay = None;
         if self.snap_key.as_ref().map(|key| key.as_deref()) != Some(window) {
@@ -277,32 +301,20 @@ impl PlaybackLists {
         time: f32,
         store: &Store,
     ) -> bool {
-        let loaded = if let Some((cached_path, clip)) = &self.dance_clip
-            && cached_path == clip_path
+        let source_revision = crate::app::root_motion::file_revision(Path::new(clip_path));
+        let loaded = if let Some((cached_path, cached_revision, clip)) = &self.dance_clip
+            && cached_path == clip_path && *cached_revision == source_revision
         {
             Some(Arc::clone(clip))
-        } else if let Ok(clip) = providers::motion_asset(Path::new(clip_path), store) {
-            let arc = Arc::new(clip);
-            self.dance_facial = crate::app::content::motions::facial_companion(Path::new(clip_path)).and_then(|path| {
-                match providers::motion_asset(&path, store) {
-                    Ok(facial) => {
-                        eprintln!("Using facial companion: {}", path.display());
-                        Some(Arc::new(facial))
-                    }
-                    Err(error) => {
-                        eprintln!("Could not load facial companion {}: {error:#}", path.display());
-                        None
-                    }
-                }
-            });
-            self.dance_clip = Some((clip_path.to_owned(), Arc::clone(&arc)));
-            Some(arc)
         } else {
-            self.dance_facial = None;
-            None
+            let (clip, facial) = load_cached_dance_and_facial(clip_path, store);
+            self.dance_facial = facial;
+            if let Some(arc) = clip.as_ref() {
+                self.dance_clip = Some((clip_path.to_owned(), source_revision, Arc::clone(arc)));
+            }
+            clip
         };
         let Some(clip) = loaded else {
-            playback.facial_overlay = None;
             return false;
         };
         let clamped = time.clamp(0.0, clip.duration);
@@ -310,13 +322,65 @@ impl PlaybackLists {
         playback.facial_overlay = self.dance_facial.as_ref().map(|facial| {
             (Arc::clone(facial), time.clamp(0.0, facial.duration))
         });
-        time < clip.duration
+        true
     }
 
     pub(super) fn clear_dance(&mut self) {
+        // Keep the shared global cache warm across stops/replays; only clear this actor's handle.
         self.dance_clip = None;
         self.dance_facial = None;
     }
+}
+
+type CachedDanceEntry = (Option<crate::app::root_motion::FileRevision>, Option<Arc<Clip>>, Option<Arc<Clip>>);
+
+/// Preloads a dance clip and its optional `FACIAL_` companion into the process-wide
+/// memory cache so pressing Play starts immediately with zero parse stall.
+pub(crate) fn preload_dance_clip(clip_path: &str, store: &Store) {
+    let _ = load_cached_dance_and_facial(clip_path, store);
+}
+
+fn load_cached_dance_and_facial(
+    clip_path: &str,
+    store: &Store,
+) -> (Option<Arc<Clip>>, Option<Arc<Clip>>) {
+    use std::{collections::HashMap, sync::{Mutex, OnceLock}};
+
+    static CACHE: OnceLock<Mutex<HashMap<String, CachedDanceEntry>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let path = Path::new(clip_path);
+    let revision = crate::app::root_motion::file_revision(path);
+
+    if let Ok(guard) = cache.lock()
+        && let Some((cached_revision, clip, facial)) = guard.get(clip_path)
+        && *cached_revision == revision
+    {
+        return (clip.clone(), facial.clone());
+    }
+
+    // Decode body motion and optional FACIAL_ companion once across all participating actors.
+    let clip = providers::motion_asset(path, store).ok().map(Arc::new);
+    let facial = if clip.is_some() {
+        crate::app::content::motions::facial_companion(path).and_then(|fpath| {
+            match providers::motion_asset(&fpath, store) {
+                Ok(f) => {
+                    eprintln!("Using facial companion (cached): {}", fpath.display());
+                    Some(Arc::new(f))
+                }
+                Err(error) => {
+                    eprintln!("Could not load facial companion {}: {error:#}", fpath.display());
+                    None
+                }
+            }
+        })
+    } else {
+        None
+    };
+
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(clip_path.to_owned(), (revision, clip.clone(), facial.clone()));
+    }
+    (clip, facial)
 }
 
 fn repair_drag_export(clip: Clip) -> Clip {
@@ -385,6 +449,7 @@ mod tests {
             clips: (0..2).map(|_| Arc::new(bundled_idle())).collect(),
             weights: vec![1, 4],
             random: 19,
+            has_authored_clips: true,
         };
         let heavy = Arc::clone(&cycle.clips[1]);
         let draws = (0..1000)

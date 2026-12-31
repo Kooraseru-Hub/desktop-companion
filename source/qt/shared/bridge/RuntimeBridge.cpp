@@ -16,6 +16,7 @@
 #include <QTextStream>
 #include <QUuid>
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #ifdef Q_OS_LINUX
 #include <unistd.h>
@@ -35,10 +36,14 @@ static QString findSiblingAudio(const QString &clipPath)
     return {};
 }
 
-RuntimeBridge::RuntimeBridge(QObject *parent)
+RuntimeBridge::RuntimeBridge(QObject *parent, const QString &previewSnapshotPath)
     : QObject(parent)
+    , m_previewOnly(!previewSnapshotPath.isEmpty())
+    , m_previewSnapshotPath(previewSnapshotPath)
 {
     const QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    if (m_previewOnly)
+        m_previewSourceDataPath = env.value(QStringLiteral("DESKTOP_COMPANION_PREVIEW_SOURCE_DATA"));
     m_runtimePath = env.value(QStringLiteral("DESKTOP_COMPANION_RUNTIME"));
     if (m_runtimePath.isEmpty()) {
         const QString sibling = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("desktop-companion"));
@@ -64,27 +69,66 @@ RuntimeBridge::RuntimeBridge(QObject *parent)
 
     m_playbackTimer.setInterval(250);
     connect(&m_playbackTimer, &QTimer::timeout, this, [this] {
-        if (!m_emoteSession.value(QStringLiteral("playing")).toBool())
-            return;
-        double pos = m_emoteSession.value(QStringLiteral("positionSeconds")).toDouble() + 0.25;
-        const double dur = m_emoteSession.value(QStringLiteral("durationSeconds")).toDouble();
-        if (dur > 0.0 && pos >= dur) {
-            pos = 0.0;
-            m_emoteSession[QStringLiteral("playing")] = false;
-            m_playbackTimer.stop();
+        bool anyPlaying = m_emoteSession.value(QStringLiteral("playing")).toBool();
+        if (anyPlaying) {
+            double pos = m_emoteSession.value(QStringLiteral("positionSeconds")).toDouble() + 0.25;
+            const double dur = m_emoteSession.value(QStringLiteral("durationSeconds")).toDouble();
+            if (dur > 0.0 && pos >= dur) {
+                pos = 0.0;
+                m_emoteSession[QStringLiteral("playing")] = false;
+            }
+            m_emoteSession[QStringLiteral("positionSeconds")] = pos;
         }
-        m_emoteSession[QStringLiteral("positionSeconds")] = pos;
+        bool anySessionPlaying = false;
+        const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+        for (int i = 0; i < m_danceSessions.size(); ++i) {
+            QVariantMap s = m_danceSessions[i].toMap();
+            if (!s.value(QStringLiteral("playing")).toBool())
+                continue;
+            anySessionPlaying = true;
+            const double dur = s.value(QStringLiteral("durationSeconds")).toDouble();
+            const double speed = s.value(QStringLiteral("speed"), 1.0).toDouble();
+            const bool looping = s.value(QStringLiteral("looping")).toBool();
+            const double anchorPos = s.value(QStringLiteral("anchorPositionSeconds"), s.value(QStringLiteral("positionSeconds"))).toDouble();
+            const qint64 updatedMs = s.value(QStringLiteral("updatedUnixMs")).toLongLong();
+            if (updatedMs > 0) {
+                const double elapsed = qMax(0.0, (nowMs - updatedMs) / 1000.0) * speed;
+                double livePos = anchorPos + elapsed;
+                if (looping && dur > 0.0)
+                    livePos = std::fmod(livePos, dur);
+                else if (dur > 0.0) {
+                    livePos = std::min(dur, livePos);
+                }
+                s[QStringLiteral("positionSeconds")] = livePos;
+            }
+            m_danceSessions[i] = s;
+        }
+        if (!anyPlaying && !anySessionPlaying) {
+            m_playbackTimer.stop();
+            return;
+        }
         emit emoteChanged();
     });
 
     m_danceStatusTimer.setInterval(250);
     connect(&m_danceStatusTimer, &QTimer::timeout, this, [this] { pollDanceStatus(); });
 
-    refresh();
+    if (m_previewOnly) {
+        QFile snapshotFile(m_previewSnapshotPath);
+        if (snapshotFile.open(QIODevice::ReadOnly)) {
+            const QJsonDocument snapshot = QJsonDocument::fromJson(snapshotFile.readAll());
+            if (snapshot.isObject())
+                applySnapshot(snapshot.object().toVariantMap());
+        }
+    } else {
+        refresh();
+    }
 }
 
 void RuntimeBridge::shutdownRuntime()
 {
+    if (m_previewOnly)
+        return;
     if (m_runtimeAvailable && !m_runtimePath.isEmpty() && QFileInfo::exists(m_runtimePath)) {
         QProcess proc;
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
@@ -116,13 +160,30 @@ QString RuntimeBridge::runtimeStatusText() const
 {
     if (m_runtimeAvailable)
         return QStringLiteral("Runtime connected");
-    return QStringLiteral("Preview mode (runtime unavailable)");
+    return QStringLiteral("Runtime unavailable");
 }
+
+// Scale follows a separate inheritance path from shared behavior settings.
+static void resolveCharacterScale(QVariantMap &character, const QVariantMap &defaults)
+{
+    const auto scale = character.value(QStringLiteral("scaleOverride")).toMap();
+    auto settings = character.value(QStringLiteral("settings")).toMap();
+    settings[QStringLiteral("size")] = scale.value(QStringLiteral("percent"),
+        defaults.value(QStringLiteral("size"), 100));
+    settings[QStringLiteral("scaleMode")] = scale.value(QStringLiteral("mode"),
+        defaults.value(QStringLiteral("scaleMode"), QStringLiteral("fitToHeight")));
+    character[QStringLiteral("settings")] = settings;
+}
+
+static const QStringList rendererEnvironmentKeys{
+    QStringLiteral("alwaysOnTop"), QStringLiteral("cameraProjection"), QStringLiteral("pickingDebug"),
+};
 
 QVariantMap RuntimeBridge::defaultSettingsMap() const
 {
     return QVariantMap{
         {QStringLiteral("size"), 100},
+        {QStringLiteral("scaleMode"), QStringLiteral("fitToHeight")},
         {QStringLiteral("behaviorProfile"), QStringLiteral("interactive")},
         {QStringLiteral("behavior"), QStringLiteral("roam")},
         {QStringLiteral("roamingSpeed"), 50},
@@ -150,6 +211,8 @@ QVariantMap RuntimeBridge::defaultSettingsMap() const
         {QStringLiteral("danceLockX"), false},
         {QStringLiteral("danceLockY"), false},
         {QStringLiteral("danceLockZ"), false},
+        {QStringLiteral("boneAssignmentPolicy"), QStringLiteral("auto")},
+        {QStringLiteral("boneAssignmentRules"), QVariantList{}},
         {QStringLiteral("windowOffsetEnabled"), false},
         {QStringLiteral("windowOffsetY"), 0.0},
         {QStringLiteral("windowOffsetZ"), 0.0},
@@ -199,9 +262,8 @@ void RuntimeBridge::seedPreviewData()
     m_environment = QVariantMap{
         {QStringLiteral("wanderMode"), m_defaults.value(QStringLiteral("wanderMode"), QStringLiteral("fullScreen"))},
         {QStringLiteral("wanderArea"), QVariantMap{{QStringLiteral("x"), 0}, {QStringLiteral("y"), 0}, {QStringLiteral("width"), 0}, {QStringLiteral("height"), 0}}},
-        {QStringLiteral("collisionSurfaces"), false},
-        {QStringLiteral("collideWindows"), false},
-        {QStringLiteral("collidePanels"), false},
+        {QStringLiteral("cameraProjection"), QStringLiteral("perspective")},
+        {QStringLiteral("pickingDebug"), false},
         {QStringLiteral("alwaysOnTop"), false},
         {QStringLiteral("danceLockX"), m_defaults.value(QStringLiteral("danceLockX"), false)},
         {QStringLiteral("danceLockY"), m_defaults.value(QStringLiteral("danceLockY"), false)},
@@ -211,6 +273,20 @@ void RuntimeBridge::seedPreviewData()
 
 void RuntimeBridge::refresh()
 {
+    if (m_previewOnly) {
+        if (!m_previewSourceDataPath.isEmpty()) {
+            sendRuntimeRequest(QVariantMap{{QStringLiteral("action"), QStringLiteral("snapshot")}},
+                               [this](const QVariantMap &snapshot) { applySnapshot(snapshot); });
+            return;
+        }
+        QFile snapshotFile(m_previewSnapshotPath);
+        if (snapshotFile.open(QIODevice::ReadOnly)) {
+            const QJsonDocument snapshot = QJsonDocument::fromJson(snapshotFile.readAll());
+            if (snapshot.isObject())
+                applySnapshot(snapshot.object().toVariantMap());
+        }
+        return;
+    }
     if (m_runtimePath.isEmpty() || !QFileInfo::exists(m_runtimePath)) {
         m_runtimeAvailable = false;
         emit stateChanged();
@@ -239,9 +315,20 @@ void RuntimeBridge::loadRigTree(const QString &id)
     });
 }
 
-void RuntimeBridge::sendRuntimeRequest(const QVariantMap &request, const std::function<void(const QVariantMap &)> &onSuccess)
+void RuntimeBridge::sendRuntimeRequest(const QVariantMap &request,
+                                       const std::function<void(const QVariantMap &)> &onSuccess,
+                                       const std::function<void(const QString &)> &onError)
 {
-    if (m_runtimePath.isEmpty() || !QFileInfo::exists(m_runtimePath)) return;
+    const QString action = request.value(QStringLiteral("action")).toString();
+    if (m_previewOnly
+        && ((action != QStringLiteral("rigTree") && action != QStringLiteral("snapshot"))
+            || m_previewSourceDataPath.isEmpty()))
+        return;
+    if (m_runtimePath.isEmpty() || !QFileInfo::exists(m_runtimePath)) {
+        if (onError)
+            onError(QStringLiteral("Desktop Companion runtime could not be found."));
+        return;
+    }
     // Rapid selection changes produce complete settings snapshots. Keep the
     // newest adjacent snapshot rather than launching a process for every click.
     if (!m_pendingRequests.isEmpty()
@@ -250,10 +337,10 @@ void RuntimeBridge::sendRuntimeRequest(const QVariantMap &request, const std::fu
         && m_pendingRequests.back().request.value(QStringLiteral("action")).toString() == QStringLiteral("update")
         && m_pendingRequests.back().request.contains(QStringLiteral("settings"))
         && m_pendingRequests.back().request.value(QStringLiteral("id")) == request.value(QStringLiteral("id"))) {
-        m_pendingRequests.back() = {request, onSuccess};
+        m_pendingRequests.back() = {request, onSuccess, onError};
         return;
     }
-    m_pendingRequests.enqueue({request, onSuccess});
+    m_pendingRequests.enqueue({request, onSuccess, onError});
     startNextRuntimeRequest();
 }
 
@@ -265,10 +352,13 @@ void RuntimeBridge::startNextRuntimeRequest()
     if (!m_busy) { m_busy = true; emit busyChanged(); }
     auto *process = new QProcess(this);
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    if (!m_dataPath.isEmpty()) env.insert(QStringLiteral("DESKTOP_COMPANION_DATA"), m_dataPath);
-    env.insert(QStringLiteral("DESKTOP_COMPANION_MANAGE_RENDERER"), QStringLiteral("1"));
-    env.insert(QStringLiteral("DESKTOP_COMPANION_ACCENT"), QGuiApplication::palette().color(QPalette::Highlight).name());
-    env.insert(QStringLiteral("DESKTOP_COMPANION_OWNER_PID"), QString::number(QCoreApplication::applicationPid()));
+    const QString requestDataPath = m_previewOnly ? m_previewSourceDataPath : m_dataPath;
+    if (!requestDataPath.isEmpty()) env.insert(QStringLiteral("DESKTOP_COMPANION_DATA"), requestDataPath);
+    if (!m_previewOnly) {
+        env.insert(QStringLiteral("DESKTOP_COMPANION_MANAGE_RENDERER"), QStringLiteral("1"));
+        env.insert(QStringLiteral("DESKTOP_COMPANION_ACCENT"), QGuiApplication::palette().color(QPalette::Highlight).name());
+        env.insert(QStringLiteral("DESKTOP_COMPANION_OWNER_PID"), QString::number(QCoreApplication::applicationPid()));
+    }
     process->setProcessEnvironment(env);
     const auto completed = std::make_shared<bool>(false);
     const auto finish = [this, process, pending, completed](int exitCode, QProcess::ExitStatus status) {
@@ -289,11 +379,15 @@ void RuntimeBridge::startNextRuntimeRequest()
             if (m_error.isEmpty()) m_error = QStringLiteral("Runtime request failed (exit code %1)").arg(exitCode);
             emit errorChanged();
             emit stateChanged();
+            if (pending.onError)
+                pending.onError(m_error);
         } else {
             const QJsonDocument doc = QJsonDocument::fromJson(stdoutData);
             if (!doc.isObject()) {
                 m_error = QStringLiteral("Invalid JSON response from runtime");
                 emit errorChanged();
+                if (pending.onError)
+                    pending.onError(m_error);
             } else {
                 m_error.clear();
                 emit errorChanged();
@@ -323,18 +417,40 @@ void RuntimeBridge::startNextRuntimeRequest()
 
 void RuntimeBridge::applySnapshot(const QVariantMap &snapshot)
 {
+    if (snapshot.contains(QStringLiteral("runtimeVersion")))
+        m_runtimeVersion = snapshot.value(QStringLiteral("runtimeVersion")).toString();
     m_runtimeAvailable = true;
 
     if (snapshot.contains(QStringLiteral("defaults"))) {
         m_defaults = snapshot.value(QStringLiteral("defaults")).toMap();
+        for (const PendingRequest &pending : std::as_const(m_pendingRequests)) {
+            if (pending.request.value(QStringLiteral("action")) == QStringLiteral("setDefaults"))
+                m_defaults = pending.request.value(QStringLiteral("defaults")).toMap();
+        }
         m_environment[QStringLiteral("wanderMode")] = m_defaults.value(QStringLiteral("wanderMode"), QStringLiteral("fullScreen"));
         m_environment[QStringLiteral("wanderArea")] = snapshot.value(QStringLiteral("wanderArea"));
         m_environment[QStringLiteral("danceLockX")] = m_defaults.value(QStringLiteral("danceLockX"), false);
         m_environment[QStringLiteral("danceLockY")] = m_defaults.value(QStringLiteral("danceLockY"), false);
         m_environment[QStringLiteral("danceLockZ")] = m_defaults.value(QStringLiteral("danceLockZ"), false);
-        m_environment[QStringLiteral("alwaysOnTop")] = snapshot.value(QStringLiteral("environment")).toMap().value(QStringLiteral("alwaysOnTop"), false);
-        emit environmentChanged();
     }
+    if (snapshot.contains(QStringLiteral("environment"))) {
+        const QVariantMap environment = snapshot.value(QStringLiteral("environment")).toMap();
+        for (const QString &key : rendererEnvironmentKeys)
+            if (environment.contains(key))
+                m_environment[key] = environment.value(key);
+
+        // Keep a newer environment edit visible while earlier requests finish.
+        for (const PendingRequest &pending : std::as_const(m_pendingRequests)) {
+            if (pending.request.value(QStringLiteral("action")).toString() != QStringLiteral("setEnvironment"))
+                continue;
+            const QVariantMap pendingEnvironment = pending.request.value(QStringLiteral("environment")).toMap();
+            for (const QString &key : rendererEnvironmentKeys)
+                if (pendingEnvironment.contains(key))
+                    m_environment[key] = pendingEnvironment.value(key);
+        }
+    }
+    if (snapshot.contains(QStringLiteral("environment")) || snapshot.contains(QStringLiteral("defaults")))
+        emit environmentChanged();
     if (snapshot.contains(QStringLiteral("providers"))) {
         const QVariantList prov = snapshot.value(QStringLiteral("providers")).toList();
         if (!prov.isEmpty())
@@ -362,6 +478,13 @@ void RuntimeBridge::applySnapshot(const QVariantMap &snapshot)
     QVariantList mapped;
     for (const auto &entry : rawCompanions) {
         const QVariantMap c = entry.toMap();
+        auto overrides = c.value(QStringLiteral("overrides")).toMap();
+        const auto legacySize = overrides.take(QStringLiteral("size"));
+        auto scale = c.value(QStringLiteral("scaleOverride"));
+        if (!scale.isValid() && legacySize.isValid()) {
+            scale = QVariantMap{{QStringLiteral("mode"), QStringLiteral("fitToHeight")},
+                                {QStringLiteral("percent"), legacySize}};
+        }
         mapped.append(QVariantMap{
             {QStringLiteral("id"), c.value(QStringLiteral("id"))},
             {QStringLiteral("name"), c.value(QStringLiteral("name"))},
@@ -369,18 +492,23 @@ void RuntimeBridge::applySnapshot(const QVariantMap &snapshot)
             {QStringLiteral("model"), c.value(QStringLiteral("model"))},
             {QStringLiteral("provider"), c.value(QStringLiteral("provider"))},
             {QStringLiteral("settings"), c.value(QStringLiteral("settings")).toMap()},
-            {QStringLiteral("overrides"), c.value(QStringLiteral("overrides")).toMap()},
+            {QStringLiteral("scaleOverride"), scale},
+            {QStringLiteral("overrides"), overrides},
             {QStringLiteral("taskbarPlacement"), c.value(QStringLiteral("taskbarPlacement"))},
+            {QStringLiteral("canvasPosition"), c.value(QStringLiteral("canvasPosition"))},
         });
     }
     // Keep later optimistic edits visible while earlier requests finish. Requests
     // execute in order, so the last queued character update is authoritative.
     for (const PendingRequest &pending : std::as_const(m_pendingRequests)) {
-        if (pending.request.value(QStringLiteral("action")).toString() != QStringLiteral("update")) continue;
+        const QString action = pending.request.value(QStringLiteral("action")).toString();
+        if (action != QStringLiteral("update") && action != QStringLiteral("setCharacterScale")) continue;
         const QString id = pending.request.value(QStringLiteral("id")).toString();
         for (QVariant &value : mapped) {
             QVariantMap character = value.toMap();
             if (character.value(QStringLiteral("id")).toString() != id) continue;
+            if (action == QStringLiteral("setCharacterScale"))
+                character[QStringLiteral("scaleOverride")] = pending.request.value(QStringLiteral("scale"));
             if (pending.request.contains(QStringLiteral("settings"))) character[QStringLiteral("settings")] = pending.request.value(QStringLiteral("settings"));
             if (pending.request.contains(QStringLiteral("overrides"))) character[QStringLiteral("overrides")] = pending.request.value(QStringLiteral("overrides"));
             if (pending.request.contains(QStringLiteral("enabled"))) character[QStringLiteral("enabled")] = pending.request.value(QStringLiteral("enabled"));
@@ -388,7 +516,18 @@ void RuntimeBridge::applySnapshot(const QVariantMap &snapshot)
             break;
         }
     }
+    for (QVariant &value : mapped) {
+        auto character = value.toMap();
+        resolveCharacterScale(character, m_defaults);
+        value = character;
+    }
     m_companions = mapped;
+    m_sittingIds.clear();
+    for (const auto &entry : std::as_const(m_companions)) {
+        const QVariantMap c = entry.toMap();
+        if (!c.value(QStringLiteral("taskbarPlacement")).toMap().isEmpty())
+            m_sittingIds.insert(c.value(QStringLiteral("id")).toString());
+    }
 
     if (snapshot.contains(QStringLiteral("language")) && !snapshot.value(QStringLiteral("language")).isNull())
         m_language = snapshot.value(QStringLiteral("language")).toString();
@@ -398,6 +537,14 @@ void RuntimeBridge::applySnapshot(const QVariantMap &snapshot)
         m_renderMode = snapshot.value(QStringLiteral("renderMode")).toString();
     if (snapshot.contains(QStringLiteral("renderScale")))
         m_renderScale = snapshot.value(QStringLiteral("renderScale"), 1.0).toDouble();
+    if (snapshot.contains(QStringLiteral("graphicsAdapters")))
+        m_graphicsAdapters = snapshot.value(QStringLiteral("graphicsAdapters")).toList();
+    if (snapshot.contains(QStringLiteral("modelGpu")))
+        m_modelGpu = snapshot.value(QStringLiteral("modelGpu")).toString();
+    else
+        m_modelGpu.clear();
+    if (snapshot.contains(QStringLiteral("modelGpuStatus")))
+        m_modelGpuStatus = snapshot.value(QStringLiteral("modelGpuStatus")).toMap();
     if (snapshot.contains(QStringLiteral("pauseProcesses")))
         m_pauseProcesses = snapshot.value(QStringLiteral("pauseProcesses")).toStringList();
 
@@ -411,6 +558,32 @@ void RuntimeBridge::applySnapshot(const QVariantMap &snapshot)
         emit stateChanged();
         return;
     }
+    if (snapshot.contains(QStringLiteral("danceSessions"))) {
+        const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+        QVariantList sessions = snapshot.value(QStringLiteral("danceSessions")).toList();
+        for (int i = 0; i < sessions.size(); ++i) {
+            QVariantMap s = sessions[i].toMap();
+            const double anchorPos = s.value(QStringLiteral("positionSeconds")).toDouble();
+            s[QStringLiteral("anchorPositionSeconds")] = anchorPos;
+            const bool sessPlaying = s.value(QStringLiteral("playing")).toBool();
+            const qint64 updatedMs = s.value(QStringLiteral("updatedUnixMs")).toLongLong();
+            if (sessPlaying && updatedMs > 0) {
+                const double dur = s.value(QStringLiteral("durationSeconds")).toDouble();
+                const double speed = s.value(QStringLiteral("speed"), 1.0).toDouble();
+                const bool looping = s.value(QStringLiteral("looping")).toBool();
+                const double elapsed = qMax(0.0, (nowMs - updatedMs) / 1000.0) * speed;
+                double livePos = anchorPos + elapsed;
+                if (looping && dur > 0.0)
+                    livePos = std::fmod(livePos, dur);
+                else if (dur > 0.0)
+                    livePos = std::min(dur, livePos);
+                s[QStringLiteral("positionSeconds")] = livePos;
+            }
+            sessions[i] = s;
+        }
+        m_danceSessions = sessions;
+    }
+
     const QVariantMap dance = snapshot.value(QStringLiteral("dance")).toMap();
     if (!dance.isEmpty()) {
         const QString clip = dance.value(QStringLiteral("clip")).toString();
@@ -483,26 +656,609 @@ void RuntimeBridge::applySnapshot(const QVariantMap &snapshot)
         m_emoteSession[QStringLiteral("playing")] = false;
         m_emoteSession[QStringLiteral("positionSeconds")] = 0.0;
         m_playbackTimer.stop();
-        m_danceStatusTimer.stop();
+        if (!m_emotesPageActive)
+            m_danceStatusTimer.stop();
     }
+
+    if (snapshot.contains(QStringLiteral("danceSessions"))) {
+        const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+        QVariantList sessions = snapshot.value(QStringLiteral("danceSessions")).toList();
+        for (int i = 0; i < sessions.size(); ++i) {
+            QVariantMap s = sessions[i].toMap();
+            const double anchorPos = s.value(QStringLiteral("positionSeconds")).toDouble();
+            s[QStringLiteral("anchorPositionSeconds")] = anchorPos;
+            const bool sessPlaying = s.value(QStringLiteral("playing")).toBool();
+            const qint64 updatedMs = s.value(QStringLiteral("updatedUnixMs")).toLongLong();
+            if (sessPlaying && updatedMs > 0) {
+                const double dur = s.value(QStringLiteral("durationSeconds")).toDouble();
+                const double speed = s.value(QStringLiteral("speed"), 1.0).toDouble();
+                const bool looping = s.value(QStringLiteral("looping")).toBool();
+                const double elapsed = qMax(0.0, (nowMs - updatedMs) / 1000.0) * speed;
+                double livePos = anchorPos + elapsed;
+                if (looping && dur > 0.0)
+                    livePos = std::fmod(livePos, dur);
+                else if (dur > 0.0)
+                    livePos = std::min(dur, livePos);
+                s[QStringLiteral("positionSeconds")] = livePos;
+            }
+            sessions[i] = s;
+        }
+        m_danceSessions = sessions;
+    }
+    if (snapshot.contains(QStringLiteral("emoteLibrary")))
+        applyEmoteLibrary(snapshot.value(QStringLiteral("emoteLibrary")).toMap());
+    if (snapshot.contains(QStringLiteral("emotePreview"))) {
+        m_emotePreview = snapshot.value(QStringLiteral("emotePreview")).toMap();
+    }
+    if (snapshot.contains(QStringLiteral("emoteAssetStatuses"))) {
+        QVariantMap map;
+        for (const auto &entry : snapshot.value(QStringLiteral("emoteAssetStatuses")).toList()) {
+            const QVariantMap st = entry.toMap();
+            map[st.value(QStringLiteral("emoteId")).toString()] = st;
+        }
+        m_emoteAssetStatuses = map;
+    }
+    migrateLegacyDancesIfNeeded();
 
     emit emoteChanged();
     emit stateChanged();
+}
+
+void RuntimeBridge::applyEmoteLibrary(const QVariantMap &library)
+{
+    m_emotes = library.value(QStringLiteral("emotes")).toList();
+    m_globalEmoteVolume = library.value(QStringLiteral("globalVolume"), m_globalEmoteVolume).toDouble();
+    for (const auto &pending : std::as_const(m_pendingRequests)) {
+        if (pending.request.value(QStringLiteral("action")) != QStringLiteral("emoteLibrary"))
+            continue;
+        const auto command = pending.request.value(QStringLiteral("command")).toMap();
+        if (command.value(QStringLiteral("type")) != QStringLiteral("save"))
+            continue;
+        const auto saved = command.value(QStringLiteral("emote")).toMap();
+        const auto id = saved.value(QStringLiteral("id"));
+        for (auto &entry : m_emotes) {
+            if (entry.toMap().value(QStringLiteral("id")) == id) {
+                entry = saved;
+                break;
+            }
+        }
+    }
+}
+
+void RuntimeBridge::applyEmoteLibraryResponse(const QVariantMap &response)
+{
+    if (response.contains(QStringLiteral("emoteLibrary")))
+        applyEmoteLibrary(response.value(QStringLiteral("emoteLibrary")).toMap());
+    if (response.contains(QStringLiteral("emoteAssetStatuses"))) {
+        QVariantMap map;
+        for (const auto &entry : response.value(QStringLiteral("emoteAssetStatuses")).toList()) {
+            const QVariantMap st = entry.toMap();
+            map[st.value(QStringLiteral("emoteId")).toString()] = st;
+        }
+        m_emoteAssetStatuses = map;
+    }
+    emit emoteChanged();
+}
+
+void RuntimeBridge::sendEmoteLibraryCommand(const QVariantMap &command, const std::function<void(const QVariantMap &)> &onSuccess)
+{
+    if (!m_runtimeAvailable)
+        return;
+    sendRuntimeRequest(QVariantMap{
+        {QStringLiteral("action"), QStringLiteral("emoteLibrary")},
+        {QStringLiteral("command"), command},
+    }, [this, onSuccess](const QVariantMap &response) {
+        applyEmoteLibraryResponse(response);
+        if (onSuccess)
+            onSuccess(response);
+    });
+}
+
+void RuntimeBridge::migrateLegacyDancesIfNeeded()
+{
+    if (m_legacyMigrationSent || !m_runtimeAvailable || m_dances.isEmpty())
+        return;
+    m_legacyMigrationSent = true;
+    sendEmoteLibraryCommand(QVariantMap{
+        {QStringLiteral("type"), QStringLiteral("migrateLegacy")},
+        {QStringLiteral("dances"), m_dances},
+    });
+}
+
+void RuntimeBridge::createEmote(const QString &name, const QString &motionPath, const std::function<void(const QString &)> &onCreated)
+{
+    if (!m_runtimeAvailable) {
+        const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        m_emotes.append(QVariantMap{
+            {QStringLiteral("id"), id},
+            {QStringLiteral("name"), name.trimmed()},
+            {QStringLiteral("motionMode"), QStringLiteral("shared")},
+            {QStringLiteral("sharedMotionPath"), motionPath},
+            {QStringLiteral("speed"), 1.0},
+            {QStringLiteral("looping"), false},
+            {QStringLiteral("motionLoop"), false},
+            {QStringLiteral("endBehavior"), QStringLiteral("returnToIdle")},
+            {QStringLiteral("rootMotion"), QVariantMap{{QStringLiteral("preserveMovement"), true}, {QStringLiteral("lockX"), false}, {QStringLiteral("lockY"), false}, {QStringLiteral("lockZ"), false}}},
+            {QStringLiteral("audioOffsetMs"), 0},
+            {QStringLiteral("audioVolume"), 1.0},
+            {QStringLiteral("audioLoop"), false},
+            {QStringLiteral("durationSource"), QStringLiteral("longest")},
+            {QStringLiteral("performerMode"), QStringLiteral("automatic")},
+            {QStringLiteral("formation"), QStringLiteral("none")},
+            {QStringLiteral("spacingPercent"), 100.0},
+            {QStringLiteral("placementMode"), QStringLiteral("automatic")},
+            {QStringLiteral("slots"), QVariantList{}},
+        });
+        emit emoteChanged();
+        if (onCreated) onCreated(id);
+        return;
+    }
+    QVariantMap cmd{
+        {QStringLiteral("type"), QStringLiteral("create")},
+        {QStringLiteral("name"), name.trimmed()},
+    };
+    if (!motionPath.isEmpty())
+        cmd[QStringLiteral("motionPath")] = motionPath;
+    sendEmoteLibraryCommand(cmd, [onCreated](const QVariantMap &resp) {
+        if (onCreated) onCreated(resp.value(QStringLiteral("createdId")).toString());
+    });
+}
+
+void RuntimeBridge::reviewRootMotion(const QString &emoteId, const QStringList &characterIds,
+                                     const QVariantMap &assignments,
+                                     const std::function<void(const QVariantMap &)> &callback)
+{
+    if (m_previewOnly) {
+        callback({{QStringLiteral("error"), tr("Motion analysis is unavailable in this preview.")}});
+        return;
+    }
+    sendRuntimeRequest({
+        {QStringLiteral("action"), QStringLiteral("rootMotionReview")},
+        {QStringLiteral("emoteId"), emoteId},
+        {QStringLiteral("characterIds"), characterIds},
+        {QStringLiteral("slotAssignments"), assignments},
+    }, callback, [callback](const QString &error) { callback({{QStringLiteral("error"), error}}); });
+}
+
+void RuntimeBridge::sampleEmoteCamera(
+    const QString &path, double time, const std::function<void(const QVariantMap &)> &callback)
+{
+    if (!m_runtimeAvailable || m_previewOnly) {
+        callback({});
+        return;
+    }
+    // Like dance status polling, this read has no effect on the edit queue,
+    // its busy indicator, or the last error from a saved change.
+    auto *process = new QProcess(this);
+    connect(process, &QProcess::finished, this,
+            [process, callback](int code, QProcess::ExitStatus status) {
+        const auto result = QJsonDocument::fromJson(process->readAllStandardOutput());
+        process->deleteLater();
+        callback(code == 0 && status == QProcess::NormalExit
+            ? result.object().value(QStringLiteral("cameraSample")).toObject().toVariantMap()
+            : QVariantMap{});
+    });
+    connect(process, &QProcess::errorOccurred, this, [process, callback](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            process->deleteLater();
+            callback({});
+        }
+    });
+    QTimer::singleShot(2000, process, [process] {
+        if (process->state() != QProcess::NotRunning)
+            process->kill();
+    });
+    process->start(m_runtimePath, {QStringLiteral("--management-request")});
+    process->write(QJsonDocument(QJsonObject{
+        {QStringLiteral("action"), QStringLiteral("cameraSample")},
+        {QStringLiteral("path"), path},
+        {QStringLiteral("timeSeconds"), time},
+    }).toJson(QJsonDocument::Compact));
+    process->closeWriteChannel();
+}
+
+void RuntimeBridge::saveEmote(const QVariantMap &emote)
+{
+    const QString id = emote.value(QStringLiteral("id")).toString();
+    for (int i = 0; i < m_emotes.size(); ++i) {
+        if (m_emotes[i].toMap().value(QStringLiteral("id")).toString() == id) {
+            m_emotes[i] = emote;
+            break;
+        }
+    }
+    emit emoteChanged();
+    sendEmoteLibraryCommand(QVariantMap{
+        {QStringLiteral("type"), QStringLiteral("save")},
+        {QStringLiteral("emote"), emote},
+    });
+}
+
+void RuntimeBridge::renameEmote(const QString &id, const QString &name)
+{
+    for (int i = 0; i < m_emotes.size(); ++i) {
+        QVariantMap e = m_emotes[i].toMap();
+        if (e.value(QStringLiteral("id")).toString() == id) {
+            e[QStringLiteral("name")] = name.trimmed();
+            m_emotes[i] = e;
+            break;
+        }
+    }
+    emit emoteChanged();
+    sendEmoteLibraryCommand(QVariantMap{
+        {QStringLiteral("type"), QStringLiteral("rename")},
+        {QStringLiteral("id"), id},
+        {QStringLiteral("name"), name.trimmed()},
+    });
+}
+
+void RuntimeBridge::duplicateEmote(const QString &id, const std::function<void(const QString &)> &onCreated)
+{
+    sendEmoteLibraryCommand(QVariantMap{
+        {QStringLiteral("type"), QStringLiteral("duplicate")},
+        {QStringLiteral("id"), id},
+    }, [onCreated](const QVariantMap &resp) {
+        if (onCreated) onCreated(resp.value(QStringLiteral("createdId")).toString());
+    });
+}
+
+void RuntimeBridge::deleteEmote(const QString &id)
+{
+    for (int i = m_emotes.size() - 1; i >= 0; --i) {
+        if (m_emotes[i].toMap().value(QStringLiteral("id")).toString() == id)
+            m_emotes.removeAt(i);
+    }
+    emit emoteChanged();
+    sendEmoteLibraryCommand(QVariantMap{
+        {QStringLiteral("type"), QStringLiteral("delete")},
+        {QStringLiteral("id"), id},
+    });
+}
+
+void RuntimeBridge::relinkEmoteMotion(const QString &id, const QString &slotId, const QString &path)
+{
+    QVariantMap cmd{
+        {QStringLiteral("type"), QStringLiteral("relinkMotion")},
+        {QStringLiteral("id"), id},
+        {QStringLiteral("path"), path},
+    };
+    if (!slotId.isEmpty())
+        cmd[QStringLiteral("slotId")] = slotId;
+    sendEmoteLibraryCommand(cmd);
+}
+
+void RuntimeBridge::relinkEmoteAudio(const QString &id, const QString &path)
+{
+    sendEmoteLibraryCommand(QVariantMap{
+        {QStringLiteral("type"), QStringLiteral("relinkAudio")},
+        {QStringLiteral("id"), id},
+        {QStringLiteral("path"), path.isEmpty() ? QVariant() : QVariant(path)},
+    });
+}
+
+void RuntimeBridge::importEmoteManifest(const QString &json, const std::function<void(const QString &)> &onCreated)
+{
+    sendEmoteLibraryCommand(QVariantMap{
+        {QStringLiteral("type"), QStringLiteral("importManifest")},
+        {QStringLiteral("json"), json},
+    }, [onCreated](const QVariantMap &resp) {
+        if (onCreated) onCreated(resp.value(QStringLiteral("createdId")).toString());
+    });
+}
+
+void RuntimeBridge::importEmoteFolder(const QString &directory, const std::function<void(const QString &)> &onCreated)
+{
+    sendEmoteLibraryCommand(QVariantMap{
+        {QStringLiteral("type"), QStringLiteral("importFolder")},
+        {QStringLiteral("directory"), directory},
+    }, [onCreated](const QVariantMap &resp) {
+        if (onCreated) onCreated(resp.value(QStringLiteral("createdId")).toString());
+    });
+}
+
+void RuntimeBridge::setEmotePreview(const QVariantMap &preview)
+{
+    m_emotePreview = preview;
+    emit emoteChanged();
+    sendEmoteLibraryCommand(QVariantMap{
+        {QStringLiteral("type"), QStringLiteral("setPreview")},
+        {QStringLiteral("preview"), preview.isEmpty() ? QVariant() : QVariant(preview)},
+    });
+}
+
+void RuntimeBridge::exportEmoteManifest(const QString &id, const std::function<void(const QString &)> &onManifest)
+{
+    sendEmoteLibraryCommand(QVariantMap{
+        {QStringLiteral("type"), QStringLiteral("exportManifest")},
+        {QStringLiteral("id"), id},
+    }, [onManifest](const QVariantMap &resp) {
+        if (onManifest) onManifest(resp.value(QStringLiteral("manifest")).toString());
+    });
+}
+
+void RuntimeBridge::computeFormation(const QString &preset, int count, double spacingPercent, double characterScale,
+                                     const QVariantList &slotDefs, const std::function<void(const QVariantList &)> &onResult)
+{
+    sendEmoteLibraryCommand(QVariantMap{
+        {QStringLiteral("type"), QStringLiteral("computeFormation")},
+        {QStringLiteral("preset"), preset},
+        {QStringLiteral("count"), count},
+        {QStringLiteral("spacingPercent"), spacingPercent},
+        {QStringLiteral("characterScale"), characterScale},
+        {QStringLiteral("slots"), slotDefs},
+    }, [onResult](const QVariantMap &resp) {
+        if (onResult) onResult(resp.value(QStringLiteral("formation")).toList());
+    });
+}
+
+void RuntimeBridge::setGlobalEmoteVolume(double volume)
+{
+    m_globalEmoteVolume = std::clamp(volume, 0.0, 1.0);
+    m_emoteSession[QStringLiteral("volume")] = m_globalEmoteVolume;
+    emit emoteChanged();
+    sendEmoteLibraryCommand(QVariantMap{
+        {QStringLiteral("type"), QStringLiteral("setGlobalVolume")},
+        {QStringLiteral("volume"), m_globalEmoteVolume},
+    });
+}
+
+void RuntimeBridge::startPerformance(const QString &emoteId, const QStringList &characterIds,
+                                     const QVariantMap &slotAssignments, const QString &placementMode,
+                                     bool previewOnly)
+{
+    if (emoteId.isEmpty() || characterIds.isEmpty())
+        return;
+    ++m_danceStatusRevision;
+    m_emoteSession[QStringLiteral("hasActiveDance")] = true;
+    m_emoteSession[QStringLiteral("playing")] = !previewOnly;
+    if (!previewOnly)
+        m_playbackTimer.start();
+    if (m_runtimeAvailable)
+        m_danceStatusTimer.start();
+    emit emoteChanged();
+
+    sendRuntimeRequest(QVariantMap{
+        {QStringLiteral("action"), QStringLiteral("danceControl")},
+        {QStringLiteral("characterId"), characterIds.first()},
+        {QStringLiteral("command"), QVariantMap{
+            {QStringLiteral("type"), QStringLiteral("startPerformance")},
+            {QStringLiteral("emoteId"), emoteId},
+            {QStringLiteral("characterIds"), characterIds},
+            {QStringLiteral("slotAssignments"), slotAssignments},
+            {QStringLiteral("placementMode"), placementMode},
+            {QStringLiteral("previewOnly"), previewOnly},
+        }},
+    }, [this](const QVariantMap &snap) { applySnapshot(snap); });
+}
+
+bool RuntimeBridge::performerSelectionPending(const QString &sessionId) const
+{
+    return m_pendingPerformerSelections.contains(sessionId);
+}
+
+void RuntimeBridge::setSessionPerformers(const QString &sessionId, const QStringList &characterIds,
+                                         const QVariantMap &slotAssignments)
+{
+    if (m_previewOnly)
+        return;
+    const quint64 revision = ++m_danceStatusRevision;
+    m_pendingPerformerSelections.insert(sessionId, revision);
+    const auto acknowledge = [this, sessionId, revision] {
+        if (m_pendingPerformerSelections.value(sessionId) == revision)
+            m_pendingPerformerSelections.remove(sessionId);
+    };
+    sendRuntimeRequest({
+        {QStringLiteral("action"), QStringLiteral("danceControl")},
+        {QStringLiteral("characterId"), QString()},
+        {QStringLiteral("command"), QVariantMap{
+            {QStringLiteral("type"), QStringLiteral("setPerformers")},
+            {QStringLiteral("sessionId"), sessionId},
+            {QStringLiteral("characterIds"), characterIds},
+            {QStringLiteral("slotAssignments"), slotAssignments},
+        }},
+    }, [this, acknowledge](const QVariantMap &snapshot) {
+        acknowledge();
+        applySnapshot(snapshot);
+    }, [this, acknowledge](const QString &) {
+        acknowledge();
+        emit emoteChanged();
+    });
+}
+
+void RuntimeBridge::addPerformerToSession(const QString &sessionId, const QString &characterId, const QString &slotId)
+{
+    if (characterId.isEmpty()) return;
+    QVariantMap cmd{
+        {QStringLiteral("type"), QStringLiteral("addPerformer")},
+        {QStringLiteral("characterId"), characterId},
+    };
+    if (!sessionId.isEmpty()) cmd[QStringLiteral("sessionId")] = sessionId;
+    if (!slotId.isEmpty()) cmd[QStringLiteral("slotId")] = slotId;
+    sendRuntimeRequest(QVariantMap{
+        {QStringLiteral("action"), QStringLiteral("danceControl")},
+        {QStringLiteral("characterId"), characterId},
+        {QStringLiteral("command"), cmd},
+    }, [this](const QVariantMap &snap) { applySnapshot(snap); });
+}
+
+void RuntimeBridge::removePerformerFromSession(const QString &sessionId, const QString &characterId)
+{
+    if (characterId.isEmpty()) return;
+    QVariantMap cmd{
+        {QStringLiteral("type"), QStringLiteral("removePerformer")},
+        {QStringLiteral("characterId"), characterId},
+    };
+    if (!sessionId.isEmpty()) cmd[QStringLiteral("sessionId")] = sessionId;
+    sendRuntimeRequest(QVariantMap{
+        {QStringLiteral("action"), QStringLiteral("danceControl")},
+        {QStringLiteral("characterId"), characterId},
+        {QStringLiteral("command"), cmd},
+    }, [this](const QVariantMap &snap) { applySnapshot(snap); });
+}
+
+void RuntimeBridge::setPerformanceSpeed(const QString &sessionId, double speed)
+{
+    QVariantMap cmd{
+        {QStringLiteral("type"), QStringLiteral("setSpeed")},
+        {QStringLiteral("speed"), std::clamp(speed, 0.1, 4.0)},
+    };
+    if (!sessionId.isEmpty()) cmd[QStringLiteral("sessionId")] = sessionId;
+    sendRuntimeRequest(QVariantMap{
+        {QStringLiteral("action"), QStringLiteral("danceControl")},
+        {QStringLiteral("characterId"), QString()},
+        {QStringLiteral("command"), cmd},
+    }, [this](const QVariantMap &snap) { applySnapshot(snap); });
+}
+
+void RuntimeBridge::setSessionEmoteVolume(const QString &sessionId, double volume)
+{
+    QVariantMap cmd{
+        {QStringLiteral("type"), QStringLiteral("setEmoteVolume")},
+        {QStringLiteral("volume"), std::clamp(volume, 0.0, 1.0)},
+    };
+    if (!sessionId.isEmpty()) cmd[QStringLiteral("sessionId")] = sessionId;
+    sendRuntimeRequest(QVariantMap{
+        {QStringLiteral("action"), QStringLiteral("danceControl")},
+        {QStringLiteral("characterId"), QString()},
+        {QStringLiteral("command"), cmd},
+    }, [this](const QVariantMap &snap) { applySnapshot(snap); });
+}
+
+double RuntimeBridge::sessionPosition(const QVariantMap &session) const
+{
+    const auto pending = m_pendingSeeks.constFind(session.value(QStringLiteral("sessionId")).toString());
+    return pending == m_pendingSeeks.cend()
+        ? session.value(QStringLiteral("positionSeconds")).toDouble() : pending->second;
+}
+
+void RuntimeBridge::seekSession(const QString &sessionId, double seconds)
+{
+    if (m_previewOnly)
+        return;
+    const quint64 revision = ++m_danceStatusRevision;
+    m_pendingSeeks.insert(sessionId, {revision, seconds});
+    emit emoteChanged();
+
+    const auto acknowledge = [this, sessionId, revision] {
+        const auto pending = m_pendingSeeks.find(sessionId);
+        if (pending == m_pendingSeeks.end() || pending->first != revision)
+            return false;
+        m_pendingSeeks.erase(pending);
+        return true;
+    };
+    QVariantMap cmd{
+        {QStringLiteral("type"), QStringLiteral("seek")},
+        {QStringLiteral("seconds"), seconds},
+    };
+    if (!sessionId.isEmpty()) cmd[QStringLiteral("sessionId")] = sessionId;
+    sendRuntimeRequest(QVariantMap{
+        {QStringLiteral("action"), QStringLiteral("danceControl")},
+        {QStringLiteral("characterId"), QString()},
+        {QStringLiteral("command"), cmd},
+    }, [this, acknowledge](const QVariantMap &snap) {
+        acknowledge();
+        applySnapshot(snap);
+    }, [this, acknowledge](const QString &) {
+        if (acknowledge())
+            emit emoteChanged();
+    });
+}
+
+void RuntimeBridge::pauseSession(const QString &sessionId)
+{
+    QVariantMap cmd{{QStringLiteral("type"), QStringLiteral("pause")}};
+    if (!sessionId.isEmpty()) cmd[QStringLiteral("sessionId")] = sessionId;
+    sendRuntimeRequest(QVariantMap{
+        {QStringLiteral("action"), QStringLiteral("danceControl")},
+        {QStringLiteral("characterId"), QString()},
+        {QStringLiteral("command"), cmd},
+    }, [this](const QVariantMap &snap) { applySnapshot(snap); });
+}
+
+void RuntimeBridge::resumeSession(const QString &sessionId)
+{
+    QVariantMap cmd{{QStringLiteral("type"), QStringLiteral("resume")}};
+    if (!sessionId.isEmpty()) cmd[QStringLiteral("sessionId")] = sessionId;
+    sendRuntimeRequest(QVariantMap{
+        {QStringLiteral("action"), QStringLiteral("danceControl")},
+        {QStringLiteral("characterId"), QString()},
+        {QStringLiteral("command"), cmd},
+    }, [this](const QVariantMap &snap) { applySnapshot(snap); });
+}
+
+void RuntimeBridge::stopSession(const QString &sessionId)
+{
+    QVariantMap cmd{{QStringLiteral("type"), QStringLiteral("stop")}};
+    if (!sessionId.isEmpty()) cmd[QStringLiteral("sessionId")] = sessionId;
+    sendRuntimeRequest(QVariantMap{
+        {QStringLiteral("action"), QStringLiteral("danceControl")},
+        {QStringLiteral("characterId"), QString()},
+        {QStringLiteral("command"), cmd},
+    }, [this](const QVariantMap &snap) { applySnapshot(snap); });
 }
 
 void RuntimeBridge::applyDanceStatus(const QVariantMap &snapshot)
 {
     if (m_stoppingDance)
         return;
+
+    bool sittingChanged = false;
+    if (snapshot.contains(QStringLiteral("sittingIds"))) {
+        QSet<QString> nextSitting;
+        for (const auto &id : snapshot.value(QStringLiteral("sittingIds")).toList())
+            nextSitting.insert(id.toString());
+        if (nextSitting != m_sittingIds) {
+            m_sittingIds = nextSitting;
+            sittingChanged = true;
+            for (QVariant &entry : m_companions) {
+                QVariantMap c = entry.toMap();
+                const QString id = c.value(QStringLiteral("id")).toString();
+                if (!m_sittingIds.contains(id) && !c.value(QStringLiteral("taskbarPlacement")).toMap().isEmpty()) {
+                    c[QStringLiteral("taskbarPlacement")] = QVariant();
+                    entry = c;
+                }
+            }
+        }
+    }
+
+    if (snapshot.contains(QStringLiteral("danceSessions"))) {
+        const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+        QVariantList sessions = snapshot.value(QStringLiteral("danceSessions")).toList();
+        for (int i = 0; i < sessions.size(); ++i) {
+            QVariantMap s = sessions[i].toMap();
+            const double anchorPos = s.value(QStringLiteral("positionSeconds")).toDouble();
+            s[QStringLiteral("anchorPositionSeconds")] = anchorPos;
+            const bool sessPlaying = s.value(QStringLiteral("playing")).toBool();
+            const qint64 updatedMs = s.value(QStringLiteral("updatedUnixMs")).toLongLong();
+            if (sessPlaying && updatedMs > 0) {
+                const double dur = s.value(QStringLiteral("durationSeconds")).toDouble();
+                const double speed = s.value(QStringLiteral("speed"), 1.0).toDouble();
+                const bool looping = s.value(QStringLiteral("looping")).toBool();
+                const double elapsed = qMax(0.0, (nowMs - updatedMs) / 1000.0) * speed;
+                double livePos = anchorPos + elapsed;
+                if (looping && dur > 0.0)
+                    livePos = std::fmod(livePos, dur);
+                else if (dur > 0.0)
+                    livePos = std::min(dur, livePos);
+                s[QStringLiteral("positionSeconds")] = livePos;
+            }
+            sessions[i] = s;
+        }
+        m_danceSessions = sessions;
+    }
+
     const QVariantMap dance = snapshot.value(QStringLiteral("dance")).toMap();
     if (dance.isEmpty()) {
+        const bool hadActiveDance = m_emoteSession.value(QStringLiteral("hasActiveDance")).toBool()
+            || m_emoteSession.value(QStringLiteral("playing")).toBool();
         m_playbackDanceId.clear();
         m_emoteSession[QStringLiteral("hasActiveDance")] = false;
         m_emoteSession[QStringLiteral("playing")] = false;
         m_emoteSession[QStringLiteral("positionSeconds")] = 0.0;
         m_playbackTimer.stop();
-        m_danceStatusTimer.stop();
-        emit emoteChanged();
+        if (!m_emotesPageActive)
+            m_danceStatusTimer.stop();
+        if (hadActiveDance || sittingChanged)
+            emit emoteChanged();
         return;
     }
 
@@ -527,9 +1283,35 @@ void RuntimeBridge::applyDanceStatus(const QVariantMap &snapshot)
     emit emoteChanged();
 }
 
+void RuntimeBridge::setEmotesPageActive(bool active)
+{
+    m_emotesPageActive = active;
+    if (active && m_runtimeAvailable) {
+        m_danceStatusTimer.start();
+    } else if (!active) {
+        if (!m_emotePreview.isEmpty())
+            setEmotePreview({});
+        if (!m_emoteSession.value(QStringLiteral("hasActiveDance")).toBool())
+            m_danceStatusTimer.stop();
+    }
+}
+
+bool RuntimeBridge::isCompanionSitting(const QString &charId) const
+{
+    if (m_sittingIds.contains(charId))
+        return true;
+    for (const auto &entry : m_companions) {
+        const QVariantMap c = entry.toMap();
+        if (c.value(QStringLiteral("id")).toString() == charId)
+            return !c.value(QStringLiteral("taskbarPlacement")).toMap().isEmpty();
+    }
+    return false;
+}
+
 void RuntimeBridge::pollDanceStatus()
 {
-    if (!m_runtimeAvailable || !m_emoteSession.value(QStringLiteral("hasActiveDance")).toBool()
+    if (m_previewOnly || !m_runtimeAvailable
+        || (!m_emoteSession.value(QStringLiteral("hasActiveDance")).toBool() && !m_emotesPageActive)
         || m_danceStatusRequestActive || m_requestActive || !m_pendingRequests.isEmpty())
         return;
 
@@ -679,6 +1461,7 @@ void RuntimeBridge::resetDefaultsToFactory()
         return;
     }
     m_defaults[QStringLiteral("size")] = 100;
+    m_defaults[QStringLiteral("scaleMode")] = QStringLiteral("fitToHeight");
     m_defaults[QStringLiteral("behavior")] = QStringLiteral("roam");
     m_defaults[QStringLiteral("behaviorProfile")] = QStringLiteral("interactive");
     m_defaults[QStringLiteral("hoverBehavior")] = QStringLiteral("stop");
@@ -689,6 +1472,29 @@ void RuntimeBridge::resetDefaultsToFactory()
     m_defaults[QStringLiteral("dragGravity")] = 1.0;
     m_defaults[QStringLiteral("roamingSpeed")] = 140;
     emit stateChanged();
+}
+
+void RuntimeBridge::setCharacterScale(const QString &id, const QVariantMap &scale)
+{
+    const QVariant overrideValue = scale.isEmpty() ? QVariant() : QVariant(scale);
+    for (QVariant &value : m_companions) {
+        auto character = value.toMap();
+        if (character.value(QStringLiteral("id")).toString() != id)
+            continue;
+        character[QStringLiteral("scaleOverride")] = overrideValue;
+        resolveCharacterScale(character, m_defaults);
+        value = character;
+        emit stateChanged();
+        break;
+    }
+    if (m_runtimeAvailable) {
+        sendRuntimeRequest({
+            {QStringLiteral("action"), QStringLiteral("setCharacterScale")},
+            {QStringLiteral("id"), id},
+            {QStringLiteral("scale"), overrideValue},
+        }, [this](const QVariantMap &snapshot) { applySnapshot(snapshot); },
+           [this](const QString &) { refresh(); });
+    }
 }
 
 void RuntimeBridge::updateCharacterSettings(const QString &id, const QVariantMap &patch)
@@ -703,7 +1509,7 @@ void RuntimeBridge::updateCharacterSettings(const QString &id, const QVariantMap
         QStringLiteral("rig"),
     };
     static const QSet<QString> sharedKeys = {
-        QStringLiteral("size"), QStringLiteral("behaviorProfile"), QStringLiteral("behavior"),
+        QStringLiteral("behaviorProfile"), QStringLiteral("behavior"),
         QStringLiteral("roamingSpeed"), QStringLiteral("footIk"), QStringLiteral("dragGravity"),
         QStringLiteral("hoverBehavior"), QStringLiteral("followCursor"), QStringLiteral("lookTransition"),
         QStringLiteral("windowOffsetEnabled"), QStringLiteral("windowOffsetY"), QStringLiteral("windowOffsetZ"), QStringLiteral("windowPaneDepth"),
@@ -721,7 +1527,18 @@ void RuntimeBridge::updateCharacterSettings(const QString &id, const QVariantMap
         if (c.value(QStringLiteral("id")).toString() == id) {
             merged = c.value(QStringLiteral("settings")).toMap();
             mergedOverrides = c.value(QStringLiteral("overrides")).toMap();
+            mergedOverrides.remove(QStringLiteral("size"));
             for (auto it = patch.constBegin(); it != patch.constEnd(); ++it) {
+                if (it.key() == QStringLiteral("boneAssignmentPolicy") || it.key() == QStringLiteral("boneAssignmentRules")) {
+                    if (it.value().isValid()) {
+                        mergedOverrides[it.key()] = it.value();
+                        merged[it.key()] = it.value();
+                    } else {
+                        mergedOverrides.remove(it.key());
+                        merged[it.key()] = m_defaults.value(it.key());
+                    }
+                    continue;
+                }
                 merged[it.key()] = it.value();
                 sharedEdited = sharedEdited || sharedKeys.contains(it.key());
                 if (!nonOverrideKeys.contains(it.key()) && sharedKeys.contains(it.key()))
@@ -750,7 +1567,11 @@ void RuntimeBridge::updateCharacterSettings(const QString &id, const QVariantMap
             {QStringLiteral("id"), id},
             {QStringLiteral("settings"), merged},
             {QStringLiteral("overrides"), mergedOverrides},
-        }, [this](const QVariantMap &snap) { applySnapshot(snap); });
+        }, [this, id, rigEdited = patch.contains(QStringLiteral("rig"))](const QVariantMap &snap) {
+            applySnapshot(snap);
+            if (rigEdited && m_rigTreeCharacterId == id)
+                loadRigTree(id);
+        });
     }
 }
 
@@ -765,6 +1586,13 @@ void RuntimeBridge::updateDefaults(const QVariantMap &patch)
             || it.key() == QStringLiteral("danceLockZ")) {
             m_environment[it.key()] = it.value();
             envTouched = true;
+        }
+    }
+    if (patch.contains(QStringLiteral("size")) || patch.contains(QStringLiteral("scaleMode"))) {
+        for (QVariant &value : m_companions) {
+            auto character = value.toMap();
+            resolveCharacterScale(character, m_defaults);
+            value = character;
         }
     }
     emit stateChanged();
@@ -888,13 +1716,6 @@ void RuntimeBridge::loadUiState()
         }
     }
 
-    const QVariantMap envSaved = root.value(QStringLiteral("environment")).toMap();
-    for (const QString &key : {QStringLiteral("collisionSurfaces"), QStringLiteral("collideWindows"),
-                              QStringLiteral("collidePanels"), QStringLiteral("alwaysOnTop")}) {
-        if (envSaved.contains(key))
-            m_environment[key] = envSaved.value(key);
-    }
-
     if (!m_activeDanceId.isEmpty()) {
         for (const auto &entry : m_dances) {
             const QVariantMap d = entry.toMap();
@@ -919,13 +1740,6 @@ void RuntimeBridge::saveUiState() const
     root[QStringLiteral("availableEmotes")] = m_availableEmotes;
     root[QStringLiteral("dances")] = m_dances;
     root[QStringLiteral("activeDanceId")] = m_activeDanceId;
-    root[QStringLiteral("environment")] = QVariantMap{
-        {QStringLiteral("collisionSurfaces"), m_environment.value(QStringLiteral("collisionSurfaces"))},
-        {QStringLiteral("collideWindows"), m_environment.value(QStringLiteral("collideWindows"))},
-        {QStringLiteral("collidePanels"), m_environment.value(QStringLiteral("collidePanels"))},
-        {QStringLiteral("alwaysOnTop"), m_environment.value(QStringLiteral("alwaysOnTop"), false)},
-    };
-
     QFile f(path);
     if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
         f.write(QJsonDocument(QJsonObject::fromVariantMap(root)).toJson(QJsonDocument::Indented));
@@ -933,6 +1747,13 @@ void RuntimeBridge::saveUiState() const
 
 void RuntimeBridge::removeCharacter(const QString &id)
 {
+    if (m_runtimeAvailable) {
+        sendRuntimeRequest(QVariantMap{
+            {QStringLiteral("action"), QStringLiteral("remove")},
+            {QStringLiteral("id"), id},
+        }, [this](const QVariantMap &snap) { applySnapshot(snap); });
+        return;
+    }
     for (int i = 0; i < m_companions.size(); ++i) {
         if (m_companions[i].toMap().value(QStringLiteral("id")).toString() == id) {
             m_companions.removeAt(i);
@@ -944,24 +1765,45 @@ void RuntimeBridge::removeCharacter(const QString &id)
     m_emoteSession[QStringLiteral("assignments")] = assignments;
     emit emoteChanged();
     emit stateChanged();
-
-    if (m_runtimeAvailable) {
-        sendRuntimeRequest(QVariantMap{
-            {QStringLiteral("action"), QStringLiteral("remove")},
-            {QStringLiteral("id"), id},
-        }, [this](const QVariantMap &snap) { applySnapshot(snap); });
-    }
 }
 
 void RuntimeBridge::resetCharacterPosition(const QString &id)
 {
+    if (m_previewOnly)
+        return;
     if (m_runtimeAvailable) {
         sendRuntimeRequest(QVariantMap{
             {QStringLiteral("action"), QStringLiteral("resetPosition")},
             {QStringLiteral("id"), id},
-        }, [this](const QVariantMap &snap) { applySnapshot(snap); });
+        }, [this, id](const QVariantMap &snap) {
+            applySnapshot(snap);
+            emit characterPositionReset(id);
+        });
     }
     emit actionTriggered(id, QStringLiteral("resetPosition"));
+}
+
+void RuntimeBridge::setCanvasPosition(const QString &id, const QVariantMap &position)
+{
+    if (id.isEmpty() || !m_runtimeAvailable)
+        return;
+    if (m_previewOnly) {
+        for (QVariant &value : m_companions) {
+            auto character = value.toMap();
+            if (character.value(QStringLiteral("id")).toString() != id)
+                continue;
+            character[QStringLiteral("canvasPosition")] = position;
+            character.remove(QStringLiteral("taskbarPlacement"));
+            value = character;
+            emit stateChanged();
+            return;
+        }
+    }
+    sendRuntimeRequest({
+        {QStringLiteral("action"), QStringLiteral("setCanvasPosition")},
+        {QStringLiteral("id"), id},
+        {QStringLiteral("position"), position},
+    }, [this](const QVariantMap &snapshot) { applySnapshot(snapshot); });
 }
 
 void RuntimeBridge::releaseCharacterWindow(const QString &id)
@@ -986,7 +1828,7 @@ void RuntimeBridge::resetCharacterToDefaults(const QString &id)
 
 bool RuntimeBridge::pickWanderArea()
 {
-    if (!m_runtimeAvailable || m_busy || !QFileInfo::exists(m_runtimePath))
+    if (m_previewOnly || !m_runtimeAvailable || m_busy || !QFileInfo::exists(m_runtimePath))
         return false;
     sendRuntimeRequest({{QStringLiteral("action"), QStringLiteral("pickWanderArea")}},
                        [this](const QVariantMap &snap) { applySnapshot(snap); });
@@ -1194,14 +2036,13 @@ void RuntimeBridge::emoteControl(const QString &action, const QVariant &value)
         }
         return false;
     };
-
     const QVariantMap rawAssignments = m_emoteSession.value(QStringLiteral("assignments")).toMap();
     if (action == QStringLiteral("play")) {
         QVariantMap targets;
         for (auto it = rawAssignments.constBegin(); it != rawAssignments.constEnd(); ++it) {
             const QString charId = it.key();
             const QString clip = it.value().toString();
-            if (!clip.isEmpty() && isCompanionEnabled(charId))
+            if (!clip.isEmpty() && isCompanionEnabled(charId) && !isCompanionSitting(charId))
                 targets[charId] = clip;
         }
         if (targets.isEmpty() || m_activeDanceId.isEmpty())
@@ -1308,15 +2149,18 @@ void RuntimeBridge::updateEnvironment(const QVariantMap &patch)
             defaultsPatch[it.key()] = it.value();
         }
     }
-    saveUiState();
     emit environmentChanged();
 
-    if (patch.contains(QStringLiteral("alwaysOnTop")) && m_runtimeAvailable) {
+    QVariantMap rendererEnvironment;
+    bool rendererChanged = false;
+    for (const QString &key : rendererEnvironmentKeys) {
+        rendererEnvironment.insert(key, m_environment.value(key));
+        rendererChanged = rendererChanged || patch.contains(key);
+    }
+    if (rendererChanged && m_runtimeAvailable) {
         sendRuntimeRequest(QVariantMap{
             {QStringLiteral("action"), QStringLiteral("setEnvironment")},
-            {QStringLiteral("environment"), QVariantMap{
-                {QStringLiteral("alwaysOnTop"), m_environment.value(QStringLiteral("alwaysOnTop"), false)},
-            }},
+            {QStringLiteral("environment"), rendererEnvironment},
         }, [this](const QVariantMap &snap) { applySnapshot(snap); });
     }
 
@@ -1502,6 +2346,20 @@ void RuntimeBridge::setRenderScale(double scale)
         sendRuntimeRequest(QVariantMap{
             {QStringLiteral("action"), QStringLiteral("setRenderScale")},
             {QStringLiteral("scale"), m_renderScale},
+        }, [this](const QVariantMap &snap) { applySnapshot(snap); });
+    }
+}
+
+void RuntimeBridge::setModelGpu(const QString &adapterId)
+{
+    m_modelGpu = adapterId.trimmed();
+    emit stateChanged();
+
+    if (m_runtimeAvailable) {
+        const QVariant payload = m_modelGpu.isEmpty() ? QVariant(QJsonValue::Null) : QVariant(m_modelGpu);
+        sendRuntimeRequest(QVariantMap{
+            {QStringLiteral("action"), QStringLiteral("setModelGpu")},
+            {QStringLiteral("adapter"), payload},
         }, [this](const QVariantMap &snap) { applySnapshot(snap); });
     }
 }

@@ -55,6 +55,7 @@ pub fn import(path: &Path) -> Result<Asset> {
     let positions: Vec<_> = bones.iter().map(|bone| position(bone.position)).collect();
     let mut nodes = Vec::new();
     let mut bindings = Vec::new();
+    let mut append_constraints = Vec::new();
     for (index, bone) in bones.iter().enumerate() {
         let parent = u32::try_from(bone.parent_bone_index).ok();
         let base = parent
@@ -72,7 +73,34 @@ pub fn import(path: &Path) -> Result<Asset> {
             skin: None,
             first_person: None,
             morph_weights: None,
+            evaluation: Some(BoneEvaluationMetadata {
+                deform_layer: bone.priority as i32,
+                source_index: index as u32,
+                after_physics: bone.physics_after_deform,
+                fixed_axis: bone.fixed_axis,
+            }),
         });
+        if let Some(inherit) = bone.inherit_rotate_or_translation {
+            use pmx_parser::bone::RotateOrTranslation as RotTr;
+            let (inherit_rotation, inherit_translation) = match inherit.rotate_or_translation {
+                RotTr::Rotate => (true, false),
+                RotTr::Translation => (false, true),
+                RotTr::RotateTranslation => (true, true),
+            };
+            if let Ok(source_node) = u32::try_from(inherit.bone_index)
+                && (source_node as usize) < bones.len()
+                && inherit.weight.is_finite()
+            {
+                append_constraints.push(AppendConstraint {
+                    target: index as u32,
+                    source: source_node,
+                    ratio: inherit.weight,
+                    inherit_rotation,
+                    inherit_translation,
+                    local: bone.inherit_local,
+                });
+            }
+        }
         if let Some(bone) = humanoid(&bone.name)
             && !bindings
                 .iter()
@@ -288,6 +316,7 @@ pub fn import(path: &Path) -> Result<Asset> {
             skin: Some(mesh_index),
             first_person: None,
             morph_weights: None,
+            evaluation: None,
         });
         mesh_nodes.push(node_index);
         skins.push(skin);
@@ -347,6 +376,7 @@ pub fn import(path: &Path) -> Result<Asset> {
             humanoid: bindings,
             expressions,
             spring_chains: vec![],
+            append_constraints,
         }),
         clips: vec![],
     };

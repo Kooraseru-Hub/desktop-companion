@@ -21,32 +21,36 @@ fi
 
 staging="$root/build/staging/linux-x64"
 payload="$staging/payload"
-rm -rf -- "$staging"
-mkdir -p "$payload/bin" "$payload/share/desktop-companion/resources"
+
+qt_options=("-DDC_BUILD_KWIN_GLASS=${DC_BUILD_KWIN_GLASS:-ON}")
+if [[ -n ${ECM_DIR:-} ]]; then qt_options+=("-DECM_DIR=$ECM_DIR"); fi
+echo "[stage] Checking the Qt and KWin build requirements..."
+cmake -S source/qt -B build/temp/qt-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF "${qt_options[@]}"
 
 echo "[stage] Building Rust runtime (desktop-companion)..."
-cargo build --locked --manifest-path source/cargo/Cargo.toml --target-dir build/temp/cargo --release --bin desktop-companion
+cargo +1.98.0 build --locked --manifest-path source/cargo/Cargo.toml --target-dir build/temp/cargo --release --bin desktop-companion
 
 echo "[stage] Building Qt installer, management app, and radial menu..."
-cmake -S source/qt -B build/temp/qt-release -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build/temp/qt-release --target dc-installer-preview dc-app-preview dc-radial-preview
+cmake --build build/temp/qt-release
 
-install -Dm755 build/temp/qt-release/installer/dc-installer-preview "$staging/desktop-companion-setup"
+rm -rf -- "$staging"
+mkdir -p "$payload/bin" "$payload/share/desktop-companion/resources"
+cmake --install build/temp/qt-release --prefix "$staging" --component setup
 install -Dm755 build/temp/cargo/release/desktop-companion "$payload/bin/desktop-companion"
-install -Dm755 build/temp/qt-release/app/dc-app-preview "$payload/bin/desktop-companion-management"
-install -Dm755 build/temp/qt-release/radial/dc-radial-preview "$payload/bin/desktop-companion-radial"
+cmake --install build/temp/qt-release --prefix "$payload" --component management
 
 if [[ "$(uname -s)" == Linux ]]; then
     echo "[stage] Building Plasma cursor helper..."
     cmake -S hosts/linux/runtime/plasma -B build/temp/cmake/plasma -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOMPANION_WORKBENCH=OFF
-    cmake --build build/temp/cmake/plasma --target companion-cursor
+    cmake --build build/temp/cmake/plasma
     install -Dm755 build/temp/cmake/plasma/companion-cursor "$payload/bin/companion-cursor"
+    install -Dm755 hosts/linux/runtime/plasma/control.sh "$payload/bin/desktop-companion-control"
+    mkdir -p "$payload/plasma"
+    cp -a -- build/temp/cmake/plasma/package "$payload/plasma/package"
 fi
 
-if [[ -x dependencies/managed/bin/lune/lune ]]; then
-    echo "[stage] Staging factory resources..."
-    dependencies/managed/bin/lune/lune run source/packaging/linux-resources "build/staging/linux-x64/payload"
-fi
+node dependencies/packages/core/dependencyLoader/index.ts --only luau.lune
+dependencies/managed/bin/lune/lune run source/packaging/linux-resources build/staging/linux-x64/payload
 
 echo "[stage] Staged installer at: $staging/desktop-companion-setup"
 if [[ $run_after -eq 1 ]]; then

@@ -1,5 +1,5 @@
 #include "RadialWidget.h"
-#include "LucideIcon.h"
+#include "DesktopIcon.h"
 
 #include <QApplication>
 #include <QCoreApplication>
@@ -11,7 +11,9 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QProcessEnvironment>
+#include <QPushButton>
 #include <QRegion>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <QtMath>
@@ -46,29 +48,27 @@ RadialWidget::RadialWidget(RuntimeBridge *bridge,
     else if (hasAnchor)
         move(anchor.x() - width() / 2, anchor.y() - (height() - 48) / 2);
 
-    // Q / E left & right side buttons flanking the radial ring
-    m_leftSideBtn = new QPushButton(QStringLiteral("Q"), this);
-    m_leftSideBtn->setFixedSize(34, 34);
-    m_leftSideBtn->setToolTip(QStringLiteral("Previous (Q)"));
-    connect(m_leftSideBtn, &QPushButton::clicked, this, &RadialWidget::pageLeft);
+    const auto navigationButton = [](QWidget *parent, Qt::ArrowType arrow, const QString &description) {
+        auto *button = new QToolButton(parent);
+        button->setArrowType(arrow);
+        button->setAccessibleName(description);
+        button->setToolTip(description);
+        button->adjustSize();
+        return button;
+    };
+    m_leftSideBtn = navigationButton(this, Qt::LeftArrow, QStringLiteral("Previous (Q)"));
+    connect(m_leftSideBtn, &QToolButton::clicked, this, &RadialWidget::pageLeft);
+    m_rightSideBtn = navigationButton(this, Qt::RightArrow, QStringLiteral("Next (E)"));
+    connect(m_rightSideBtn, &QToolButton::clicked, this, &RadialWidget::pageRight);
 
-    m_rightSideBtn = new QPushButton(QStringLiteral("E"), this);
-    m_rightSideBtn->setFixedSize(34, 34);
-    m_rightSideBtn->setToolTip(QStringLiteral("Next (E)"));
-    connect(m_rightSideBtn, &QPushButton::clicked, this, &RadialWidget::pageRight);
-
-    // Compact native Qt control bar below the ring
     m_hudBar = new QWidget(this);
     m_hudBar->setAutoFillBackground(true);
     auto *hudLayout = new QHBoxLayout(m_hudBar);
-    hudLayout->setContentsMargins(10, 6, 10, 6);
-    hudLayout->setSpacing(8);
 
-    m_statusLabel = new QLabel(QStringLiteral("demo.vrm"), m_hudBar);
+    m_statusLabel = new QLabel(m_bridge->runtimeStatusText(), m_hudBar);
 
-    m_prevPageBtn = new QPushButton(QStringLiteral("<"), m_hudBar);
-    m_prevPageBtn->setFixedSize(26, 26);
-    connect(m_prevPageBtn, &QPushButton::clicked, this, [this] {
+    m_prevPageBtn = navigationButton(m_hudBar, Qt::LeftArrow, QStringLiteral("Previous page"));
+    connect(m_prevPageBtn, &QToolButton::clicked, this, [this] {
         if (m_currentPage > 0) {
             --m_currentPage;
             rebuildItems();
@@ -77,9 +77,8 @@ RadialWidget::RadialWidget(RuntimeBridge *bridge,
 
     m_pageLabel = new QLabel(m_hudBar);
 
-    m_nextPageBtn = new QPushButton(QStringLiteral(">"), m_hudBar);
-    m_nextPageBtn->setFixedSize(26, 26);
-    connect(m_nextPageBtn, &QPushButton::clicked, this, [this] {
+    m_nextPageBtn = navigationButton(m_hudBar, Qt::RightArrow, QStringLiteral("Next page"));
+    connect(m_nextPageBtn, &QToolButton::clicked, this, [this] {
         if (m_currentPage + 1 < totalPages()) {
             ++m_currentPage;
             rebuildItems();
@@ -119,13 +118,21 @@ RadialWidget::RadialWidget(RuntimeBridge *bridge,
     connect(&m_vrmProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
             [this](int exitCode, QProcess::ExitStatus) {
         const QString err = QString::fromUtf8(m_vrmProcess.readAllStandardError()).trimmed();
-        if (exitCode != 0 && !err.isEmpty())
-            m_statusLabel->setText(err.section(QLatin1Char('\n'), -1));
+        if (exitCode != 0) {
+            m_statusLabel->setText(QStringLiteral("Renderer unavailable"));
+            m_statusLabel->setToolTip(err);
+        }
     });
 
     connect(m_bridge, &RuntimeBridge::stateChanged, this, [this] {
         if (!m_vrmLaunchAttempted && m_bridge->runtimeAvailable())
             launchVrmModel();
+        rebuildItems();
+    });
+    connect(m_bridge, &RuntimeBridge::emoteChanged, this, &RadialWidget::rebuildItems);
+    connect(m_bridge, &RuntimeBridge::busyChanged, this, [this] {
+        if (!m_bridge->busy() && m_closeAfterRequest)
+            qApp->quit();
     });
 
     if (m_overlayMode) {
@@ -261,7 +268,7 @@ void RadialWidget::launchVrmModel()
         return;
     }
 
-    const QString fallbackModel = QDir::cleanPath(appDir.filePath(QStringLiteral("../../../../assets/workshop/characters/demo.vrm")));
+    const QString fallbackModel = QDir::cleanPath(appDir.filePath(QStringLiteral("../../../../content/workshop/characters/demo.vrm")));
     if (QFileInfo::exists(fallbackModel)) {
         m_vrmProcess.start(runtime, {QStringLiteral("--model"), fallbackModel});
         if (m_vrmProcess.waitForStarted(1000))
@@ -275,6 +282,10 @@ void RadialWidget::pageLeft()
     if (pages > 1) {
         m_currentPage = (m_currentPage - 1 + pages) % pages;
         rebuildItems();
+        return;
+    }
+    if (!m_bridge->runtimeAvailable()) {
+        setSubmenu(QStringLiteral("root"));
         return;
     }
     if (m_submenu == QStringLiteral("emotes"))
@@ -291,6 +302,10 @@ void RadialWidget::pageRight()
     if (pages > 1) {
         m_currentPage = (m_currentPage + 1) % pages;
         rebuildItems();
+        return;
+    }
+    if (!m_bridge->runtimeAvailable()) {
+        setSubmenu(QStringLiteral("root"));
         return;
     }
     if (m_submenu == QStringLiteral("root"))
@@ -318,45 +333,85 @@ void RadialWidget::setSubmenu(const QString &submenu)
     m_submenu = submenu;
     m_currentPage = 0;
     m_hoveredSector = -1;
+    setToolTip({});
     rebuildItems();
+}
+
+QVariantMap RadialWidget::targetCharacter() const
+{
+    for (const QVariant &entry : m_bridge->companions()) {
+        const QVariantMap character = entry.toMap();
+        if (m_targetCharacterId.isEmpty() || character.value(QStringLiteral("id")).toString() == m_targetCharacterId)
+            return character;
+    }
+    return {};
+}
+
+QString RadialWidget::managementExecutable() const
+{
+    const QDir directory(QCoreApplication::applicationDirPath());
+#ifdef Q_OS_WIN
+    const QString suffix = QStringLiteral(".exe");
+#else
+    const QString suffix;
+#endif
+    for (const QString &relative : {QStringLiteral("desktop-companion-management"), QStringLiteral("../app/desktop-companion-management")}) {
+        const QFileInfo candidate(directory.filePath(relative + suffix));
+        if (candidate.isFile() && candidate.isExecutable())
+            return candidate.absoluteFilePath();
+    }
+    return {};
 }
 
 void RadialWidget::rebuildItems()
 {
     m_allItems.clear();
+    const QVariantMap character = targetCharacter();
+    const bool connected = m_bridge->runtimeAvailable();
+    const bool hasTarget = connected && !character.isEmpty();
+    const bool active = hasTarget && character.value(QStringLiteral("enabled")).toBool();
     if (m_submenu == QStringLiteral("emotes")) {
-        m_allItems.push_back({QStringLiteral("back"), QStringLiteral("Back"), QStringLiteral("arrow-left")});
-        for (const auto &entry : m_bridge->availableEmotes()) {
-            const QVariantMap em = entry.toMap();
-            m_allItems.push_back({
-                QStringLiteral("emote:") + em.value(QStringLiteral("id")).toString(),
-                em.value(QStringLiteral("label")).toString(),
-                QStringLiteral("music"),
-            });
-        }
-        if (m_allItems.size() <= static_cast<size_t>(kMaxPerPage)) {
-            m_allItems.push_back({QStringLiteral("emote:bow.vrma"), QStringLiteral("Bow"), QStringLiteral("play")});
-            m_allItems.push_back({QStringLiteral("emote:idle_alt.vrma"), QStringLiteral("Idle Alt"), QStringLiteral("play")});
-            m_allItems.push_back({QStringLiteral("emote:dance.vrma"), QStringLiteral("Dance"), QStringLiteral("music")});
+        m_allItems.push_back({QStringLiteral("back"), QStringLiteral("Back"), QStringLiteral("go-previous")});
+        if (active) {
+            for (const QVariant &entry : m_bridge->emotes()) {
+                const QVariantMap emote = entry.toMap();
+                m_allItems.push_back({
+                    QStringLiteral("emote:") + emote.value(QStringLiteral("id")).toString(),
+                    emote.value(QStringLiteral("name")).toString(),
+                    QStringLiteral("audio-x-generic"),
+                });
+            }
         }
     } else if (m_submenu == QStringLiteral("actions")) {
-        m_allItems = {
-            {QStringLiteral("back"), QStringLiteral("Back"), QStringLiteral("arrow-left")},
-            {QStringLiteral("wave"), QStringLiteral("Wave"), QStringLiteral("play")},
-            {QStringLiteral("resetPosition"), QStringLiteral("Reset Pos"), QStringLiteral("rotate-ccw")},
-            {QStringLiteral("lookCursor"), QStringLiteral("Gaze"), QStringLiteral("monitor")},
-            {QStringLiteral("wander"), QStringLiteral("Wander"), QStringLiteral("users")},
-        };
+        m_allItems.push_back({QStringLiteral("back"), QStringLiteral("Back"), QStringLiteral("go-previous")});
+        if (hasTarget) {
+            const auto settings = character.value(QStringLiteral("settings")).toMap();
+            m_allItems.push_back({QStringLiteral("lookCursor"),
+                settings.value(QStringLiteral("followCursor")).toBool() ? QStringLiteral("Stop gaze") : QStringLiteral("Gaze"),
+                QStringLiteral("video-display")});
+            if (active)
+                m_allItems.push_back({QStringLiteral("resetPosition"), QStringLiteral("Reset Pos"), QStringLiteral("edit-undo")});
+            if (settings.value(QStringLiteral("behaviorProfile")).toString() != QStringLiteral("stationary"))
+                m_allItems.push_back({QStringLiteral("wander"),
+                    settings.value(QStringLiteral("behavior")).toString() == QStringLiteral("roam")
+                        ? QStringLiteral("Stop wandering") : QStringLiteral("Wander"), QStringLiteral("system-users")});
+        }
     } else {
-        m_allItems = {
-            {QStringLiteral("submenu:emotes"), QStringLiteral("Emotes"), QStringLiteral("music")},
-            {QStringLiteral("submenu:actions"), QStringLiteral("Actions"), QStringLiteral("play")},
-            {QStringLiteral("environment"), QStringLiteral("Space"), QStringLiteral("monitor")},
-            {QStringLiteral("configure"), QStringLiteral("Config"), QStringLiteral("settings")},
-            {QStringLiteral("resetPosition"), QStringLiteral("Reset"), QStringLiteral("rotate-ccw")},
-            {QStringLiteral("close"), QStringLiteral("Close"), QStringLiteral("square")},
-        };
+        if (active && !m_bridge->emotes().isEmpty())
+            m_allItems.push_back({QStringLiteral("submenu:emotes"), QStringLiteral("Emotes"), QStringLiteral("audio-x-generic")});
+        if (hasTarget)
+            m_allItems.push_back({QStringLiteral("submenu:actions"), QStringLiteral("Actions"), QStringLiteral("media-playback-start")});
+        if (connected)
+            m_allItems.push_back({QStringLiteral("environment"), QStringLiteral("Space"), QStringLiteral("video-display")});
+        if (!managementExecutable().isEmpty())
+            m_allItems.push_back({QStringLiteral("configure"), QStringLiteral("Config"), QStringLiteral("configure")});
+        if (active)
+            m_allItems.push_back({QStringLiteral("resetPosition"), QStringLiteral("Reset"), QStringLiteral("edit-undo")});
+        m_allItems.push_back({QStringLiteral("close"), QStringLiteral("Close"), QStringLiteral("media-playback-stop")});
     }
+    m_currentPage = qMin(m_currentPage, totalPages() - 1);
+    if (m_hoveredSector >= static_cast<int>(currentPageItems().size()))
+        m_hoveredSector = -1;
 
     const int pages = totalPages();
     const bool paged = pages > 1;
@@ -418,10 +473,6 @@ void RadialWidget::triggerSector(int index)
     if (index < 0 || index >= static_cast<int>(items.size()))
         return;
 
-    QString charId = m_targetCharacterId;
-    if (charId.isEmpty() && !m_bridge->companions().isEmpty())
-        charId = m_bridge->companions().first().toMap().value(QStringLiteral("id")).toString();
-
     const SectorItem &item = items[static_cast<size_t>(index)];
     if (item.id == QStringLiteral("back")) {
         setSubmenu(QStringLiteral("root"));
@@ -442,20 +493,46 @@ void RadialWidget::triggerSector(int index)
             setRadialOpen(false);
         return;
     }
-    if (item.id.startsWith(QStringLiteral("emote:"))) {
-        const QString clip = item.id.mid(6);
-        if (!charId.isEmpty())
-            m_bridge->assignEmoteClip(charId, clip);
-        m_bridge->emoteControl(QStringLiteral("play"));
-        m_statusLabel->setText(QStringLiteral("Emote: %1").arg(item.label));
-    } else {
-        if (!charId.isEmpty())
-            m_bridge->triggerCharacterAction(charId, item.id);
-        m_statusLabel->setText(QStringLiteral("Action: %1").arg(item.label));
+    if (item.id == QStringLiteral("configure")) {
+        const QString executable = managementExecutable();
+        if (executable.isEmpty() || !QProcess::startDetached(executable, {})) {
+            m_statusLabel->setText(QStringLiteral("Could not open Desktop Companion."));
+            return;
+        }
+        if (m_overlayMode)
+            qApp->quit();
+        return;
     }
 
-    if (m_overlayMode)
-        qApp->quit();
+    if (!m_bridge->runtimeAvailable() || m_bridge->busy())
+        return;
+    const QVariantMap character = targetCharacter();
+    const QString id = character.value(QStringLiteral("id")).toString();
+    const QVariantMap settings = character.value(QStringLiteral("settings")).toMap();
+    if (item.id == QStringLiteral("environment")) {
+        if (!m_bridge->pickWanderArea())
+            return;
+    } else if (id.isEmpty()) {
+        return;
+    } else if (item.id.startsWith(QStringLiteral("emote:"))) {
+        m_bridge->startPerformance(item.id.mid(6), {id}, {});
+    } else if (item.id == QStringLiteral("resetPosition")) {
+        m_bridge->resetCharacterPosition(id);
+    } else if (item.id == QStringLiteral("lookCursor")) {
+        m_bridge->updateCharacterSettings(id, {{QStringLiteral("followCursor"),
+                                                !settings.value(QStringLiteral("followCursor")).toBool()}});
+    } else if (item.id == QStringLiteral("wander")) {
+        const bool roaming = settings.value(QStringLiteral("behavior")).toString() == QStringLiteral("roam");
+        m_bridge->updateCharacterSettings(id, {{QStringLiteral("behavior"),
+                                                roaming ? QStringLiteral("idle") : QStringLiteral("roam")}});
+    }
+    if (m_overlayMode) {
+        m_closeAfterRequest = m_bridge->busy();
+        if (m_closeAfterRequest)
+            hide();
+        else
+            qApp->quit();
+    }
 }
 
 void RadialWidget::paintEvent(QPaintEvent *event)
@@ -514,17 +591,15 @@ void RadialWidget::paintEvent(QPaintEvent *event)
         const QPointF pt(center.x() + std::cos(midRad) * midR, center.y() + std::sin(midRad) * midR);
 
         const QColor fg = hovered ? hoverText : normalText;
-        const QPixmap iconPm = LucideIcon::icon(items[static_cast<size_t>(i)].icon, fg, 18).pixmap(18, 18);
+        const QPixmap iconPm = DesktopIcon::icon(items[static_cast<size_t>(i)].icon).pixmap(18, 18);
         p.drawPixmap(QPointF(pt.x() - 9.0, pt.y() - 18.0), iconPm);
 
         p.setPen(fg);
-        QFont f = font();
-        f.setPointSize(9);
-        f.setWeight(QFont::Medium);
-        p.setFont(f);
-        p.drawText(QRectF(pt.x() - 44.0, pt.y() + 3.0, 88.0, 26.0),
-                   Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap,
-                   items[static_cast<size_t>(i)].label);
+        const QFontMetrics metrics(p.font());
+        const qreal labelWidth = qMax(1.0, rOut - rIn - 10.0);
+        const QString label = metrics.elidedText(items[static_cast<size_t>(i)].label, Qt::ElideRight, qFloor(labelWidth));
+        p.drawText(QRectF(pt.x() - labelWidth / 2.0, pt.y() + 3.0, labelWidth, metrics.lineSpacing()),
+                   Qt::AlignHCenter | Qt::AlignVCenter, label);
     }
 }
 
@@ -537,6 +612,8 @@ void RadialWidget::mouseMoveEvent(QMouseEvent *event)
     const int hit = hitTestSector(event->position());
     if (hit != m_hoveredSector) {
         m_hoveredSector = hit;
+        const auto items = currentPageItems();
+        setToolTip(hit >= 0 && hit < static_cast<int>(items.size()) ? items[static_cast<size_t>(hit)].label : QString());
         setCursor(hit >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
         update();
     }
@@ -624,7 +701,8 @@ void RadialWidget::resizeEvent(QResizeEvent *event)
     m_rightSideBtn->move(cx + sideOffset, cy - m_rightSideBtn->height() / 2);
 
     const int hudW = qMin(width() - 24, 520);
-    m_hudBar->setGeometry((width() - hudW) / 2, height() - 44, hudW, 38);
+    const int hudHeight = m_hudBar->sizeHint().height();
+    m_hudBar->setGeometry((width() - hudW) / 2, height() - hudHeight, hudW, hudHeight);
     updateInputMask();
 }
 

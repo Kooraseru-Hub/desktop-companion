@@ -208,7 +208,7 @@ impl Clip {
     /// Returns an error if bundled bytes do not satisfy the VRMA import contract.
     pub fn bundled_idle() -> Result<Self> {
         let mut clip = Self::from_bytes(include_bytes!(
-            "../../../assets/workshop/animations/idle.vrma"
+            "../../../content/workshop/animations/idle.vrma"
         ))?;
         clip.demo = true;
         Ok(clip)

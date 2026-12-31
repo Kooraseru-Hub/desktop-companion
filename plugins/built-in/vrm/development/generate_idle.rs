@@ -29,7 +29,7 @@ struct Key {
 }
 fn main() -> Result<()> {
     let directory =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/workshop/animations");
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../content/workshop/animations");
     let source: Source = serde_json::from_slice(include_bytes!("idle.source.json"))?;
     let mapping: HashMap<&str, usize> = source
         .bones
@@ -129,7 +129,7 @@ fn main() -> Result<()> {
     file.extend(binary);
     std::fs::write(directory.join("idle.vrma"), file)?;
     println!(
-        "Generated assets/workshop/animations/idle.vrma from plugins/built-in/vrm/development/idle.source.json"
+        "Generated content/workshop/animations/idle.vrma from plugins/built-in/vrm/development/idle.source.json"
     );
     Ok(())
 }

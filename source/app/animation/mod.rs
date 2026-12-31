@@ -8,13 +8,14 @@ pub(crate) mod look;
 pub(crate) mod mate;
 mod plant;
 pub(crate) mod ragdoll;
+pub(crate) mod secondary_auto;
 pub(crate) mod vmd;
 
 pub(crate) use crate::app::clip::Clip;
 use crate::app::clip::PoseValue;
 use bevy::{
     math::{Mat4, Quat, Vec3},
-    prelude::{ChildOf, Component, Entity, Resource, Transform, World},
+    prelude::{ChildOf, Component, Entity, Name, Resource, Transform, World},
 };
 #[cfg(test)]
 use bevy::prelude::GlobalTransform;
@@ -40,6 +41,159 @@ struct Rig {
     feet: [Vec3; 2],
     max_error: f32,
     arm_calibration: [Quat; 2],
+}
+
+/// Compiled native append/grant constraint with resolved Bevy entities and rest transforms.
+#[derive(Clone, Debug)]
+pub(crate) struct CompiledAppendConstraint {
+    pub(crate) target: Entity,
+    pub(crate) source: Entity,
+    pub(crate) target_rest_pos: Vec3,
+    pub(crate) target_rest_rot: Quat,
+    pub(crate) source_rest_pos: Vec3,
+    #[allow(dead_code)]
+    pub(crate) source_rest_rot: Quat,
+    pub(crate) ratio: f32,
+    pub(crate) inherit_rotation: bool,
+    pub(crate) inherit_translation: bool,
+    #[allow(dead_code)]
+    pub(crate) local: bool,
+    pub(crate) deform_layer: i32,
+    pub(crate) source_index: u32,
+    pub(crate) after_physics: bool,
+}
+
+/// Pre-compiled, topologically ordered schedule of native skeletal append constraints.
+/// Zero string lookups, regex matching, or graph sorting happen in the per-frame hot path.
+#[derive(Component, Clone, Debug, Default)]
+pub(crate) struct CompiledAppendSchedule {
+    pub(crate) pre_physics: Vec<CompiledAppendConstraint>,
+    pub(crate) post_physics: Vec<CompiledAppendConstraint>,
+    #[cfg(test)]
+    pub(crate) cycle_diagnostics: usize,
+}
+
+impl CompiledAppendSchedule {
+    pub(crate) fn compile(constraints: Vec<CompiledAppendConstraint>) -> Self {
+        let sort_phase = |mut items: Vec<CompiledAppendConstraint>| -> (Vec<CompiledAppendConstraint>, usize) {
+            items.sort_by_key(|c| (c.deform_layer, c.source_index));
+            let target_set: HashMap<Entity, usize> = items
+                .iter()
+                .enumerate()
+                .map(|(i, c)| (c.target, i))
+                .collect();
+            let mut visited = vec![0u8; items.len()]; // 0=unvisited, 1=visiting, 2=done
+            let mut ordered = Vec::with_capacity(items.len());
+            let mut cycles = 0usize;
+
+            fn visit(
+                idx: usize,
+                items: &[CompiledAppendConstraint],
+                target_set: &HashMap<Entity, usize>,
+                visited: &mut [u8],
+                ordered: &mut Vec<usize>,
+                cycles: &mut usize,
+            ) {
+                match visited[idx] {
+                    2 => return,
+                    1 => {
+                        *cycles += 1;
+                        return;
+                    }
+                    _ => {}
+                }
+                visited[idx] = 1;
+                if let Some(&dep) = target_set.get(&items[idx].source)
+                    && dep != idx
+                {
+                    visit(dep, items, target_set, visited, ordered, cycles);
+                }
+                visited[idx] = 2;
+                ordered.push(idx);
+            }
+
+            for i in 0..items.len() {
+                visit(i, &items, &target_set, &mut visited, &mut ordered, &mut cycles);
+            }
+            let result = ordered.into_iter().map(|i| items[i].clone()).collect();
+            (result, cycles)
+        };
+
+        let (pre_raw, post_raw): (Vec<_>, Vec<_>) =
+            constraints.into_iter().partition(|c| !c.after_physics);
+        let (pre_physics, pre_cycles) = sort_phase(pre_raw);
+        let (post_physics, post_cycles) = sort_phase(post_raw);
+        let cycle_diagnostics = pre_cycles + post_cycles;
+        if cycle_diagnostics > 0 {
+            eprintln!("Rig diagnostic: detected {cycle_diagnostics} cyclic append constraint(s)");
+        }
+        Self {
+            pre_physics,
+            post_physics,
+            #[cfg(test)]
+            cycle_diagnostics,
+        }
+    }
+}
+
+/// Scales a quaternion delta around identity by an unclamped finite `ratio`
+/// (supports negative ratios and > 1.0 extrapolation without clamping).
+fn scale_quat_delta(delta: Quat, ratio: f32) -> Quat {
+    if !ratio.is_finite() || ratio.abs() < 1.0e-7 {
+        return Quat::IDENTITY;
+    }
+    let mut d = delta.normalize();
+    if d.w < 0.0 {
+        d = -d;
+    }
+    let (axis, angle) = d.to_axis_angle();
+    if !angle.is_finite() || angle.abs() < 1.0e-7 {
+        return Quat::IDENTITY;
+    }
+    Quat::from_axis_angle(axis, angle * ratio).normalize()
+}
+
+/// Evaluates compiled native append constraints for either the pre-physics or post-physics phase.
+pub(crate) fn evaluate_append_constraints(
+    world: &mut World,
+    scope_root: Option<Entity>,
+    after_physics: bool,
+) {
+    let schedule = if let Some(root) = scope_root {
+        world.get::<CompiledAppendSchedule>(root).cloned()
+    } else {
+        let mut q = world.query::<&CompiledAppendSchedule>();
+        q.iter(world).next().cloned()
+    };
+    let Some(schedule) = schedule else {
+        return;
+    };
+    let list = if after_physics {
+        &schedule.post_physics
+    } else {
+        &schedule.pre_physics
+    };
+    if list.is_empty() {
+        return;
+    }
+
+    for c in list {
+        let Some(src_tf) = world.get::<Transform>(c.source).copied() else {
+            continue;
+        };
+        let src_delta_rot = (c.source_rest_rot.inverse() * src_tf.rotation).normalize();
+        let src_delta_pos = src_tf.translation - c.source_rest_pos;
+
+        if let Some(mut dst_tf) = world.get_mut::<Transform>(c.target) {
+            if c.inherit_rotation {
+                let scaled = scale_quat_delta(src_delta_rot, c.ratio);
+                dst_tf.rotation = (c.target_rest_rot * scaled).normalize();
+            }
+            if c.inherit_translation {
+                dst_tf.translation = c.target_rest_pos + src_delta_pos * c.ratio;
+            }
+        }
+    }
 }
 
 #[derive(Component, Clone, Copy, Debug)]
@@ -165,12 +319,55 @@ fn bind_model_nodes(world: &World, root: Option<Entity>) -> (HashMap<String, Joi
     }
     (nodes, springs)
 }
+#[cfg(target_os = "linux")]
+pub(crate) struct DiagnosticPlayback {
+    pub(crate) id: String,
+    pub(crate) clip: std::sync::Arc<Clip>,
+    pub(crate) time: f32,
+    pub(crate) playing: bool,
+    pub(crate) looping: bool,
+    pub(crate) active: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) expires: std::sync::Arc<std::sync::Mutex<std::time::Instant>>,
+}
+
+#[cfg(target_os = "linux")]
+impl DiagnosticPlayback {
+    pub(crate) fn active(&self) -> bool {
+        self.active.load(std::sync::atomic::Ordering::Acquire)
+            && std::time::Instant::now() < *self.expires.lock().unwrap()
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) struct DiagnosticInput<T> {
+    pub(crate) value: T,
+    pub(crate) active: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) expires: std::sync::Arc<std::sync::Mutex<std::time::Instant>>,
+    pub(crate) until: Option<std::time::Instant>,
+}
+
+#[cfg(target_os = "linux")]
+impl<T: Copy> DiagnosticInput<T> {
+    pub(crate) fn get(&self) -> Option<T> {
+        let now = std::time::Instant::now();
+        (self.active.load(std::sync::atomic::Ordering::Acquire)
+            && now < *self.expires.lock().unwrap()
+            && self.until.is_none_or(|until| now < until)).then_some(self.value)
+    }
+}
+
 /// Bevy resource owning clip selection, rig binding and pose-correction state.
 /// Native hosts supply timing and travel; providers supply authored poses.
 #[derive(Resource)]
 pub(crate) struct Playback {
     clip: Option<Clip>,
     pub(crate) walk_clip: Clip,
+    #[cfg(target_os = "linux")]
+    pub(crate) diagnostic_playback: Option<DiagnosticPlayback>,
+    #[cfg(target_os = "linux")]
+    pub(crate) diagnostic_behavior: Option<DiagnosticInput<crate::diagnostics::BehaviorCommand>>,
+    #[cfg(target_os = "linux")]
+    pub(crate) diagnostic_pointer: Option<DiagnosticInput<[f32; 2]>>,
     pub(crate) managed_idle: Option<(std::sync::Arc<Clip>, f32)>,
     pub(crate) managed_walk: Option<std::sync::Arc<Clip>>,
     pub(crate) facial_overlay: Option<(std::sync::Arc<Clip>, f32)>,
@@ -193,6 +390,8 @@ pub(crate) struct Playback {
     pub(crate) debug_bone_names: bool,
     pub(crate) selected_nodes: Vec<String>,
     pub(crate) spring_groups: Vec<crate::management::SpringGroupSettings>,
+    pub(crate) auto_secondary: bool,
+    automatic_edges: Vec<secondary_auto::Edge>,
     pub(crate) bone_grouping: Option<crate::management::BoneGrouping>,
     pub(crate) motion_owners: std::collections::BTreeMap<String, String>,
     pub(crate) collision_filter: Option<crate::management::CollisionFilter>,
@@ -211,11 +410,65 @@ pub(crate) struct Playback {
     pub(crate) ragdoll: ragdoll::Ragdoll,
     pub(crate) dancing: bool,
     pub(crate) dance_locks: [bool; 3],
+    pub(crate) desktop_root: Option<(std::sync::Arc<crate::app::root_motion::RootCurve>, f32, u64)>,
+    pub(crate) vmd_stage_travel: Option<f32>,
+    pub(crate) emote_hold: bool,
+    pub(crate) emote_sample: Option<(String, f32, u64)>,
     pub(crate) dance_root_offset: Vec3,
 }
 impl Playback {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn diagnostics_clock(&self) -> (Option<f32>, Option<f32>) {
+        if let Some((clip, time)) = &self.managed_idle {
+            if self.managed_walk.is_none() {
+                return (Some(*time), Some(clip.duration));
+            }
+            return (None, None);
+        }
+        self.clip.as_ref().map_or((None, None), |clip| (Some(self.seconds), Some(clip.duration)))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn diagnostics_ik_weight(&self) -> f32 {
+        self.ik_weight
+    }
+
     pub(crate) fn rig_ready(&self) -> bool {
         self.rig.is_some()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn diagnostics_rig(&self, world: &World) -> Vec<crate::diagnostics::BoneSummary> {
+        use crate::diagnostics::BoneSummary;
+        let Some(rig) = &self.rig else { return Vec::new() };
+        let ids: HashMap<_, _> = rig.nodes.iter().map(|(id, joint)| (joint.entity, id)).collect();
+        let mut bones: Vec<_> = rig.nodes.iter().map(|(id, joint)| {
+            let name = world.get::<bevy::prelude::Name>(joint.entity)
+                .map_or_else(|| id.clone(), |name| name.as_str().into());
+            let parent_id = world.get::<ChildOf>(joint.entity).and_then(|parent| ids.get(&parent.parent()))
+                .map(|id| (*id).clone());
+            BoneSummary { id: id.clone(), parent_id, name }
+        }).collect();
+        bones.sort_by(|a, b| a.id.cmp(&b.id));
+        bones
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn diagnostics_bone(
+        &self, world: &World, id: &str, sample: crate::diagnostics::Sample,
+    ) -> Option<crate::diagnostics::BoneState> {
+        use crate::diagnostics::{BoneState, Space, Vector3};
+        let rig = self.rig.as_ref()?;
+        let entity = rig.nodes.get(id)?.entity;
+        let world_point = position(world, entity);
+        let model_position = rig.bind_root.map(|(root, _)| Vector3 {
+            space: Space::ModelLocal,
+            value: matrix(world, root).inverse().transform_point3(world_point).to_array(),
+        });
+        Some(BoneState { sample, model_position,
+            world_position: Vector3 { space: Space::World, value: world_point.to_array() },
+            parent_local_rotation_xyzw: world.get::<Transform>(entity)?.rotation.to_array(),
+        })
     }
 
     /// Returns the active provider or fallback walking period in seconds.
@@ -255,6 +508,11 @@ impl Playback {
         })
     }
 
+    pub(crate) fn reset_root_dynamics(&mut self) {
+        self.clear_foot_plants();
+        self.spring_tails.clear();
+    }
+
     pub(crate) fn clear_foot_plants(&mut self) {
         self.plants = Default::default();
     }
@@ -284,7 +542,7 @@ impl Playback {
     }
     pub(crate) fn bundled_walk() -> Clip {
         Clip::from_bytes(include_bytes!(
-            "../../../assets/workshop/animations/walk.vrma"
+            "../../../content/workshop/animations/walk.vrma"
         ))
         .expect("embedded CC0 walking clip")
     }
@@ -296,6 +554,12 @@ impl Playback {
     pub(crate) fn new(clip: Option<Clip>, foot_ik: bool) -> Self {
         Self {
             clip,
+            #[cfg(target_os = "linux")]
+            diagnostic_playback: None,
+            #[cfg(target_os = "linux")]
+            diagnostic_behavior: None,
+            #[cfg(target_os = "linux")]
+            diagnostic_pointer: None,
             managed_idle: None,
             managed_walk: None,
             facial_overlay: None,
@@ -319,6 +583,8 @@ impl Playback {
             debug_bone_names: false,
             selected_nodes: Vec::new(),
             spring_groups: Vec::new(),
+            auto_secondary: true,
+            automatic_edges: Vec::new(),
             bone_grouping: None,
             motion_owners: Default::default(),
             collision_filter: None,
@@ -337,6 +603,10 @@ impl Playback {
             ragdoll: ragdoll::Ragdoll::default(),
             dancing: false,
             dance_locks: [false; 3],
+            desktop_root: None,
+            vmd_stage_travel: None,
+            emote_hold: false,
+            emote_sample: None,
             dance_root_offset: Vec3::ZERO,
         }
     }
@@ -367,8 +637,55 @@ pub(crate) fn animate_character(
     scope_root: Option<Entity>,
 ) {
     look::restore_scoped(world, look);
+    #[cfg(target_os = "linux")]
+    let normal = diagnostic_pose(playback);
     animate_playback(world, playback, scope_root);
+    #[cfg(target_os = "linux")]
+    if let Some((idle, live, reference, overlay, travel, dancing)) = normal {
+        playback.managed_idle = idle;
+        playback.live = live;
+        playback.reference = reference;
+        playback.facial_overlay = overlay;
+        playback.travel = travel;
+        playback.dancing = dancing;
+    }
     look::update_scoped(world, playback, look, scope_root);
+}
+
+#[cfg(target_os = "linux")]
+type RegularPose = (
+    Option<(std::sync::Arc<Clip>, f32)>,
+    Option<Box<dyn companion_plugin_api::motion::MotionEvaluator>>,
+    Option<mate::Reference>,
+    Option<(std::sync::Arc<Clip>, f32)>,
+    Option<Travel>,
+    bool,
+);
+
+#[cfg(target_os = "linux")]
+fn diagnostic_pose(playback: &mut Playback) -> Option<RegularPose> {
+    let active = playback.diagnostic_playback.as_ref()?.active();
+    if !active {
+        playback.diagnostic_playback = None;
+        return None;
+    }
+    let active = playback.diagnostic_playback.as_mut()?;
+    if active.playing {
+        active.time += (playback.seconds - playback.last).clamp(0.0, 0.1);
+        if active.time >= active.clip.duration {
+            if active.looping {
+                active.time = active.time.rem_euclid(active.clip.duration);
+            } else {
+                active.time = active.clip.duration;
+                active.playing = false;
+            }
+        }
+    }
+    Some((
+        playback.managed_idle.replace((std::sync::Arc::clone(&active.clip), active.time)),
+        playback.live.take(), playback.reference.take(), playback.facial_overlay.take(),
+        playback.travel.take(), std::mem::replace(&mut playback.dancing, true),
+    ))
 }
 
 /// Resource-backed wrapper used by the per-character renderer.
@@ -485,6 +802,19 @@ pub(crate) fn animate_playback(
                     .collect()
             };
             let (nodes, imported_springs) = bind_model_nodes(world, scope_root);
+            let ids_by_entity: HashMap<_, _> = nodes.iter()
+                .map(|(id, joint)| (joint.entity, id.as_str())).collect();
+            let protected: HashSet<_> = joints.values().map(|joint| joint.entity).collect();
+            let springs: HashSet<_> = imported_springs.iter().map(|spring| spring.node_id.as_str()).collect();
+            let candidates: Vec<_> = nodes.iter().map(|(id, joint)| secondary_auto::Node {
+                id,
+                name: world.get::<Name>(joint.entity).map_or("", Name::as_str),
+                parent: world.get::<ChildOf>(joint.entity)
+                    .and_then(|parent| ids_by_entity.get(&parent.parent()).copied()),
+                eligible: !protected.contains(&joint.entity) && !springs.contains(id.as_str()),
+            }).collect();
+            playback.automatic_edges = secondary_auto::detect(&candidates);
+
             if let Some(reference) = &playback.reference {
                 let max = reference
                     .rest()
@@ -627,13 +957,19 @@ pub(crate) fn animate_playback(
             idle_clip.map_or_else(
                 || (HashMap::new(), HashMap::new()),
                 |(clip, idle_time)| (
-                    sample(clip, if playback.dancing { idle_time.clamp(0.0, clip.duration) } else { idle_time.rem_euclid(clip.duration) }, rig),
-                    sample(walk, travel.cycle * walk.duration, rig),
+                    sample_with_root(
+                        clip,
+                        if playback.dancing { idle_time.clamp(0.0, clip.duration) } else { idle_time.rem_euclid(clip.duration) },
+                        rig,
+                        playback.vmd_stage_travel.filter(|_| playback.dancing),
+                        playback.desktop_root.as_ref().filter(|_| playback.dancing).map(|(curve, _, _)| curve.as_ref()),
+                    ),
+                    sample(walk, travel.cycle * walk.duration, rig, false),
                 ),
             )
         };
         if let Some((clip, time)) = &playback.facial_overlay {
-            let face_pose = sample(clip, *time, rig);
+            let face_pose = sample(clip, *time, rig, false);
             for bone in &clip.authored_face_bones {
                 if let Some(transform) = face_pose.get(bone) {
                     idle.insert(*bone, *transform);
@@ -695,9 +1031,11 @@ pub(crate) fn animate_playback(
             }
             playback.unmatched_morphs = unmatched;
         }
-        let dt = (playback.seconds - playback.last).clamp(0.0, 0.1);
+        let dt = if playback.emote_hold { 0.0 } else {
+            (playback.seconds - playback.last).clamp(0.0, 0.1)
+        };
         playback.last = playback.seconds;
-        if playback.dragging || playback.snapping {
+        if playback.dragging || playback.snapping || playback.dancing {
             playback.ik_weight = 0.0;
             playback.ik_velocity = 0.0;
         }
@@ -721,6 +1059,8 @@ pub(crate) fn animate_playback(
         let dance_locks = playback.dance_locks;
         let dragging = playback.dragging;
         let snapping = playback.snapping;
+        let sway = playback.ragdoll.sway;
+        let auto_secondary = playback.auto_secondary;
         let authored = dragging || snapping;
         let pixel_scale = playback.plant_pixels_per_meter;
         playback.dance_root_offset = Vec3::ZERO;
@@ -737,6 +1077,7 @@ pub(crate) fn animate_playback(
             spring_tails,
             seat_height,
             dance_root_offset,
+            automatic_edges,
             ..
         } = &mut *playback;
         let rig = rig.as_mut().expect("initialized rig");
@@ -823,15 +1164,7 @@ pub(crate) fn animate_playback(
             }
             if dancing {
                 let rest_world_hips = rig.current_root_point(world, hips.world.w_axis.truncate());
-                if dance_locks[0] {
-                    position.x = rest_world_hips.x;
-                }
-                if dance_locks[1] {
-                    position.y = rest_world_hips.y;
-                }
-                if dance_locks[2] {
-                    position.z = rest_world_hips.z;
-                }
+                position = lock_dance_axes(position, rest_world_hips, dance_locks);
                 *dance_root_offset = position - rest_world_hips;
             }
             let (_, parent_rotation, _) = parent.to_scale_rotation_translation();
@@ -840,7 +1173,10 @@ pub(crate) fn animate_playback(
                 local.translation = parent
                     .inverse()
                     .transform_point3(pivot + facing * (position - pivot) + Vec3::X * travel.x);
-                local.rotation = (parent_rotation.inverse() * facing * rotation).normalize();
+                let lean = if snapping || dancing { Quat::IDENTITY } else {
+                    Quat::from_rotation_z(sway[0]) * Quat::from_rotation_x(sway[1])
+                };
+                local.rotation = (parent_rotation.inverse() * lean * facing * rotation).normalize();
             }
         }
         *seat_height = if snapping {
@@ -851,8 +1187,11 @@ pub(crate) fn animate_playback(
         } else {
             None
         };
-        apply_secondary_motion(world, rig, spring_groups, bone_grouping.as_ref(), motion_owners, collision_filter.as_ref(), spring_tails, dt, authored);
+        evaluate_append_constraints(world, scope_root, false);
+        apply_secondary_motion(world, rig, spring_groups, bone_grouping.as_ref(), motion_owners, collision_filter.as_ref(), spring_tails, dt, authored,
+            if auto_secondary { automatic_edges } else { &[] });
         if authored {
+            evaluate_append_constraints(world, scope_root, true);
             playback.legs.clear();
             return;
         }
@@ -993,6 +1332,8 @@ pub(crate) fn animate_playback(
             }
         }
         playback.legs = debug_legs;
+        evaluate_append_constraints(world, scope_root, false);
+        evaluate_append_constraints(world, scope_root, true);
 }
 
 fn named_track_sample<'a, T>(
@@ -1032,14 +1373,36 @@ impl From<&crate::app::navigation::Walk> for Travel {
     }
 }
 
-fn sample(clip: &Clip, seconds: f32, rig: &Rig) -> HashMap<Bone, Transform> {
+fn sample(clip: &Clip, seconds: f32, rig: &Rig, vmd_stage_travel: bool) -> HashMap<Bone, Transform> {
+    sample_with_root(clip, seconds, rig, vmd_stage_travel.then_some(1.0), None)
+}
+
+fn sample_with_root(
+    clip: &Clip, seconds: f32, rig: &Rig, vmd_stage_travel: Option<f32>,
+    root: Option<&crate::app::root_motion::RootCurve>,
+) -> HashMap<Bone, Transform> {
     let mut pose = HashMap::with_capacity(clip.tracks.len());
     for track in &clip.tracks {
         let Some(joint) = rig.joints.get(&track.bone) else {
             continue;
         };
         let local = pose.entry(track.bone).or_insert(joint.rest);
-        match track.sample(seconds) {
+        let value = if let Some(root) = root.filter(|_| track.bone == Bone::Hips) {
+            root.sample(seconds, |time, heading, delta| match track.sample(time) {
+                PoseValue::Hips(position) => {
+                    let unit = companion_pmx::vmd::CANONICAL_HIPS_HEIGHT;
+                    PoseValue::Hips(position + delta * (clip.hips_height / unit))
+                }
+                PoseValue::Rotation(rotation) => PoseValue::Rotation((heading * rotation).normalize()),
+            }, |a, b, t| match (a, b) {
+                (PoseValue::Hips(a), PoseValue::Hips(b)) => PoseValue::Hips(a.lerp(b, t)),
+                (PoseValue::Rotation(a), PoseValue::Rotation(b)) => PoseValue::Rotation(a.slerp(b, t)),
+                (a, _) => a,
+            })
+        } else {
+            track.sample(seconds)
+        };
+        match value {
             PoseValue::Rotation(normalized) => {
                 let (_, rest_world, _) = joint.world.to_scale_rotation_translation();
                 let normalized = match track.bone {
@@ -1058,8 +1421,20 @@ fn sample(clip: &Clip, seconds: f32, rig: &Rig) -> HashMap<Bone, Transform> {
                 local.rotation = retarget(joint.rest.rotation, rest_world, normalized);
             }
             PoseValue::Hips(source) => {
-                let destination = joint.world.transform_point3(Vec3::ZERO)
-                    + (source - clip.rest_hips) * (rig.hips_height / clip.hips_height);
+                let offset = (source - clip.rest_hips) / clip.hips_height;
+                let mut travel = offset * rig.hips_height;
+                if let Some(scale) = vmd_stage_travel {
+                    // Convert source meters into the rig's captured bind space.
+                    // The parent inverse below removes that transform before
+                    // playback applies the avatar's current world transform.
+                    let height = companion_pmx::vmd::CANONICAL_HIPS_HEIGHT * scale;
+                    let horizontal = Vec3::new(offset.x, 0.0, offset.z) * height;
+                    let horizontal = rig.bind_root.map_or(horizontal, |(_, bind)| {
+                        bind.transform_vector3(horizontal)
+                    });
+                    travel = horizontal + Vec3::Y * travel.y;
+                }
+                let destination = joint.world.transform_point3(Vec3::ZERO) + travel;
                 let parent = joint.world * joint.rest.to_matrix().inverse();
                 local.translation = parent.inverse().transform_point3(destination);
             }
@@ -1152,6 +1527,7 @@ fn apply_secondary_motion(
     tails: &mut HashMap<(String, String), SpringTail>,
     dt: f32,
     preserve_humanoid: bool,
+    automatic_edges: &[secondary_auto::Edge],
 ) {
     let legacy_collision_filter = grouping.map(crate::management::BoneGrouping::collision_filter);
     let collision_rules = collision_filter.or(legacy_collision_filter.as_ref())
@@ -1188,6 +1564,30 @@ fn apply_secondary_motion(
                 },
             ),
         );
+    }
+    for edge in automatic_edges {
+        if configs.contains_key(&edge.node)
+            || motion_owners.contains_key(&edge.node)
+            || grouping.is_some_and(|group| group.primary_group(&edge.node) != crate::management::DEFAULT_BONE_GROUP)
+        {
+            continue;
+        }
+        let (group, _, preset) = edge.family.settings();
+        let custom = groups.iter().find(|item| item.id == group);
+        if custom.is_some_and(|item| !item.enabled) { continue; }
+        let Some(preset) = crate::app::content::providers::secondary_motion_preset(
+            custom.map_or(preset, |item| item.preset_id.as_str())
+        ) else { continue; };
+        configs.insert(edge.node.clone(), (group.into(), SpringConfig {
+            tail_id: Some(edge.tail.clone()),
+            stiffness: preset.stiffness,
+            damping: custom.map_or(preset.damping, |item| item.damping),
+            gravity_power: preset.gravity_power * custom.map_or(1.0, |item| item.gravity_scale),
+            gravity_direction: Vec3::from_array(preset.gravity_direction),
+            influence: custom.map_or(0.65, |item| item.influence),
+            collision_enabled: custom.is_none_or(|item| item.collision_enabled),
+            collision_scale: custom.map_or(1.0, |item| item.collision_scale),
+        }));
     }
     for group in groups {
         // Membership belongs to the rig. The node list on old physics settings
@@ -1337,6 +1737,9 @@ fn apply_secondary_motion(
         let translation = origin - state.origin;
         state.previous += translation;
         state.current += translation;
+        if group_id.starts_with("auto.") && dt > 0.0 {
+            state.current -= (translation * 0.18).clamp_length_max(length * 0.20);
+        }
         if (length - state.length).abs() > state.length.max(1.0e-4) * 0.25 {
             state.previous = rest_tail;
             state.current = rest_tail;
@@ -1427,6 +1830,23 @@ fn first_descendant_node(
         }
     }
     None
+}
+
+fn lock_dance_axes(sample: Vec3, anchor: Vec3, locks: [bool; 3]) -> Vec3 {
+    Vec3::new(
+        if locks[0] { anchor.x } else { sample.x },
+        if locks[1] { anchor.y } else { sample.y },
+        if locks[2] { anchor.z } else { sample.z },
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn stage_lock_z_keeps_placement_depth_and_leaves_other_motion() {
+    let anchor = Vec3::new(0.0, 1.0, -2.5);
+    let sampled = Vec3::new(0.4, 1.3, -1.2);
+    assert_eq!(lock_dance_axes(sampled, anchor, [false, false, true]), Vec3::new(0.4, 1.3, -2.5));
+    assert_eq!(lock_dance_axes(sampled, anchor, [false; 3]), sampled);
 }
 
 pub(super) fn rotate_towards(world: &mut World, entity: Entity, from: Vec3, to: Vec3) {
@@ -1545,7 +1965,7 @@ mod tests {
         for _ in 0..60 {
             *world.get_mut::<Transform>(bone).unwrap() = Transform::IDENTITY;
             *world.get_mut::<Transform>(tail).unwrap() = Transform::from_translation(Vec3::X);
-            apply_secondary_motion(&mut world, &rig, &groups, None, &Default::default(), None, &mut tails, 1.0 / 60.0, false);
+            apply_secondary_motion(&mut world, &rig, &groups, None, &Default::default(), None, &mut tails, 1.0 / 60.0, false, &[]);
         }
 
         let rotation = world.get::<Transform>(bone).unwrap().rotation;
@@ -1583,10 +2003,10 @@ mod tests {
             }
         }
         let mut tails = HashMap::new();
-            apply_secondary_motion(&mut world, &rig, &groups, Some(&grouping), &Default::default(), None, &mut tails, 1.0 / 60.0, false);
+            apply_secondary_motion(&mut world, &rig, &groups, Some(&grouping), &Default::default(), None, &mut tails, 1.0 / 60.0, false, &[]);
         assert!(tails.contains_key(&("cape".into(), "n:0".into())));
         grouping.primary.insert("n:0".into(), "hair".into());
-            apply_secondary_motion(&mut world, &rig, &groups, Some(&grouping), &Default::default(), None, &mut tails, 1.0 / 60.0, false);
+            apply_secondary_motion(&mut world, &rig, &groups, Some(&grouping), &Default::default(), None, &mut tails, 1.0 / 60.0, false, &[]);
         assert!(tails.is_empty(), "disabled primary group must remove the old spring");
     }
 
@@ -1615,10 +2035,10 @@ mod tests {
             collisions: Vec::new(),
         };
         let mut tails = HashMap::new();
-            apply_secondary_motion(&mut world, &rig, &groups, Some(&grouping), &Default::default(), None, &mut tails, 1.0 / 60.0, false);
+            apply_secondary_motion(&mut world, &rig, &groups, Some(&grouping), &Default::default(), None, &mut tails, 1.0 / 60.0, false, &[]);
         assert!(world.get::<Transform>(spring).unwrap().rotation.angle_between(Quat::IDENTITY) < 1.0e-5);
         grouping.collisions.push(BoneGroupCollision { first: "cloth".into(), second: "obstacle".into() });
-            apply_secondary_motion(&mut world, &rig, &groups, Some(&grouping), &Default::default(), None, &mut tails, 1.0 / 60.0, false);
+            apply_secondary_motion(&mut world, &rig, &groups, Some(&grouping), &Default::default(), None, &mut tails, 1.0 / 60.0, false, &[]);
         assert!(world.get::<Transform>(spring).unwrap().rotation.angle_between(Quat::IDENTITY) > 0.01);
     }
 
@@ -1722,6 +2142,38 @@ mod tests {
         let mut playback = Playback::new(Some(Clip::bundled_idle().unwrap()), false);
         animate_playback(&mut world, &mut playback, Some(root));
         assert!(!playback.rig.as_ref().unwrap().named.contains_key("Tail"));
+    }
+
+    #[test]
+    fn stage_travel_uses_source_meters_after_avatar_rescaling() {
+        let mut bytes = vec![0u8; 54];
+        bytes[..25].copy_from_slice(b"Vocaloid Motion Data 0002");
+        bytes[50..54].copy_from_slice(&2u32.to_le_bytes());
+        for (frame, x) in [(0u32, 0.0_f32), (30, 12.5)] {
+            let mut record = [0u8; 111];
+            record[..8].copy_from_slice(&[0x83, 0x5a, 0x83, 0x93, 0x83, 0x5e, 0x81, 0x5b]);
+            record[15..19].copy_from_slice(&frame.to_le_bytes());
+            record[19..23].copy_from_slice(&x.to_le_bytes());
+            record[43..47].copy_from_slice(&1.0_f32.to_le_bytes());
+            bytes.extend_from_slice(&record);
+        }
+        bytes.extend_from_slice(&[0u8; 16]);
+        let imported = vmd::decode(&bytes).unwrap();
+        let motion = canonical::Motion::compile("stage".into(), &imported, None).unwrap();
+        let clip = std::sync::Arc::new(motion.into_clip());
+        let mut world = World::new();
+        let root = world.spawn(Transform::from_scale(Vec3::splat(0.5))).id();
+        let hips = world.spawn((Bone::Hips, Transform::from_xyz(0.0, 1.0, 0.0), ChildOf(root))).id();
+        let mut playback = Playback::new(None, false);
+        playback.dancing = true;
+        playback.vmd_stage_travel = Some(1.0);
+        playback.managed_idle = Some((clip.clone(), 0.0));
+        animate_playback(&mut world, &mut playback, Some(root));
+
+        world.get_mut::<Transform>(root).unwrap().scale = Vec3::ONE;
+        playback.managed_idle = Some((clip, 1.0));
+        animate_playback(&mut world, &mut playback, Some(root));
+        assert!((position(&world, hips).x - 1.0).abs() < 0.001);
     }
 
     #[test]
@@ -1939,7 +2391,7 @@ mod tests {
         let fixture: Fixture =
             serde_json::from_str(include_str!("tests/animation.json")).expect("animation fixtures");
         let clip = Clip::from_bytes(include_bytes!(
-            "../../../assets/workshop/animations/idle.vrma"
+            "../../../content/workshop/animations/idle.vrma"
         ))
         .expect("original VRMA clip");
         assert_eq!(clip.duration, fixture.duration);
@@ -2308,7 +2760,7 @@ mod dynamics_tests {
             ],
         );
 
-        let pose = sample(&clip, 0.0, &rig);
+        let pose = sample(&clip, 0.0, &rig, false);
         let a_upper = pose[&Bone::LeftUpperArm].rotation;
         let a_lower = pose[&Bone::LeftLowerArm].rotation;
         let forearm_dir_t_pose = (t_upper * t_lower) * Vec3::X;
@@ -2404,5 +2856,124 @@ pub(crate) fn collect_playback_debug(world: &World, playback: &mut Playback) {
             }).collect();
     } else {
         playback.bone_labels.clear();
+    }
+}
+
+#[cfg(test)]
+mod append_constraint_tests {
+    use super::*;
+
+    #[test]
+    fn rest_pose_invariance_and_repeated_frame_stability() {
+        let mut world = World::new();
+        let src = world.spawn(Transform::from_xyz(0.0, 1.0, 0.0)).id();
+        let dst = world.spawn(Transform::from_xyz(0.2, 1.0, 0.0)).id();
+        let schedule = CompiledAppendSchedule::compile(vec![CompiledAppendConstraint {
+            target: dst,
+            source: src,
+            target_rest_pos: Vec3::new(0.2, 1.0, 0.0),
+            target_rest_rot: Quat::IDENTITY,
+            source_rest_pos: Vec3::new(0.0, 1.0, 0.0),
+            source_rest_rot: Quat::IDENTITY,
+            ratio: 1.0,
+            inherit_rotation: true,
+            inherit_translation: true,
+            local: false,
+            deform_layer: 1,
+            source_index: 1,
+            after_physics: false,
+        }]);
+        assert_eq!(schedule.cycle_diagnostics, 0);
+        world.spawn(schedule);
+
+        // Rest pose stays invariant.
+        evaluate_append_constraints(&mut world, None, false);
+        assert_eq!(world.get::<Transform>(dst).unwrap().translation, Vec3::new(0.2, 1.0, 0.0));
+        assert!(world.get::<Transform>(dst).unwrap().rotation.angle_between(Quat::IDENTITY) < 1e-6);
+
+        // Animated pose evaluates identically across repeated frames (no accumulation).
+        let rot = Quat::from_rotation_x(0.6);
+        *world.get_mut::<Transform>(src).unwrap() = Transform {
+            translation: Vec3::new(0.0, 1.25, 0.1),
+            rotation: rot,
+            scale: Vec3::ONE,
+        };
+        for _ in 0..5 {
+            evaluate_append_constraints(&mut world, None, false);
+            let tf = world.get::<Transform>(dst).unwrap();
+            assert!((tf.translation - Vec3::new(0.2, 1.25, 0.1)).length() < 1e-5);
+            assert!(tf.rotation.angle_between(rot) < 1e-5);
+        }
+    }
+
+    #[test]
+    fn chained_grants_negative_and_extrapolated_ratios_and_cycles() {
+        let mut world = World::new();
+        let a = world.spawn(Transform::IDENTITY).id();
+        let b = world.spawn(Transform::IDENTITY).id();
+        let c = world.spawn(Transform::IDENTITY).id();
+        let schedule = CompiledAppendSchedule::compile(vec![
+            CompiledAppendConstraint {
+                target: c,
+                source: b,
+                target_rest_pos: Vec3::ZERO,
+                target_rest_rot: Quat::IDENTITY,
+                source_rest_pos: Vec3::ZERO,
+                source_rest_rot: Quat::IDENTITY,
+                ratio: -0.5,
+                inherit_rotation: true,
+                inherit_translation: true,
+                local: false,
+                deform_layer: 1,
+                source_index: 2,
+                after_physics: false,
+            },
+            CompiledAppendConstraint {
+                target: b,
+                source: a,
+                target_rest_pos: Vec3::ZERO,
+                target_rest_rot: Quat::IDENTITY,
+                source_rest_pos: Vec3::ZERO,
+                source_rest_rot: Quat::IDENTITY,
+                ratio: 1.5, // extrapolation > 1.0 preserved!
+                inherit_rotation: true,
+                inherit_translation: true,
+                local: false,
+                deform_layer: 1,
+                source_index: 1,
+                after_physics: false,
+            },
+        ]);
+        world.spawn(schedule);
+
+        world.get_mut::<Transform>(a).unwrap().translation = Vec3::new(1.0, 0.0, 0.0);
+        world.get_mut::<Transform>(a).unwrap().rotation = Quat::from_rotation_y(0.4);
+        evaluate_append_constraints(&mut world, None, false);
+
+        assert!((world.get::<Transform>(b).unwrap().translation.x - 1.5).abs() < 1e-5);
+        assert!(world.get::<Transform>(b).unwrap().rotation.angle_between(Quat::from_rotation_y(0.6)) < 1e-4);
+        assert!((world.get::<Transform>(c).unwrap().translation.x - (-0.75)).abs() < 1e-5);
+        assert!(world.get::<Transform>(c).unwrap().rotation.angle_between(Quat::from_rotation_y(-0.3)) < 1e-4);
+
+        // Cycle detection reports diagnostics without looping.
+        let x = world.spawn(Transform::IDENTITY).id();
+        let y = world.spawn(Transform::IDENTITY).id();
+        let cyclic = CompiledAppendSchedule::compile(vec![
+            CompiledAppendConstraint {
+                target: x, source: y,
+                target_rest_pos: Vec3::ZERO, target_rest_rot: Quat::IDENTITY,
+                source_rest_pos: Vec3::ZERO, source_rest_rot: Quat::IDENTITY,
+                ratio: 1.0, inherit_rotation: true, inherit_translation: false,
+                local: false, deform_layer: 0, source_index: 0, after_physics: false,
+            },
+            CompiledAppendConstraint {
+                target: y, source: x,
+                target_rest_pos: Vec3::ZERO, target_rest_rot: Quat::IDENTITY,
+                source_rest_pos: Vec3::ZERO, source_rest_rot: Quat::IDENTITY,
+                ratio: 1.0, inherit_rotation: true, inherit_translation: false,
+                local: false, deform_layer: 0, source_index: 1, after_physics: false,
+            },
+        ]);
+        assert!(cyclic.cycle_diagnostics >= 1);
     }
 }

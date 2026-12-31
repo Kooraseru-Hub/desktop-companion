@@ -8,8 +8,6 @@ use std::path::{Path, PathBuf};
 #[derive(Clone)]
 pub(crate) struct Options {
     pub(crate) model: PathBuf,
-    #[cfg(target_os = "windows")]
-    pub(crate) model_explicit: bool,
     pub(crate) capture: Option<PathBuf>,
     pub(crate) render_only: bool,
     pub(crate) run_for: Option<std::time::Duration>,
@@ -20,9 +18,11 @@ pub(crate) struct Options {
     pub(crate) preview_direction: Option<f32>,
     pub(crate) record_motion: Option<PathBuf>,
     pub(crate) foot_ik: bool,
-    #[cfg(target_os = "windows")]
-    pub(crate) foot_ik_explicit: bool,
     pub(crate) seconds: f32,
+    pub(crate) experimental_xdg_attach: bool,
+    pub(crate) attach_target: Option<String>,
+    pub(crate) attach_offset: Option<(i32, i32)>,
+    pub(crate) pause_render_after: Option<f32>,
 }
 
 /// Parses startup arguments and rejects incompatible headless options.
@@ -32,8 +32,6 @@ pub(crate) struct Options {
 pub(crate) fn parse() -> Result<Options> {
     let mut options = Options {
         model: PathBuf::new(),
-        #[cfg(target_os = "windows")]
-        model_explicit: false,
         capture: None,
         render_only: false,
         run_for: None,
@@ -44,19 +42,17 @@ pub(crate) fn parse() -> Result<Options> {
         preview_direction: None,
         record_motion: None,
         foot_ik: false,
-        #[cfg(target_os = "windows")]
-        foot_ik_explicit: false,
         seconds: 0.0,
+        experimental_xdg_attach: false,
+        attach_target: None,
+        attach_offset: None,
+        pause_render_after: None,
     };
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--model") => {
                 options.model = args.next().context("--model requires a path")?.into();
-                #[cfg(target_os = "windows")]
-                {
-                    options.model_explicit = true;
-                }
             }
             Some("--capture") => {
                 options.capture = Some(args.next().context("--capture requires a PNG path")?.into())
@@ -97,17 +93,9 @@ pub(crate) fn parse() -> Result<Options> {
             }
             Some("--foot-ik") => {
                 options.foot_ik = true;
-                #[cfg(target_os = "windows")]
-                {
-                    options.foot_ik_explicit = true;
-                }
             }
             Some("--no-foot-ik") => {
                 options.foot_ik = false;
-                #[cfg(target_os = "windows")]
-                {
-                    options.foot_ik_explicit = true;
-                }
             }
             Some("--time") => {
                 options.seconds = args
@@ -128,9 +116,40 @@ pub(crate) fn parse() -> Result<Options> {
                 ensure!(seconds > 0, "--run-for must be positive");
                 options.run_for = Some(std::time::Duration::from_secs(seconds));
             }
+            Some("--experimental-xdg-attach") => options.experimental_xdg_attach = true,
+            Some("--attach-target") => {
+                options.attach_target = Some(
+                    args.next()
+                        .context("--attach-target requires a window ID or resourceClass")?
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
+            Some("--attach-offset") => {
+                let raw = args
+                    .next()
+                    .context("--attach-offset requires X,Y")?
+                    .to_string_lossy()
+                    .into_owned();
+                let (x, y) = raw
+                    .split_once(',')
+                    .context("--attach-offset requires X,Y")?;
+                options.attach_offset = Some((x.trim().parse()?, y.trim().parse()?));
+            }
+            Some("--pause-render-after") => {
+                let value = args
+                    .next()
+                    .context("--pause-render-after requires seconds")?;
+                let seconds: f32 = value.to_str().context("invalid seconds")?.parse()?;
+                ensure!(
+                    seconds.is_finite() && seconds >= 0.0,
+                    "--pause-render-after must be finite and nonnegative"
+                );
+                options.pause_render_after = Some(seconds);
+            }
             Some("--help" | "-h") => {
                 println!(
-                    "desktop-companion --check-live-motion MODEL.vrm | --decode-animation FILE.anim [SECONDS] | --list-packages | --list-animations | --import-animation FILE ID | --set-walk-animation FILE_OR_ID\n desktop-companion [--model FILE.vrm] [--animation FILE_OR_ID | --tpose] [--walk-animation FILE_OR_ID] [--foot-ik | --no-foot-ik] [--capture FILE.png] [--render-only --time SECONDS] [--run-for SECONDS]\nWindows: native notification-area controls and click-through overlay. Linux: Wayland layer-shell. --windows-host-check exercises hidden Windows host setup without GPU/model requirements."
+                    "desktop-companion --check-live-motion MODEL.vrm | --decode-animation FILE.anim [SECONDS] | --list-packages | --list-animations | --import-animation FILE ID | --set-walk-animation FILE_OR_ID\n desktop-companion [--model FILE.vrm] [--animation FILE_OR_ID | --tpose] [--walk-animation FILE_OR_ID] [--foot-ik | --no-foot-ik] [--capture FILE.png] [--render-only --time SECONDS] [--run-for SECONDS]\nThe desktop renderer uses Wayland layer-shell on Linux."
                 );
                 std::process::exit(0);
             }

@@ -15,6 +15,7 @@ fn node() -> Node {
         skin: None,
         first_person: None,
         morph_weights: None,
+        evaluation: None,
     }
 }
 
@@ -134,6 +135,7 @@ fn model() -> Model {
                 hit_radius: 0.01,
             }],
         }],
+        append_constraints: vec![],
     }
 }
 

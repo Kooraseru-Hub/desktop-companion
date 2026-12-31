@@ -26,9 +26,9 @@
       "entry": "resilience.test.cjs",
       "timeoutSeconds": 120
     },
-    "windows-package": {
-      "runtime": "node",
-      "entry": "windows-package.test.cjs",
+    "resources": {
+      "runtime": "bash",
+      "entry": "resources.sh",
       "timeoutSeconds": 120
     }
   }

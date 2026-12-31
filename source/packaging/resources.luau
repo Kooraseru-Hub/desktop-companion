@@ -7,16 +7,79 @@ local Resources = {}
 
 const Fs = require("@lune/fs")
 const Serde = require("@lune/serde")
-const Shape = require("@registry/shape")
 
 --# Helpers
 
---- Translate a checked repository asset path to its package-relative path.
+local function object(value: unknown, fields: { string }): { [string]: unknown }
+	assert(type(value) == "table", "expected an object")
+	local result: { [string]: unknown } = {}
+
+	for key, child in value do
+		assert(type(key) == "string" and table.find(fields, key), "unexpected field: " .. tostring(key))
+		result[key] = child
+	end
+
+	return result
+end
+
+local function text(value: unknown, label: string): string
+	assert(type(value) == "string" and value:match("%S"), "expected nonempty " .. label)
+	assert(not value:find("%c"), "control character in " .. label)
+
+	return value
+end
+
+local function sequence(value: unknown): { unknown }
+	assert(type(value) == "table", "expected an array")
+	local entries = value :: { [unknown]: unknown }
+	local result: { unknown } = {}
+	local count = 0
+
+	for key in value do
+		assert(type(key) == "number" and key >= 1 and key % 1 == 0, "expected an array index")
+		count += 1
+	end
+
+	for index = 1, count do
+		local item = entries[index]
+		assert(item ~= nil, "sparse array")
+		table.insert(result, item)
+	end
+
+	return result
+end
+
+local function strings(value: unknown, label: string): { string }
+	local result: { string } = {}
+	local seen: { [string]: boolean } = {}
+
+	for _, item in sequence(value) do
+		local entry = text(item, label)
+		assert(not seen[entry], "duplicate " .. label .. ": " .. entry)
+		seen[entry] = true
+		table.insert(result, entry)
+	end
+
+	return result
+end
+
+local function checkedPath(value: unknown): string
+	local path = text(value, "relative path")
+	assert(not path:find("[\\:%z]") and path:sub(1, 1) ~= "/", "invalid relative path: " .. path)
+
+	for _, part in path:split("/") do
+		assert(part ~= "" and part ~= "." and part ~= "..", "invalid path segment: " .. path)
+	end
+
+	return path
+end
+
+--- Translate a checked repository content path to its package-relative path.
 local function resourcePath(relative: string): string
 
-	Shape.Relative(relative)
-	assert(relative:sub(1, 7) == "assets/", "resource must be under assets/: " .. relative)
-	return relative:sub(8)
+	checkedPath(relative)
+	assert(relative:sub(1, 8) == "content/", "resource must be under content/: " .. relative)
+	return relative:sub(9)
 end
 
 --- Read an asset only after rejecting symlinks along its path.
@@ -41,15 +104,15 @@ end
 --- Verify factory inputs and stage a new package with rollback on replacement failure.
 function Resources.Stage(root: string, destination: string)
 
-	Shape.Relative(destination)
+	checkedPath(destination)
 	assert(destination:sub(1, 6) == "build/", "packaged resources must stay under build/")
-	local document = Shape.Object(Serde.decode("toml", Fs.readFile(root .. "/source/build.toml")), { "build", "images", "targets", "resources" })
-	local declaration = Shape.Object(document.resources, { "files", "defaults" })
+	local document = object(Serde.decode("toml", Fs.readFile(root .. "/source/build.toml")), { "resources" })
+	local declaration = object(document.resources, { "files", "defaults" })
 	local files: { [string]: { sha256: string } } = {}
 	local payloads: { [string]: string } = {}
 
 	-- Read and hash every declared asset before writing any package output.
-	for _, relative in Shape.Strings(declaration.files, "resource input") do
+	for _, relative in strings(declaration.files, "resource input") do
 		local target = resourcePath(relative)
 		local content = regularInput(root, relative)
 		payloads[target] = content
@@ -63,8 +126,8 @@ function Resources.Stage(root: string, destination: string)
 
 	-- Resolve each default against the validated asset list.
 	for key, value in selected do
-		local name = Shape.Text(key, "resource category")
-		local target = resourcePath(Shape.Text(value, "resource default"))
+		local name = text(key, "resource category")
+		local target = resourcePath(text(value, "resource default"))
 		assert(files[target], "default is not a declared resource: " .. target)
 		defaults[name] = target
 	end

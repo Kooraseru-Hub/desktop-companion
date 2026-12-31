@@ -16,7 +16,7 @@ def main():
     parser.add_argument('--batch-vrma', action='store_true',
                         help='Export humanoid clips recursively and report each skipped input')
     parser.add_argument('--work-dir', type=Path)
-    parser.add_argument('--model', type=Path, default=repo / 'assets/workshop/characters/demo.vrm')
+    parser.add_argument('--model', type=Path, default=repo / 'content/workshop/characters/demo.vrm')
     parser.add_argument('--clips', type=Path, default=repo / 'build/temp/reference/mate-engine')
     parser.add_argument('--output', type=Path, default=repo / 'build/temp/reference/mate-engine/exported')
     args = parser.parse_args()

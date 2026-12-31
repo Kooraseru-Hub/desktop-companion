@@ -19,7 +19,7 @@ for tool in kpackagetool6 spectacle; do
     command -v "$tool" >/dev/null || { echo "Install $tool first." >&2; exit 1; }
 done
 
-data="${XDG_DATA_HOME:-$HOME/.local/share}/desktop-companion"
+data="${DESKTOP_COMPANION_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/desktop-companion}"
 destination="$data/installation"
 mkdir -p -- "$data"
 exec 8>"$data/.install.lock"
@@ -32,7 +32,7 @@ trap '[[ -z "$native_stage" ]] || rm -rf -- "$native_stage"; [[ -z "$pending" ]]
 if [[ -z "$package" ]]; then
     root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../.." && pwd)
     cd -- "$root"
-    for tool in cargo cmake ninja node npm; do
+    for tool in cargo cmake ninja node; do
         command -v "$tool" >/dev/null || { echo "Install $tool first." >&2; exit 1; }
     done
     mkdir -p build/results
@@ -43,10 +43,12 @@ if [[ -z "$package" ]]; then
     export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
     node dependencies/packages/core/dependencyLoader/index.ts --only luau.lune
     cargo +1.98.0 build --locked --manifest-path source/cargo/Cargo.toml --target-dir "$rust_target" --release --bin desktop-companion
-    npm --prefix source/frontend ci --ignore-scripts
-    npm --prefix source/frontend run build
-    cargo +1.98.0 build --locked --manifest-path source/desktop/Cargo.toml --target-dir "$root/build/temp/management" --features custom-protocol --release
-    install -Dm755 "$root/build/temp/management/release/desktop-companion-management" "$package/bin/desktop-companion-management"
+    qt_target="$root/build/temp/qt-release"
+    qt_options=("-DDC_BUILD_KWIN_GLASS=${DC_BUILD_KWIN_GLASS:-ON}")
+    if [[ -n ${ECM_DIR:-} ]]; then qt_options+=("-DECM_DIR=$ECM_DIR"); fi
+    cmake -S source/qt -B "$qt_target" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF "${qt_options[@]}"
+    cmake --build "$qt_target" --parallel "$CARGO_BUILD_JOBS"
+    cmake --install "$qt_target" --prefix "$package" --component management
     cmake -S hosts/linux/runtime/plasma -B "$cmake_target" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOMPANION_WORKBENCH=OFF
     cmake --build "$cmake_target" --parallel "$CARGO_BUILD_JOBS"
     install -Dm755 "$rust_target/release/desktop-companion" "$package/bin/desktop-companion"
@@ -57,15 +59,15 @@ if [[ -z "$package" ]]; then
     dependencies/managed/bin/lune/lune run source/packaging/linux-resources "$package"
 fi
 
-for file in bin/desktop-companion bin/desktop-companion-management bin/companion-cursor bin/desktop-companion-control \
+for file in bin/desktop-companion bin/desktop-companion-management bin/desktop-companion-radial bin/qt-material-worker bin/companion-cursor bin/desktop-companion-control \
     plasma/package/contents/backend/libcompanionbackend.so \
-    plasma/package/metadata.json plasma/package/contents/icons/companion.png share/desktop-companion/resources/manifest.json; do
+    plasma/package/metadata.json plasma/package/contents/icons/companion.png share/desktop-companion/resources/manifest.json share/desktop-companion/help/index.md; do
     [[ -f "$package/$file" ]] || { echo "Missing package file: $file" >&2; exit 1; }
 done
 pending=$(mktemp -d "$data/.installation.XXXXXX")
 cp -a -- "$package/bin" "$package/share" "$pending/"
 if [[ -x "$destination/bin/desktop-companion-control" ]]; then
-    "$destination/bin/desktop-companion-control" stop
+    DESKTOP_COMPANION_DATA="$data" "$destination/bin/desktop-companion-control" stop
 fi
 if [[ -e "$destination" ]]; then
     previous="$pending.previous"
@@ -90,4 +92,4 @@ fi
 [[ -z "$previous" ]] || rm -rf -- "$previous"
 echo 'Open System Tray Settings → Entries and enable Desktop Companion.'
 echo 'Right-click the tray icon and choose Start Desktop Companion.'
-echo 'The management app requires WebKitGTK 4.1.'
+echo 'The management app requires Qt 6 Widgets and SVG.'

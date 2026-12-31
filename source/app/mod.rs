@@ -4,10 +4,12 @@ pub(crate) mod animation;
 pub(crate) mod audio;
 pub(crate) mod cli;
 pub(crate) mod content;
+pub(crate) mod emotes;
 pub(crate) mod management;
 pub(crate) mod navigation;
 pub(crate) mod preferences;
 pub(crate) mod rendering;
+pub(crate) mod root_motion;
 
 // Existing provider-specific model preparation remains explicit until the
 // rendering handoff supports other model representations.

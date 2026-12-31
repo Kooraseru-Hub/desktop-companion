@@ -18,11 +18,28 @@ pub(crate) enum Phase {
 pub(crate) struct Ragdoll {
     pub(crate) phase: Phase,
     pub(crate) weight: f32,
+    pub(crate) sway: [f32; 2],
+    drag_target: Option<(f32, f32)>,
 }
 
 impl Ragdoll {
     pub(crate) fn is_active(&self) -> bool {
         !matches!(self.phase, Phase::Idle) || self.weight > 0.001
+    }
+
+    pub(crate) fn sample_pointer(&mut self, target: Option<(f32, f32)>, dt: f32) {
+        let goal = match (target, self.drag_target) {
+            (Some((x, y)), Some((previous_x, previous_y))) if dt > 0.0 => {
+                let dt = dt.max(1.0 / 240.0);
+                [((previous_x - x) / dt * 0.00035).clamp(-0.20, 0.20),
+                 ((y - previous_y) / dt * 0.00025).clamp(-0.13, 0.13)]
+            }
+            _ => [0.0, 0.0],
+        };
+        self.drag_target = target;
+        for (current, target) in self.sway.iter_mut().zip(goal) {
+            *current += (target - *current) * (1.0 - (-11.0 * dt.clamp(0.0, 0.1)).exp());
+        }
     }
 
     /// Advances held/recovery state and optional release gravity for the avatar root.

@@ -1,5 +1,16 @@
+#include "AppearanceManager.h"
+#include "AppearancePage.h"
+#include "BackdropWidget.h"
 #include "MainWindow.h"
-#include "LucideIcon.h"
+#include "WindowEffects.h"
+#include "WindowChrome.h"
+#include "DesktopIcon.h"
+#include "HelpPage.h"
+#ifdef Q_OS_LINUX
+#include "PlasmaManagement.h"
+#endif
+#include "SplitterPersistence.h"
+#include "SidebarNavigation.h"
 
 #include <QApplication>
 #include <QCloseEvent>
@@ -7,12 +18,15 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QDirIterator>
+#include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFont>
+#include <QFontMetrics>
 #include <QFormLayout>
 #include <QFrame>
 #include <QGroupBox>
+#include <QGridLayout>
+#include <QHeaderView>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QRegularExpression>
@@ -20,17 +34,28 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPointer>
 #include <QProcessEnvironment>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QScreen>
+#include <QSettings>
 #include <QSignalBlocker>
+#include <QWindow>
 #include <QSet>
+#include <QShortcut>
+#include <QSplitter>
+#include <QStandardItemModel>
 #include <QStandardPaths>
+#include <QTabBar>
 #include <QStyle>
-#include <QStyleOptionSlider>
+#include <QStyleOption>
 #include <QTreeWidgetItem>
+#include <QSysInfo>
+#include <QTextBrowser>
 #include <QUrl>
 #include <QUuid>
+#include <QWhatsThis>
 
 #include <algorithm>
 #include <functional>
@@ -253,94 +278,6 @@ QStringList effectiveGroupNodes(const QVariantMap &group, const QVariantMap &tre
     return nodes;
 }
 
-/// Label that automatically elides overflowing text with `...` instead of stretching layouts.
-class ElidedLabel : public QLabel {
-public:
-    explicit ElidedLabel(const QString &text = QString(), Qt::TextElideMode mode = Qt::ElideRight, QWidget *parent = nullptr)
-        : QLabel(text, parent)
-        , m_mode(mode)
-    {
-        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        setMinimumWidth(40);
-    }
-
-    void setElideMode(Qt::TextElideMode mode)
-    {
-        m_mode = mode;
-        update();
-    }
-
-protected:
-    void paintEvent(QPaintEvent *event) override
-    {
-        Q_UNUSED(event);
-        QPainter p(this);
-        const QString elided = fontMetrics().elidedText(text(), m_mode, width());
-        p.drawText(rect(), alignment() | Qt::AlignVCenter, elided);
-    }
-
-private:
-    Qt::TextElideMode m_mode;
-};
-
-/// Slider that jumps immediately to the clicked mouse position instead of stepping.
-class JumpSlider : public QSlider {
-public:
-    explicit JumpSlider(Qt::Orientation orientation, QWidget *parent = nullptr)
-        : QSlider(orientation, parent)
-    {}
-
-protected:
-    void mousePressEvent(QMouseEvent *event) override
-    {
-        if (event->button() == Qt::LeftButton) {
-            setSliderDown(true);
-            jumpToPosition(event->pos());
-            event->accept();
-            return;
-        }
-        QSlider::mousePressEvent(event);
-    }
-
-    void mouseMoveEvent(QMouseEvent *event) override
-    {
-        if (event->buttons() & Qt::LeftButton) {
-            jumpToPosition(event->pos());
-            event->accept();
-            return;
-        }
-        QSlider::mouseMoveEvent(event);
-    }
-
-    void mouseReleaseEvent(QMouseEvent *event) override
-    {
-        if (event->button() == Qt::LeftButton && isSliderDown()) {
-            jumpToPosition(event->pos());
-            setSliderDown(false);
-            emit sliderReleased();
-            event->accept();
-            return;
-        }
-        QSlider::mouseReleaseEvent(event);
-    }
-
-private:
-    void jumpToPosition(const QPoint &pos)
-    {
-        QStyleOptionSlider opt;
-        initStyleOption(&opt);
-        const QRect groove = style()->subControlRect(QStyle::CC_Slider, &opt, QStyle::SC_SliderGroove, this);
-        const QRect handle = style()->subControlRect(QStyle::CC_Slider, &opt, QStyle::SC_SliderHandle, this);
-        const int span = groove.width() - handle.width();
-        if (span <= 0)
-            return;
-        const int rel = qBound(0, pos.x() - groove.x() - handle.width() / 2, span);
-        const int newVal = QStyle::sliderValueFromPosition(minimum(), maximum(), rel, span, opt.upsideDown);
-        setValue(newVal);
-        emit sliderMoved(newVal);
-    }
-};
-
 QScrollArea *makeVerticalScroll(QWidget *parent)
 {
     auto *scroll = new QScrollArea(parent);
@@ -418,16 +355,28 @@ double parseTimeInput(const QString &raw, double durationSeconds)
 
 } // namespace
 
-MainWindow::MainWindow(RuntimeBridge *bridge, QWidget *parent)
+MainWindow::MainWindow(RuntimeBridge *bridge, AppearanceManager *appearance, QWidget *parent)
     : QMainWindow(parent)
     , m_bridge(bridge)
+    , m_appearance(appearance)
 {
     setWindowTitle(QStringLiteral("Desktop Companion"));
-    resize(520, 580);
-    setMinimumSize(420, 460);
+    {
+        QSettings prefs;
+        m_autoResizeWindow = prefs.value(QStringLiteral("ui/autoResizeWindow"), true).toBool();
+    }
+    resize(preferredPageSize(Page_Home));
 
     setupUi();
-    setupTray();
+    if (m_appearance) {
+        connect(m_appearance, &AppearanceManager::appearanceChanged,
+                this, &MainWindow::refreshAppearanceIcons);
+        connect(m_appearance, &AppearanceManager::guiGpuChanged,
+                this, &MainWindow::syncGraphicsSelectors);
+        connect(m_appearance, &AppearanceManager::effectsChanged,
+                this, &MainWindow::applyWindowEffects);
+        applyWindowEffects();
+    }
 
     connect(m_bridge, &RuntimeBridge::stateChanged, this, &MainWindow::syncFromBridge);
     connect(m_bridge, &RuntimeBridge::emoteChanged, this, &MainWindow::syncEmotesFromBridge);
@@ -446,11 +395,25 @@ MainWindow::MainWindow(RuntimeBridge *bridge, QWidget *parent)
             show();
             activateWindow();
         }
+        m_selectAreaButton->setEnabled(!m_bridge->busy() && m_bridge->runtimeAvailable());
         if (m_characterSyncButton)
             m_characterSyncButton->setEnabled(!m_bridge->busy() && m_bridge->runtimeAvailable()
-                && !currentCharacter().value(QStringLiteral("overrides")).toMap().isEmpty());
+                && (!currentCharacter().value(QStringLiteral("overrides")).toMap().isEmpty()
+                    || !currentCharacter().value(QStringLiteral("scaleOverride")).toMap().isEmpty()));
     });
     connect(m_bridge, &RuntimeBridge::environmentChanged, this, &MainWindow::syncEnvironmentFromBridge);
+    connect(m_bridge, &RuntimeBridge::characterPositionReset, this, [this](const QString &id) {
+        const int page = m_stack->currentIndex();
+        if (page != Page_Characters && (page != Page_CharacterDetail || m_selectedCharacterId != id))
+            return;
+        for (const QVariant &entry : m_bridge->companions()) {
+            const QVariantMap character = entry.toMap();
+            if (character.value(QStringLiteral("id")).toString() == id) {
+                showFeedback(QStringLiteral("Reset position for %1.").arg(character.value(QStringLiteral("name")).toString()));
+                return;
+            }
+        }
+    });
 
     syncFromBridge();
     syncEmotesFromBridge();
@@ -462,348 +425,194 @@ void MainWindow::setupUi()
 {
     auto *central = new QWidget(this);
     setCentralWidget(central);
-
+    m_backdrop = new BackdropWidget(central);
     auto *root = new QVBoxLayout(central);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
 
-    // Native header bar
-    auto *header = new QWidget(central);
-    auto *headerLayout = new QHBoxLayout(header);
-    headerLayout->setContentsMargins(10, 8, 12, 8);
-    headerLayout->setSpacing(8);
-
-    m_backButton = new QPushButton(LucideIcon::icon(QStringLiteral("arrow-left"), palette(), 18), QString(), header);
-    m_backButton->setFlat(true);
-    m_backButton->setFixedSize(32, 32);
-    m_backButton->setIconSize(QSize(18, 18));
-    m_backButton->setToolTip(QStringLiteral("Back"));
-    connect(m_backButton, &QPushButton::clicked, this, [this] {
-        const int cur = m_stack->currentIndex();
-        if (cur == Page_LightingSettings)
-            navigateTo(Page_CharacterDetail);
-        else if (cur == Page_CharacterDetail)
-            navigateTo(Page_Characters);
-        else
-            navigateTo(Page_Home);
-    });
-
-    m_pageTitle = new QLabel(QStringLiteral("Desktop Companion"), header);
-    QFont titleFont = m_pageTitle->font();
-    titleFont.setPointSize(titleFont.pointSize() + 2);
-    titleFont.setBold(true);
-    m_pageTitle->setFont(titleFont);
-
-    headerLayout->addWidget(m_backButton);
-    headerLayout->addWidget(m_pageTitle, 1);
-    root->addWidget(header);
-
-    auto *line = new QFrame(central);
-    line->setFrameShape(QFrame::HLine);
-    line->setFrameShadow(QFrame::Sunken);
-    root->addWidget(line);
+    m_chrome = new WindowChrome(this, central);
+    root->addWidget(m_chrome);
 
     m_stack = new QStackedWidget(central);
+    m_stack->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     m_stack->addWidget(buildHomePage());
     m_stack->addWidget(buildEmotesPage());
     m_stack->addWidget(buildEnvironmentPage());
     m_stack->addWidget(buildCharactersPage());
     m_stack->addWidget(buildCharacterDetailPage());
     m_stack->addWidget(buildLightingSettingsPage());
+    m_appearancePage = new AppearancePage(m_appearance, m_stack);
     m_stack->addWidget(buildSettingsPage());
+    m_stack->addWidget(new QWidget(m_stack)); // Reserved appearance route for existing callers.
+    m_stack->addWidget(buildAboutPage());
+    m_stack->addWidget(buildContributorsPage());
+    m_stack->addWidget(buildAcknowledgmentsPage());
+    m_stack->addWidget(buildSystemInformationPage());
+    m_helpPage = new HelpPage(QDir(QCoreApplication::applicationDirPath()).absoluteFilePath(QStringLiteral("../share/desktop-companion/help")), m_stack);
+    m_stack->addWidget(m_helpPage);
     root->addWidget(m_stack, 1);
-}
 
-void MainWindow::setupTray()
-{
-    if (!QSystemTrayIcon::isSystemTrayAvailable())
-        return;
-
-    m_trayIcon = new QSystemTrayIcon(QIcon(QStringLiteral(":/icons/icon.png")), this);
-    m_trayIcon->setToolTip(QStringLiteral("Desktop Companion"));
-
-    auto *menu = new QMenu(this);
-    auto *openAction = menu->addAction(QStringLiteral("Open Desktop Companion"));
-    connect(openAction, &QAction::triggered, this, [this] {
-        showNormal();
-        raise();
-        activateWindow();
-    });
-    menu->addSeparator();
-    auto *quitAction = menu->addAction(QStringLiteral("Quit"));
-    connect(quitAction, &QAction::triggered, this, [this] {
-        m_quitting = true;
-        m_bridge->shutdownRuntime();
-        qApp->quit();
-    });
-
-    m_trayIcon->setContextMenu(menu);
-    connect(m_trayIcon, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
-        if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) {
-            if (isVisible()) {
-                hide();
-            } else {
-                showNormal();
-                raise();
-                activateWindow();
-            }
+    m_footer = new QWidget(central);
+    auto *actions = new QHBoxLayout(m_footer);
+    actions->setContentsMargins(12, 0, 12, 10);
+    m_backButton = new QPushButton(DesktopIcon::icon(QStringLiteral("go-previous")),
+                                   QStringLiteral("Back"), m_footer);
+    m_backButton->setProperty("dcButtonRole", QStringLiteral("navigation"));
+    connect(m_backButton, &QPushButton::clicked, this, [this] {
+        switch (m_stack->currentIndex()) {
+        case Page_LightingSettings: navigateTo(Page_CharacterDetail); break;
+        case Page_CharacterDetail: navigateTo(Page_Characters); break;
+        case Page_Settings:
+            if (m_settingsContent->currentWidget() == m_appearancePage && m_appearancePage->isCustomizing())
+                m_appearancePage->showSection(QStringLiteral("application"));
+            else
+                navigateTo(Page_Home);
+            break;
+        case Page_Contributors:
+        case Page_Acknowledgments:
+        case Page_SystemInformation: navigateTo(Page_About); break;
+        default: navigateTo(Page_Home); break;
         }
     });
-    m_trayIcon->show();
+    actions->addWidget(m_backButton);
+    m_feedback = new QLabel(m_footer);
+    m_feedback->setTextFormat(Qt::PlainText);
+    actions->addWidget(m_feedback, 1);
+    auto *themeReset = m_appearancePage->themeResetButton();
+    actions->addWidget(themeReset);
+    m_resetAccessibility = new QPushButton(tr("Reset Accessibility Settings"), m_footer);
+    m_resetAccessibility->hide();
+    actions->addWidget(m_resetAccessibility);
+    connect(m_resetAccessibility, &QPushButton::clicked, m_appearance, &AppearanceManager::resetAccessibility);
+    const auto updateThemeReset = [this, themeReset] {
+        const bool settings = m_stack->currentIndex() == Page_Settings;
+        themeReset->setVisible(settings && m_settingsContent->currentWidget() == m_appearancePage
+                               && m_appearancePage->isCustomizing());
+        m_resetAccessibility->setVisible(settings && m_settingsContent->currentWidget() == m_accessibilityPage);
+    };
+    connect(m_appearancePage, &AppearancePage::customizationChanged, this, updateThemeReset);
+    connect(m_stack, &QStackedWidget::currentChanged, this, updateThemeReset);
+    connect(m_settingsContent, &QStackedWidget::currentChanged, this, updateThemeReset);
+    root->addWidget(m_footer);
+    m_feedbackTimer.setSingleShot(true);
+    connect(&m_feedbackTimer, &QTimer::timeout, m_feedback, &QLabel::clear);
+}
+
+void MainWindow::showFeedback(const QString &message)
+{
+    m_feedback->setText(message);
+    m_feedbackTimer.start(4200);
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
-    if (!m_quitting && m_trayIcon && m_trayIcon->isVisible()) {
+    if (m_appearancePage && !m_appearancePage->confirmLeaveIfDirty()) {
+        event->ignore();
+        return;
+    }
+#ifdef Q_OS_LINUX
+    if (!m_quitting && PlasmaManagement::trayAvailable()) {
         hide();
         event->ignore();
         return;
     }
+#endif
     m_bridge->shutdownRuntime();
     QMainWindow::closeEvent(event);
 }
 
 QWidget *MainWindow::buildHomePage()
 {
-    auto *page = new QWidget(m_stack);
+    auto *scroll = new QScrollArea(m_stack);
+    scroll->setWidgetResizable(true);
+    scroll->setFocusPolicy(Qt::NoFocus);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *page = new QWidget(scroll);
     auto *layout = new QVBoxLayout(page);
     layout->setContentsMargins(18, 18, 18, 18);
-    layout->setSpacing(14);
+    layout->setSpacing(10);
 
-    // Top 2-box configuration: Emotes & Environment
-    auto *boxRow = new QHBoxLayout();
-    boxRow->setSpacing(12);
+    const auto addDestination = [this, page, layout](const QString &title,
+                                                    const QString &description,
+                                                    const QString &icon,
+                                                    int targetPage,
+                                                    int iconSize = 22) {
+        auto *button = new QPushButton(page);
+        button->setObjectName(QStringLiteral("destination%1").arg(targetPage));
+        button->setProperty("dcButtonRole", QStringLiteral("navigation"));
+        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        button->setAccessibleName(title);
+        button->setAccessibleDescription(description);
+        button->setMinimumHeight(fontMetrics().lineSpacing() * 3 + 24);
+        button->setAutoDefault(false);
+        connect(button, &QPushButton::clicked, this, [this, targetPage] {
+            navigateTo(targetPage);
+        });
+        for (auto key : {Qt::Key_Return, Qt::Key_Enter}) {
+            auto *shortcut = new QShortcut(QKeySequence(key), button);
+            shortcut->setContext(Qt::WidgetShortcut);
+            connect(shortcut, &QShortcut::activated, button, &QPushButton::click);
+        }
 
-    auto makeTile = [this, page](const QString &title, const QString &iconName, int targetPage) {
-        auto *tile = new QToolButton(page);
-        tile->setText(title);
-        tile->setIcon(LucideIcon::icon(iconName, palette(), 28));
-        tile->setIconSize(QSize(28, 28));
-        tile->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-        tile->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        tile->setMinimumHeight(116);
-        QFont f = tile->font();
-        f.setBold(true);
-        tile->setFont(f);
-        connect(tile, &QToolButton::clicked, this, [this, targetPage] { navigateTo(targetPage); });
-        return tile;
+        auto *content = new QHBoxLayout(button);
+        content->setContentsMargins(16, 12, 16, 12);
+        content->setSpacing(12);
+        auto *leading = new QLabel(button);
+        leading->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        leading->setAlignment(Qt::AlignCenter);
+        DesktopIcon::setLabelIcon(leading, DesktopIcon::icon(icon), QSize(iconSize, iconSize));
+        m_homeIconLabels.append({leading, {icon, iconSize}});
+        content->addWidget(leading);
+
+        auto *text = new QLabel(QStringLiteral("%1\n%2").arg(title, description), button);
+        text->setTextFormat(Qt::PlainText);
+        text->setWordWrap(true);
+        content->addWidget(text, 1);
+
+        auto *arrow = new QLabel(button);
+        const auto direction = layoutDirection() == Qt::RightToLeft
+            ? QStringLiteral("go-previous") : QStringLiteral("go-next");
+        DesktopIcon::setLabelIcon(arrow, DesktopIcon::icon(direction), QSize(16, 16));
+        m_homeIconLabels.append({arrow, {direction, 16}});
+        content->addWidget(arrow);
+        for (auto *label : {leading, text, arrow}) {
+            label->setAttribute(Qt::WA_TransparentForMouseEvents);
+            label->setForegroundRole(QPalette::ButtonText);
+        }
+        layout->addWidget(button, 1);
     };
 
-    m_emotesTile = makeTile(QStringLiteral("Emotes"), QStringLiteral("music"), Page_Emotes);
-    m_environmentTile = makeTile(QStringLiteral("Environment"), QStringLiteral("monitor"), Page_Environment);
-    boxRow->addWidget(m_emotesTile);
-    boxRow->addWidget(m_environmentTile);
-    layout->addLayout(boxRow);
+    addDestination(QStringLiteral("Characters"), QStringLiteral("Manage and customize your companions"),
+                   DesktopIcon::nameForRole(DesktopIcon::Role::Characters), Page_Characters);
+    addDestination(QStringLiteral("Emotes"), QStringLiteral("Manage animations and synchronized performances"),
+                   DesktopIcon::nameForRole(DesktopIcon::Role::Emotes), Page_Emotes, 22);
+    addDestination(QStringLiteral("Environment"), QStringLiteral("Set up desktop space and interaction"),
+                   DesktopIcon::nameForRole(DesktopIcon::Role::Environment), Page_Environment);
+    addDestination(QStringLiteral("Settings"), QStringLiteral("Set application preferences"),
+                   DesktopIcon::nameForRole(DesktopIcon::Role::Settings), Page_Settings);
 
-    // Two primary navigation buttons underneath
-    m_charactersButton = new QPushButton(LucideIcon::icon(QStringLiteral("users"), palette(), 18),
-                                         QStringLiteral("Characters"), page);
-    m_charactersButton->setIconSize(QSize(18, 18));
-    m_charactersButton->setMinimumHeight(42);
-    m_charactersButton->setStyleSheet(QStringLiteral("text-align: left; padding-left: 14px;"));
-    connect(m_charactersButton, &QPushButton::clicked, this, [this] { navigateTo(Page_Characters); });
-
-    m_settingsButton = new QPushButton(LucideIcon::icon(QStringLiteral("settings"), palette(), 18),
-                                       QStringLiteral("Settings"), page);
-    m_settingsButton->setIconSize(QSize(18, 18));
-    m_settingsButton->setMinimumHeight(42);
-    m_settingsButton->setStyleSheet(QStringLiteral("text-align: left; padding-left: 14px;"));
-    connect(m_settingsButton, &QPushButton::clicked, this, [this] { navigateTo(Page_Settings); });
-
-    layout->addWidget(m_charactersButton);
-    layout->addWidget(m_settingsButton);
-    layout->addStretch(1);
-
-    return page;
+    auto *footer = new QHBoxLayout();
+    m_homeAboutButton = new QPushButton(DesktopIcon::icon(DesktopIcon::Role::About),
+                                        QStringLiteral("About"), page);
+    m_homeHelpButton = new QPushButton(DesktopIcon::icon(DesktopIcon::Role::Help),
+                                       QStringLiteral("Help && Support"), page);
+    m_homeAboutButton->setObjectName(QStringLiteral("destination%1").arg(Page_About));
+    connect(m_homeAboutButton, &QPushButton::clicked, this, [this] { navigateTo(Page_About); });
+    m_homeHelpButton->setObjectName(QStringLiteral("destination%1").arg(Page_Help));
+    connect(m_homeHelpButton, &QPushButton::clicked, this, [this] { navigateTo(Page_Help); });
+    footer->addWidget(m_homeAboutButton);
+    footer->addStretch();
+    footer->addWidget(m_homeHelpButton);
+    layout->addLayout(footer);
+    scroll->setWidget(page);
+    return scroll;
 }
 
 QWidget *MainWindow::buildEmotesPage()
 {
-    auto *scroll = makeVerticalScroll(m_stack);
-    auto *content = new QWidget(scroll);
-    auto *layout = new QVBoxLayout(content);
-    layout->setContentsMargins(16, 16, 16, 16);
-    layout->setSpacing(14);
-
-    // YouTube-style Playback Transport
-    auto *playbackGroup = new QGroupBox(QStringLiteral("Playback"), content);
-    m_playbackGroup = playbackGroup;
-    playbackGroup->setObjectName(QStringLiteral("emotePlayback"));
-    playbackGroup->hide();
-    auto *playbackLayout = new QVBoxLayout(playbackGroup);
-    playbackLayout->setSpacing(10);
-
-    m_timelineSlider = new JumpSlider(Qt::Horizontal, playbackGroup);
-    m_timelineSlider->setRange(0, 100);
-    connect(m_timelineSlider, &QSlider::sliderMoved, this, [this](int val) {
-        const double dur = m_bridge->emoteSession().value(QStringLiteral("durationSeconds")).toDouble();
-        m_timeDisplayLabel->setText(QStringLiteral("%1 / %2").arg(formatTime(val), formatTime(dur)));
-    });
-    connect(m_timelineSlider, &QSlider::sliderReleased, this, [this] {
-        m_bridge->emoteControl(QStringLiteral("seek"), m_timelineSlider->value());
-    });
-    playbackLayout->addWidget(m_timelineSlider);
-
-    auto *controlsRow = new QHBoxLayout();
-    controlsRow->setSpacing(8);
-
-    m_playButton = new QPushButton(LucideIcon::icon(QStringLiteral("play"), palette(), 16),
-                                   QStringLiteral("Play"), playbackGroup);
-    m_playButton->setIconSize(QSize(16, 16));
-    connect(m_playButton, &QPushButton::clicked, this, [this] {
-        const QVariantMap session = m_bridge->emoteSession();
-        const bool playing = session.value(QStringLiteral("playing")).toBool();
-        if (playing) {
-            m_bridge->emoteControl(QStringLiteral("pause"));
-        } else if (session.value(QStringLiteral("hasActiveDance")).toBool()) {
-            m_bridge->emoteControl(QStringLiteral("resume"));
-        } else {
-            m_bridge->emoteControl(QStringLiteral("play"));
-        }
-    });
-
-    m_stopButton = new QPushButton(LucideIcon::icon(QStringLiteral("square"), palette(), 16),
-                                   QStringLiteral("Stop"), playbackGroup);
-    m_stopButton->setIconSize(QSize(16, 16));
-    connect(m_stopButton, &QPushButton::clicked, this, [this] {
-        m_bridge->emoteControl(QStringLiteral("stop"));
-    });
-
-    m_muteButton = new QPushButton(LucideIcon::icon(QStringLiteral("volume-2"), palette(), 16),
-                                   QString(), playbackGroup);
-    m_muteButton->setFlat(true);
-    m_muteButton->setFixedSize(28, 28);
-    m_muteButton->setIconSize(QSize(16, 16));
-    m_muteButton->setToolTip(QStringLiteral("Mute / Unmute"));
-    connect(m_muteButton, &QPushButton::clicked, this, [this] {
-        const double current = m_bridge->emoteSession().value(QStringLiteral("volume")).toDouble();
-        if (current > 0.001) {
-            m_unmutedVolume = current;
-            m_bridge->emoteControl(QStringLiteral("setVolume"), 0.0);
-        } else {
-            m_bridge->emoteControl(QStringLiteral("setVolume"), m_unmutedVolume > 0.05 ? m_unmutedVolume : 0.8);
-        }
-    });
-
-    m_volumeSlider = new JumpSlider(Qt::Horizontal, playbackGroup);
-    m_volumeSlider->setRange(0, 100);
-    m_volumeSlider->setMaximumWidth(96);
-    connect(m_volumeSlider, &QSlider::sliderMoved, this, [this](int val) {
-        if (val > 0)
-            m_unmutedVolume = val / 100.0;
-        m_bridge->emoteControl(QStringLiteral("setVolume"), val / 100.0);
-    });
-
-    m_timeDisplayLabel = new QLabel(QStringLiteral("0:00 / 0:00"), playbackGroup);
-
-    controlsRow->addWidget(m_playButton);
-    controlsRow->addWidget(m_stopButton);
-    controlsRow->addWidget(m_muteButton);
-    controlsRow->addWidget(m_volumeSlider);
-    controlsRow->addStretch(1);
-    controlsRow->addWidget(m_timeDisplayLabel);
-    playbackLayout->addLayout(controlsRow);
-
-    layout->addWidget(playbackGroup);
-
-    // Dance Setup (Audio + Multi-Character Pairing tied to each Dance)
-    auto *danceGroup = new QGroupBox(QStringLiteral("Dance Setup"), content);
-    auto *danceForm = new QFormLayout(danceGroup);
-
-    auto *danceRow = new QHBoxLayout();
-    m_danceCombo = new QComboBox(danceGroup);
-    connect(m_danceCombo, &QComboBox::activated, this, [this](int idx) {
-        if (m_updatingUi) return;
-        const QString id = m_danceCombo->itemData(idx).toString();
-        if (!id.isEmpty())
-            m_bridge->selectDance(id);
-    });
-    auto *newDanceBtn = new QPushButton(LucideIcon::icon(QStringLiteral("plus"), palette(), 16),
-                                        QStringLiteral("New Dance…"), danceGroup);
-    newDanceBtn->setIconSize(QSize(16, 16));
-    connect(newDanceBtn, &QPushButton::clicked, this, [this] {
-        const QString filter = buildCombinedFilter(
-            QStringLiteral("Supported Motions"), m_bridge->motionProviders(), QStringLiteral("*.vrma *.dcmotion *.vmd *.anim"));
-        const QString file = QFileDialog::getOpenFileName(
-            this, QStringLiteral("Select Dance Motion File"), QString(), filter);
-        if (!file.isEmpty())
-            m_bridge->createDance(QFileInfo(file).completeBaseName(), file);
-    });
-    auto *deleteDanceBtn = new QPushButton(LucideIcon::icon(QStringLiteral("trash-2"), palette(), 14),
-                                           QString(), danceGroup);
-    deleteDanceBtn->setFixedSize(28, 28);
-    deleteDanceBtn->setIconSize(QSize(14, 14));
-    deleteDanceBtn->setToolTip(QStringLiteral("Remove dance"));
-    connect(deleteDanceBtn, &QPushButton::clicked, this, [this] {
-        const QString id = m_bridge->activeDanceId();
-        if (!id.isEmpty())
-            m_bridge->deleteDance(id);
-    });
-
-    danceRow->addWidget(m_danceCombo, 1);
-    danceRow->addWidget(newDanceBtn);
-    danceRow->addWidget(deleteDanceBtn);
-
-    auto *audioRow = new QHBoxLayout();
-    m_danceAudioLabel = new ElidedLabel(QStringLiteral("No paired audio"), Qt::ElideMiddle, danceGroup);
-    auto *pairAudioBtn = new QPushButton(LucideIcon::icon(QStringLiteral("folder-open"), palette(), 16),
-                                         QStringLiteral("Pair Audio…"), danceGroup);
-    pairAudioBtn->setIconSize(QSize(16, 16));
-    connect(pairAudioBtn, &QPushButton::clicked, this, [this] {
-        const QString file = QFileDialog::getOpenFileName(
-            this, QStringLiteral("Pair Audio to Dance"), QString(),
-            QStringLiteral("Audio files (*.wav *.mp3 *.ogg *.flac)"));
-        if (!file.isEmpty())
-            m_bridge->setDanceAudio(m_bridge->activeDanceId(), file);
-    });
-    auto *clearAudioBtn = new QPushButton(LucideIcon::icon(QStringLiteral("trash-2"), palette(), 14),
-                                          QString(), danceGroup);
-    clearAudioBtn->setFixedSize(28, 28);
-    clearAudioBtn->setIconSize(QSize(14, 14));
-    clearAudioBtn->setToolTip(QStringLiteral("Clear paired audio"));
-    connect(clearAudioBtn, &QPushButton::clicked, this, [this] {
-        m_bridge->setDanceAudio(m_bridge->activeDanceId(), QString());
-    });
-    audioRow->addWidget(m_danceAudioLabel, 1);
-    audioRow->addWidget(pairAudioBtn);
-    audioRow->addWidget(clearAudioBtn);
-
-    auto *axisRow = new QHBoxLayout();
-    axisRow->setSpacing(12);
-    m_emoteLockXCheck = new QCheckBox(QStringLiteral("Lock X"), danceGroup);
-    m_emoteLockYCheck = new QCheckBox(QStringLiteral("Lock Y"), danceGroup);
-    m_emoteLockZCheck = new QCheckBox(QStringLiteral("Lock Z"), danceGroup);
-    connect(m_emoteLockXCheck, &QCheckBox::toggled, this, [this](bool val) {
-        if (m_updatingUi) return;
-        m_bridge->updateEnvironment({{QStringLiteral("danceLockX"), val}});
-    });
-    connect(m_emoteLockYCheck, &QCheckBox::toggled, this, [this](bool val) {
-        if (m_updatingUi) return;
-        m_bridge->updateEnvironment({{QStringLiteral("danceLockY"), val}});
-    });
-    connect(m_emoteLockZCheck, &QCheckBox::toggled, this, [this](bool val) {
-        if (m_updatingUi) return;
-        m_bridge->updateEnvironment({{QStringLiteral("danceLockZ"), val}});
-    });
-    axisRow->addWidget(m_emoteLockXCheck);
-    axisRow->addWidget(m_emoteLockYCheck);
-    axisRow->addWidget(m_emoteLockZCheck);
-    axisRow->addStretch(1);
-
-    danceForm->addRow(QStringLiteral("Dance:"), danceRow);
-    danceForm->addRow(QStringLiteral("Paired audio:"), audioRow);
-    danceForm->addRow(QStringLiteral("Axis constraint:"), axisRow);
-    layout->addWidget(danceGroup);
-
-    // Character Assignments (pair multiple characters for the selected dance)
-    auto *assignGroup = new QGroupBox(QStringLiteral("Character Pairing"), content);
-    m_assignmentsLayout = new QVBoxLayout(assignGroup);
-    m_assignmentsLayout->setSpacing(8);
-    layout->addWidget(assignGroup);
-    layout->addStretch(1);
-
-    scroll->setWidget(content);
-    return scroll;
+    m_emotesPage = new EmotesPage(m_bridge, m_stack);
+    return m_emotesPage;
 }
 
 QWidget *MainWindow::buildEnvironmentPage()
@@ -811,7 +620,7 @@ QWidget *MainWindow::buildEnvironmentPage()
     auto *scroll = makeVerticalScroll(m_stack);
     auto *content = new QWidget(scroll);
     auto *layout = new QVBoxLayout(content);
-    layout->setContentsMargins(16, 16, 16, 16);
+    layout->setContentsMargins(28, 16, 28, 20);
     layout->setSpacing(14);
 
     // Screen Area
@@ -830,45 +639,23 @@ QWidget *MainWindow::buildEnvironmentPage()
     m_wanderRegionRow = regionContainer;
     auto *regionRow = new QHBoxLayout(regionContainer);
     regionRow->setContentsMargins(0, 0, 0, 0);
-    m_wanderRegionLabel = new ElidedLabel(QString(), Qt::ElideRight, wanderGroup);
-    auto *selectAreaBtn = new QPushButton(QStringLiteral("Select Area…"), wanderGroup);
-    connect(selectAreaBtn, &QPushButton::clicked, this, [this] {
+    m_wanderRegionLabel = new QLabel(wanderGroup);
+    m_wanderRegionLabel->setWordWrap(true);
+    m_selectAreaButton = new QPushButton(DesktopIcon::icon(QStringLiteral("video-display")),
+                                       QStringLiteral("Select area…"), wanderGroup);
+    connect(m_selectAreaButton, &QPushButton::clicked, this, [this] {
         if (m_bridge->pickWanderArea()) {
             m_pickingWanderArea = true;
             hide();
         }
     });
     regionRow->addWidget(m_wanderRegionLabel, 1);
-    regionRow->addWidget(selectAreaBtn);
+    regionRow->addWidget(m_selectAreaButton);
 
     wanderForm->addRow(QStringLiteral("Area boundary:"), m_wanderModeCombo);
     wanderForm->addRow(QStringLiteral("Active region:"), regionContainer);
+    m_wanderRegionCaption = wanderForm->labelForField(regionContainer);
     layout->addWidget(wanderGroup);
-
-    // Collision Surfaces
-    auto *collisionGroup = new QGroupBox(QStringLiteral("Collision Surfaces"), content);
-    auto *collisionLayout = new QVBoxLayout(collisionGroup);
-    m_collisionCheck = new QCheckBox(QStringLiteral("Enable surface collisions"), collisionGroup);
-    m_collideWindowsCheck = new QCheckBox(QStringLiteral("Window titlebars and edges"), collisionGroup);
-    m_collidePanelsCheck = new QCheckBox(QStringLiteral("Desktop panels and taskbars"), collisionGroup);
-
-    connect(m_collisionCheck, &QCheckBox::toggled, this, [this](bool val) {
-        if (m_updatingUi) return;
-        m_bridge->updateEnvironment({{QStringLiteral("collisionSurfaces"), val}});
-    });
-    connect(m_collideWindowsCheck, &QCheckBox::toggled, this, [this](bool val) {
-        if (m_updatingUi) return;
-        m_bridge->updateEnvironment({{QStringLiteral("collideWindows"), val}});
-    });
-    connect(m_collidePanelsCheck, &QCheckBox::toggled, this, [this](bool val) {
-        if (m_updatingUi) return;
-        m_bridge->updateEnvironment({{QStringLiteral("collidePanels"), val}});
-    });
-
-    collisionLayout->addWidget(m_collisionCheck);
-    collisionLayout->addWidget(m_collideWindowsCheck);
-    collisionLayout->addWidget(m_collidePanelsCheck);
-    layout->addWidget(collisionGroup);
 
     auto *windowRenderingGroup = new QGroupBox(QStringLiteral("Window Rendering"), content);
     auto *windowRenderingLayout = new QVBoxLayout(windowRenderingGroup);
@@ -879,6 +666,24 @@ QWidget *MainWindow::buildEnvironmentPage()
             m_bridge->updateEnvironment({{QStringLiteral("alwaysOnTop"), enabled}});
     });
     windowRenderingLayout->addWidget(m_alwaysOnTopCheck);
+    auto *projRow = new QHBoxLayout();
+    projRow->addWidget(new QLabel(QStringLiteral("3D projection:"), windowRenderingGroup));
+    m_cameraProjectionCombo = new QComboBox(windowRenderingGroup);
+    m_cameraProjectionCombo->addItem(QStringLiteral("Perspective (3D depth)"), QStringLiteral("perspective"));
+    m_cameraProjectionCombo->addItem(QStringLiteral("Orthographic (exact pixels)"), QStringLiteral("orthographic"));
+    connect(m_cameraProjectionCombo, &QComboBox::activated, this, [this](int idx) {
+        if (!m_updatingUi)
+            m_bridge->updateEnvironment({{QStringLiteral("cameraProjection"), m_cameraProjectionCombo->itemData(idx)}});
+    });
+    projRow->addWidget(m_cameraProjectionCombo, 1);
+    windowRenderingLayout->addLayout(projRow);
+    m_pickingDebugCheck = new QCheckBox(QStringLiteral("Log pointer picking & Z-depth debug info"), windowRenderingGroup);
+    m_pickingDebugCheck->setToolTip(QStringLiteral("Print overlapping candidates, Z depth, and selected character on every click in the shared world renderer log."));
+    connect(m_pickingDebugCheck, &QCheckBox::toggled, this, [this](bool enabled) {
+        if (!m_updatingUi)
+            m_bridge->updateEnvironment({{QStringLiteral("pickingDebug"), enabled}});
+    });
+    windowRenderingLayout->addWidget(m_pickingDebugCheck);
     layout->addWidget(windowRenderingGroup);
 
     layout->addStretch(1);
@@ -887,109 +692,282 @@ QWidget *MainWindow::buildEnvironmentPage()
     return scroll;
 }
 
+
+
 QWidget *MainWindow::buildCharactersPage()
 {
-    auto *scroll = makeVerticalScroll(m_stack);
-    auto *content = new QWidget(scroll);
-    auto *layout = new QVBoxLayout(content);
-    layout->setContentsMargins(16, 16, 16, 16);
-    layout->setSpacing(12);
+    auto *page = new QWidget(m_stack);
+    auto *layout = new QVBoxLayout(page);
 
-    auto *topRow = new QHBoxLayout();
-    auto *defaultCharBtn = new QPushButton(LucideIcon::icon(QStringLiteral("settings"), palette(), 16),
-                                           QStringLiteral("Default Character"), content);
-    defaultCharBtn->setIconSize(QSize(16, 16));
-    connect(defaultCharBtn, &QPushButton::clicked, this, &MainWindow::openDefaultCharacter);
+    auto *toolbar = new QHBoxLayout();
+    toolbar->addStretch(1);
+    const auto addAction = [page, toolbar](const QString &label, const QString &symbol) {
+        auto *button = new QPushButton(DesktopIcon::icon(symbol), label, page);
+        DesktopIcon::setButtonSize(button, QSize(16, 16));
+        toolbar->addWidget(button);
+        return button;
+    };
+    auto *refresh = addAction(QStringLiteral("Refresh"), QStringLiteral("view-refresh"));
+    refresh->setEnabled(!m_bridge->busy());
+    connect(m_bridge, &RuntimeBridge::busyChanged, refresh, [this, refresh] {
+        refresh->setEnabled(!m_bridge->busy());
+        refresh->setText(m_bridge->busy() ? QStringLiteral("Working…") : QStringLiteral("Refresh"));
+    });
+    connect(refresh, &QPushButton::clicked, m_bridge, &RuntimeBridge::refresh);
+    auto *defaults = m_rosterDefaults = addAction(QStringLiteral("Defaults"), QStringLiteral("configure"));
+    defaults->setToolTip(QStringLiteral("Configure default character settings"));
+    connect(defaults, &QPushButton::clicked, this, &MainWindow::openDefaultCharacter);
+    auto *add = m_rosterAdd = addAction(QStringLiteral("Add character"), QStringLiteral("list-add"));
+    connect(add, &QPushButton::clicked, this, &MainWindow::addCharacter);
+    layout->addLayout(toolbar);
 
-    auto *addToggleBtn = new QPushButton(LucideIcon::icon(QStringLiteral("plus"), palette(), 16),
-                                         QStringLiteral("Add Character"), content);
-    addToggleBtn->setIconSize(QSize(16, 16));
-    topRow->addWidget(defaultCharBtn);
-    topRow->addStretch(1);
-    topRow->addWidget(addToggleBtn);
-    layout->addLayout(topRow);
+    auto *tools = new QHBoxLayout();
+    tools->setSpacing(8);
+    m_characterSearch = new QLineEdit(page);
+    m_characterSearch->setObjectName(QStringLiteral("characterSearch"));
+    m_characterSearch->setPlaceholderText(QStringLiteral("Search names or model files"));
+    m_characterSearch->setAccessibleName(QStringLiteral("Search characters"));
+    m_characterSearch->setClearButtonEnabled(true);
+    m_characterSearch->addAction(DesktopIcon::icon(QStringLiteral("edit-find")),
+                                 QLineEdit::LeadingPosition);
+    connect(m_characterSearch, &QLineEdit::textChanged, this, &MainWindow::syncRoster);
+    tools->addWidget(m_characterSearch, 1);
+    m_rosterFilter = new QComboBox(page);
+    m_rosterFilter->addItems({QStringLiteral("All characters"), QStringLiteral("Active"), QStringLiteral("Inactive")});
+    auto *showLabel = new QLabel(QStringLiteral("&Show:"), page);
+    showLabel->setBuddy(m_rosterFilter);
+    tools->addWidget(showLabel);
+    tools->addWidget(m_rosterFilter);
+    connect(m_rosterFilter, &QComboBox::currentIndexChanged, this, &MainWindow::syncRoster);
+    layout->addLayout(tools);
 
-    // Add Character Box
-    auto *addGroup = new QGroupBox(QStringLiteral("Setup New Character"), content);
-    m_addCharacterBox = addGroup;
-    m_addCharacterBox->setVisible(false);
-    auto *addForm = new QFormLayout(addGroup);
+    auto *characters = new QGroupBox(QStringLiteral("Characters"), page);
+    auto *characterLayout = new QVBoxLayout(characters);
+    m_rosterList = new QListWidget(characters);
+    m_rosterList->setObjectName(QStringLiteral("characterRoster"));
+    m_rosterList->setAccessibleName(QStringLiteral("Characters"));
+    m_rosterList->setUniformItemSizes(true);
+    characterLayout->addWidget(m_rosterList);
 
-    m_newCharNameEdit = new QLineEdit(addGroup);
-    m_newCharNameEdit->setPlaceholderText(QStringLiteral("Character name"));
+    auto *rosterActions = new QHBoxLayout();
+    const auto addRosterAction = [page, rosterActions](const QString &text, const QString &icon) {
+        auto *button = new QPushButton(DesktopIcon::icon(icon), text, page);
+        DesktopIcon::setButtonSize(button, QSize(16, 16));
+        rosterActions->addWidget(button);
+        return button;
+    };
+    m_rosterConfigure = addRosterAction(QStringLiteral("Configure"), QStringLiteral("configure"));
+    m_rosterReset = addRosterAction(QStringLiteral("Reset position"), QStringLiteral("edit-undo"));
+    m_rosterDelete = addRosterAction(QStringLiteral("Delete character"), QStringLiteral("edit-delete"));
+    m_rosterDelete->setProperty("dcButtonRole", QStringLiteral("destructive"));
+    rosterActions->addStretch(1);
+    characterLayout->addLayout(rosterActions);
+    layout->addWidget(characters, 1);
 
+    connect(m_rosterList, &QListWidget::currentItemChanged, this, &MainWindow::syncRosterDetails);
+    connect(m_rosterList, &QListWidget::itemChanged, this, [this](const QListWidgetItem *item) {
+        const QString id = item->data(Qt::UserRole).toString();
+        const bool enabled = item->checkState() == Qt::Checked;
+        // Process the change after Qt finishes dispatching the delegate event.
+        QMetaObject::invokeMethod(this, [this, id, enabled] {
+            if (m_bridge->runtimeAvailable())
+                m_bridge->setCharacterEnabled(id, enabled);
+        }, Qt::QueuedConnection);
+    });
+    connect(m_rosterList, &QListWidget::itemActivated, this, [this](const QListWidgetItem *item) {
+        if (m_bridge->runtimeAvailable())
+            openCharacterDetail(item->data(Qt::UserRole).toString());
+    });
+    connect(m_rosterConfigure, &QPushButton::clicked, this, [this] {
+        openCharacterDetail(selectedRosterCharacter().value(QStringLiteral("id")).toString());
+    });
+    connect(m_rosterReset, &QPushButton::clicked, this, [this] {
+        m_bridge->resetCharacterPosition(selectedRosterCharacter().value(QStringLiteral("id")).toString());
+    });
+    connect(m_rosterDelete, &QPushButton::clicked, this, [this] {
+        const QVariantMap character = selectedRosterCharacter();
+        confirmDeleteCharacter(character.value(QStringLiteral("id")).toString(),
+                               character.value(QStringLiteral("name")).toString());
+    });
+    syncRoster();
+    return page;
+}
+
+void MainWindow::addCharacter()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Add character"));
+    dialog.setObjectName(QStringLiteral("addCharacterDialog"));
+    dialog.setMinimumWidth(470);
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(20, 20, 20, 20);
+    layout->setSpacing(14);
+    auto *form = new QFormLayout();
+    auto *name = new QLineEdit(&dialog);
+    name->setPlaceholderText(QStringLiteral("Character name"));
+    name->setMaxLength(100);
+    form->addRow(QStringLiteral("Name"), name);
     auto *modelRow = new QHBoxLayout();
-    m_newCharModelLabel = new ElidedLabel(QStringLiteral("No file selected"), Qt::ElideMiddle, addGroup);
-    auto *browseModelBtn = new QPushButton(LucideIcon::icon(QStringLiteral("folder-open"), palette(), 16),
-                                           QStringLiteral("Browse…"), addGroup);
-    browseModelBtn->setIconSize(QSize(16, 16));
-    connect(browseModelBtn, &QPushButton::clicked, this, [this] {
-        const QString filter = buildCombinedFilter(
-            QStringLiteral("Supported Models"), m_bridge->modelProviders(), QStringLiteral("*.vrm *.pmx"));
-        const QString file = QFileDialog::getOpenFileName(
-            this, QStringLiteral("Select Model File"), QString(), filter);
-        if (!file.isEmpty()) {
-            m_newCharModelPath = file;
-            m_newCharModelLabel->setText(QFileInfo(file).fileName());
-            m_newCharModelLabel->setToolTip(file);
-            if (m_newCharNameEdit->text().trimmed().isEmpty())
-                m_newCharNameEdit->setText(QFileInfo(file).completeBaseName());
-        }
-    });
-    modelRow->addWidget(m_newCharModelLabel, 1);
-    modelRow->addWidget(browseModelBtn);
+    auto *model = new QLabel(QStringLiteral("Choose a model file"), &dialog);
+    auto *browse = new QPushButton(DesktopIcon::icon(QStringLiteral("document-open")),
+                                   QStringLiteral("Browse…"), &dialog);
+    model->setWordWrap(true);
+    model->setTextFormat(Qt::PlainText);
+    modelRow->addWidget(model, 1);
+    modelRow->addWidget(browse);
+    form->addRow(QStringLiteral("Model"), modelRow);
+    layout->addLayout(form);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
+    auto *create = buttons->addButton(QStringLiteral("Create character"), QDialogButtonBox::AcceptRole);
+    create->setEnabled(false);
+    layout->addWidget(buttons);
 
-    auto *createBtn = new QPushButton(QStringLiteral("Create Companion"), addGroup);
-    connect(createBtn, &QPushButton::clicked, this, [this] {
-        if (m_newCharNameEdit->text().trimmed().isEmpty())
+    QString modelPath;
+    const auto updateCreateButton = [create, name, &modelPath] {
+        create->setEnabled(!name->text().trimmed().isEmpty() && !modelPath.isEmpty());
+    };
+    connect(browse, &QPushButton::clicked, &dialog, [this, &dialog, name, model, &modelPath, updateCreateButton] {
+        const QString filter = buildCombinedFilter(QStringLiteral("Supported models"), m_bridge->modelProviders(),
+                                                  QStringLiteral("*.vrm *.pmx"));
+        const QString path = QFileDialog::getOpenFileName(&dialog, QStringLiteral("Select model file"), {}, filter);
+        if (path.isEmpty())
             return;
-        m_bridge->addCharacter(m_newCharNameEdit->text(), m_newCharModelPath, QString());
-        m_newCharNameEdit->clear();
-        m_newCharModelPath.clear();
-        m_newCharModelLabel->setText(QStringLiteral("No file selected"));
-        m_newCharModelLabel->setToolTip(QString());
-        m_addCharacterBox->setVisible(false);
+        modelPath = path;
+        model->setText(QFileInfo(path).fileName());
+        model->setToolTip(path);
+        if (name->text().trimmed().isEmpty())
+            name->setText(QFileInfo(path).completeBaseName());
+        updateCreateButton();
     });
+    connect(name, &QLineEdit::textChanged, &dialog, updateCreateButton);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    name->setFocus();
+    if (dialog.exec() != QDialog::Accepted)
+        return;
 
-    addForm->addRow(QStringLiteral("Name:"), m_newCharNameEdit);
-    addForm->addRow(QStringLiteral("Model:"), modelRow);
-    addForm->addRow(QString(), createBtn);
-    layout->addWidget(addGroup);
+    m_characterSearch->clear();
+    m_rosterFilter->setCurrentIndex(0);
+    m_bridge->addCharacter(name->text(), modelPath, QString());
+}
 
-    connect(addToggleBtn, &QPushButton::clicked, this, [this] {
-        m_addCharacterBox->setVisible(!m_addCharacterBox->isVisible());
-    });
+void MainWindow::confirmDeleteCharacter(const QString &id, const QString &name)
+{
+    QMessageBox confirmation(QMessageBox::Warning, QStringLiteral("Delete character"),
+        QStringLiteral("Remove %1 from your roster?").arg(name), QMessageBox::Cancel, this);
+    confirmation.setTextFormat(Qt::PlainText);
+    auto *confirm = confirmation.addButton(QStringLiteral("Delete character"), QMessageBox::DestructiveRole);
+    confirm->setProperty("dcButtonRole", QStringLiteral("destructive"));
+    confirmation.setDefaultButton(QMessageBox::Cancel);
+    confirmation.exec();
+    if (confirmation.clickedButton() != confirm)
+        return;
+    if (m_stack->currentIndex() == Page_CharacterDetail)
+        navigateTo(Page_Characters);
+    m_bridge->removeCharacter(id);
+}
 
-    // Roster
-    auto *rosterGroup = new QGroupBox(QStringLiteral("Companions"), content);
-    m_rosterLayout = new QVBoxLayout(rosterGroup);
-    m_rosterLayout->setSpacing(8);
-    layout->addWidget(rosterGroup);
-    layout->addStretch(1);
+void MainWindow::syncRoster()
+{
+    const auto *current = m_rosterList->currentItem();
+    const QString currentId = current ? current->data(Qt::UserRole).toString() : QString();
+    const int previousRow = m_rosterList->currentRow();
+    m_rosterSnapshot = m_bridge->companions();
+    m_rosterRuntimeAvailable = m_bridge->runtimeAvailable();
+    m_rosterAdd->setEnabled(m_rosterRuntimeAvailable);
+    m_rosterDefaults->setEnabled(m_rosterRuntimeAvailable);
+    const QString query = m_characterSearch->text().trimmed();
+    const int filter = m_rosterFilter->currentIndex();
 
-    scroll->setWidget(content);
-    return scroll;
+    const QSignalBlocker blocker(m_rosterList);
+    m_rosterList->clear();
+    QListWidgetItem *selection = nullptr;
+    for (const QVariant &entry : m_rosterSnapshot) {
+        const QVariantMap character = entry.toMap();
+        const QString id = character.value(QStringLiteral("id")).toString();
+        const QString name = character.value(QStringLiteral("name")).toString();
+        const QString model = QFileInfo(character.value(QStringLiteral("model")).toString()).fileName();
+        const bool enabled = character.value(QStringLiteral("enabled")).toBool();
+        if ((filter == 1 && !enabled) || (filter == 2 && enabled)
+            || (!name.contains(query, Qt::CaseInsensitive) && !model.contains(query, Qt::CaseInsensitive)))
+            continue;
+
+        const QString modelName = model.isEmpty() ? QStringLiteral("Default model") : model;
+        const bool customBehavior = !character.value(QStringLiteral("overrides")).toMap().isEmpty();
+        const bool customScale = !character.value(QStringLiteral("scaleOverride")).toMap().isEmpty();
+        const QString settingsSummary = customBehavior ? QStringLiteral("Custom settings")
+            : customScale ? QStringLiteral("Custom scale") : QStringLiteral("Follows defaults");
+        auto *item = new QListWidgetItem(
+            QStringLiteral("%1\n%2\n%3").arg(name, modelName, settingsSummary), m_rosterList);
+        item->setData(Qt::UserRole, id);
+        item->setData(Qt::AccessibleTextRole, name);
+        item->setData(Qt::AccessibleDescriptionRole,
+                      QStringLiteral("Model: %1. Settings: %2.").arg(modelName, settingsSummary));
+        item->setToolTip(QStringLiteral("%1\nModel: %2\nSettings: %3")
+                             .arg(name, modelName, settingsSummary));
+        item->setSizeHint(QSize(0, QFontMetrics(m_rosterList->font()).lineSpacing() * 3 + 10));
+        item->setCheckState(enabled ? Qt::Checked : Qt::Unchecked);
+        if (!m_rosterRuntimeAvailable)
+            item->setFlags(item->flags() & ~Qt::ItemIsUserCheckable);
+        if (id == currentId)
+            selection = item;
+    }
+    if (selection)
+        m_rosterList->setCurrentItem(selection);
+    else if (m_rosterList->count() > 0)
+        m_rosterList->setCurrentRow(qBound(0, previousRow, m_rosterList->count() - 1));
+    syncRosterDetails();
+}
+
+QVariantMap MainWindow::selectedRosterCharacter() const
+{
+    const auto *item = m_rosterList->currentItem();
+    if (!item)
+        return {};
+    const QString id = item->data(Qt::UserRole).toString();
+    for (const QVariant &entry : m_rosterSnapshot) {
+        const QVariantMap character = entry.toMap();
+        if (character.value(QStringLiteral("id")).toString() == id)
+            return character;
+    }
+    return {};
+}
+
+void MainWindow::syncRosterDetails()
+{
+    const QVariantMap character = selectedRosterCharacter();
+    const bool hasSelection = !character.isEmpty();
+    const bool enabled = character.value(QStringLiteral("enabled")).toBool();
+    m_rosterConfigure->setEnabled(hasSelection && m_rosterRuntimeAvailable);
+    m_rosterDelete->setEnabled(hasSelection && m_rosterRuntimeAvailable);
+    m_rosterReset->setEnabled(hasSelection && enabled && m_rosterRuntimeAvailable);
+    m_rosterReset->setToolTip(enabled ? QString() : QStringLiteral("Activate this character to reset its position."));
 }
 
 QWidget *MainWindow::buildCharacterDetailPage()
 {
     auto *page = new QWidget(m_stack);
     auto *root = new QVBoxLayout(page);
-    root->setContentsMargins(12, 12, 12, 12);
+    root->setContentsMargins(28, 16, 28, 16);
 
-    auto *configurationRow = new QHBoxLayout();
-    configurationRow->setSpacing(10);
-    m_charNavigation = new QTreeWidget(page);
+    auto *splitter = new QSplitter(Qt::Horizontal, page);
+    splitter->setObjectName(QStringLiteral("characterDetailSplitter"));
+    splitter->setChildrenCollapsible(false);
+    m_charNavigation = new SidebarNavigation(splitter);
     m_charNavigation->setHeaderHidden(true);
-    m_charNavigation->setRootIsDecorated(true);
+    m_charNavigation->setObjectName(QStringLiteral("characterNavigation"));
     m_charNavigation->setSelectionMode(QAbstractItemView::SingleSelection);
-    m_charNavigation->setIndentation(16);
+    m_charNavigation->setIndentation(17);
+    m_charNavigation->setAccessibleName(QStringLiteral("Character settings sections"));
     m_charNavigation->setMinimumWidth(142);
-    m_charNavigation->setMaximumWidth(190);
-    m_charContentStack = new QStackedWidget(page);
-    configurationRow->addWidget(m_charNavigation);
-    configurationRow->addWidget(m_charContentStack, 1);
-    root->addLayout(configurationRow, 1);
+    m_charContentStack = new QStackedWidget(splitter);
+    splitter->addWidget(m_charNavigation);
+    splitter->addWidget(m_charContentStack);
+    splitter->setStretchFactor(0, 0);
+    splitter->setStretchFactor(1, 1);
+    splitter->setSizes({180, 580});
+    SplitterPersistence::bind(splitter, QStringLiteral("characterDetailSplitter"));
+    root->addWidget(splitter, 1);
 
     const auto addNavigationPage = [this](QTreeWidgetItem *item, QWidget *content) {
         const int index = m_charContentStack->addWidget(content);
@@ -997,10 +975,10 @@ QWidget *MainWindow::buildCharacterDetailPage()
     };
 
     m_resetDefaultsFactoryBtn = new QPushButton(
-        LucideIcon::icon(QStringLiteral("rotate-ccw"), palette(), 16),
+        DesktopIcon::icon(QStringLiteral("edit-undo")),
         QStringLiteral("Reset to Factory"),
         page);
-    m_resetDefaultsFactoryBtn->setIconSize(QSize(16, 16));
+    DesktopIcon::setButtonSize(m_resetDefaultsFactoryBtn, QSize(16, 16));
     m_resetDefaultsFactoryBtn->setToolTip(QStringLiteral("Reset Default Character settings back to factory defaults"));
     m_resetDefaultsFactoryBtn->setVisible(false);
     connect(m_resetDefaultsFactoryBtn, &QPushButton::clicked, this, [this] {
@@ -1028,16 +1006,8 @@ QWidget *MainWindow::buildCharacterDetailPage()
         auto *attachmentPage = new QWidget(m_charContentStack);
         auto *attachmentLayout = new QVBoxLayout(attachmentPage);
         attachmentLayout->setContentsMargins(8, 8, 8, 8);
-        auto *form = new QFormLayout();
-        form->setContentsMargins(0, 0, 0, 0);
-
-        m_charSizeSpin = new QSpinBox(w);
-        m_charSizeSpin->setRange(25, 200);
-        m_charSizeSpin->setSuffix(QStringLiteral("%"));
-        connect(m_charSizeSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int val) {
-            if (!m_updatingUi)
-                applyCharacterOrDefaultPatch({{QStringLiteral("size"), val}});
-        });
+        auto *generalGroup = new QGroupBox(QStringLiteral("General behavior"), w);
+        auto *form = new QFormLayout(generalGroup);
 
         m_charPresetCombo = new QComboBox(w);
         m_charPresetCombo->addItem(QStringLiteral("Interactive"), QStringLiteral("interactive"));
@@ -1091,9 +1061,9 @@ QWidget *MainWindow::buildCharacterDetailPage()
         lightingRow->setSpacing(8);
         lightingRow->addWidget(m_charLightingCombo, 1);
 
-        m_lightingSettingsBtn = new QPushButton(LucideIcon::icon(QStringLiteral("settings"), palette(), 14),
+        m_lightingSettingsBtn = new QPushButton(DesktopIcon::icon(QStringLiteral("configure")),
                                                 QStringLiteral("Settings…"), w);
-        m_lightingSettingsBtn->setIconSize(QSize(14, 14));
+        DesktopIcon::setButtonSize(m_lightingSettingsBtn, QSize(14, 14));
         connect(m_lightingSettingsBtn, &QPushButton::clicked, this, [this] {
             syncLightingSettingsFromBridge();
             navigateTo(Page_LightingSettings);
@@ -1115,10 +1085,9 @@ QWidget *MainWindow::buildCharacterDetailPage()
                 applyCharacterOrDefaultPatch({{QStringLiteral("roamingSpeed"), val}});
         });
 
-        form->addRow(QStringLiteral("Size:"), m_charSizeSpin);
         form->addRow(QStringLiteral("Behavior preset:"), m_charPresetCombo);
         form->addRow(QStringLiteral("While hovering:"), m_charHoverCombo);
-        behaviorLayout->addLayout(form);
+        behaviorLayout->addWidget(generalGroup);
         behaviorLayout->addStretch(1);
 
         auto *motionForm = new QFormLayout();
@@ -1137,9 +1106,40 @@ QWidget *MainWindow::buildCharacterDetailPage()
         lookForm->addRow(QStringLiteral("Look transition:"), m_charLookTransitionSpin);
         appearanceLayout->insertLayout(0, lookForm);
 
-        auto *windowGroup = new QGroupBox(w);
-        auto *windowForm = new QFormLayout(windowGroup);
-        auto *followRow = new QWidget(windowGroup);
+        m_canvasPositionGroup = new QGroupBox(QStringLiteral("Canvas Position"), attachmentPage);
+        auto *canvasForm = new QFormLayout(m_canvasPositionGroup);
+        const auto positionSpin = [this](const QString &label, double limit, int decimals) {
+            auto *spin = new QDoubleSpinBox(m_canvasPositionGroup);
+            spin->setRange(-limit, limit);
+            spin->setDecimals(decimals);
+            spin->setKeyboardTracking(false);
+            spin->setAccessibleName(label);
+            return spin;
+        };
+        m_canvasX = positionSpin(QStringLiteral("Canvas X in desktop pixels"), 100000.0, 0);
+        m_canvasY = positionSpin(QStringLiteral("Canvas Y in desktop pixels"), 100000.0, 0);
+        m_canvasZ = positionSpin(QStringLiteral("Canvas Z in scene units"), 10.0, 2);
+        m_canvasZ->setSingleStep(0.1);
+        canvasForm->addRow(QStringLiteral("X (desktop px):"), m_canvasX);
+        canvasForm->addRow(QStringLiteral("Y (desktop px):"), m_canvasY);
+        canvasForm->addRow(QStringLiteral("Z (scene units):"), m_canvasZ);
+        auto *positionReference = new QLabel(QStringLiteral("X and Y are measured at the character’s feet."), m_canvasPositionGroup);
+        positionReference->setWordWrap(true);
+        canvasForm->addRow(positionReference);
+        auto *applyPosition = new QPushButton(QStringLiteral("Apply Position"), m_canvasPositionGroup);
+        applyPosition->setProperty("dcButtonRole", QStringLiteral("primary"));
+        applyPosition->setToolTip(QStringLiteral("Move this character and release any window attachment."));
+        connect(applyPosition, &QPushButton::clicked, this, [this] {
+            m_bridge->setCanvasPosition(m_selectedCharacterId, {
+                {QStringLiteral("x"), m_canvasX->value()},
+                {QStringLiteral("y"), m_canvasY->value()},
+                {QStringLiteral("z"), m_canvasZ->value()},
+            });
+        });
+        canvasForm->addRow(QString(), applyPosition);
+        attachmentLayout->addWidget(m_canvasPositionGroup);
+
+        auto *followRow = new QWidget(attachmentPage);
         auto *followLayout = new QHBoxLayout(followRow);
         followLayout->setContentsMargins(0, 0, 0, 0);
         m_charWindowFollowStatus = new QLabel(QStringLiteral("Drag onto a window to follow it"), followRow);
@@ -1150,9 +1150,11 @@ QWidget *MainWindow::buildCharacterDetailPage()
         });
         followLayout->addWidget(m_charWindowFollowStatus, 1);
         followLayout->addWidget(m_charWindowReleaseBtn);
-        windowForm->addRow(QStringLiteral("Attachment:"), followRow);
+        attachmentLayout->addWidget(followRow);
 
-        m_charWindowOffsetCheck = new QCheckBox(QStringLiteral("Apply pose offsets"), windowGroup);
+        auto *windowGroup = new QGroupBox(QStringLiteral("Window Attachment Offsets"), attachmentPage);
+        auto *windowForm = new QFormLayout(windowGroup);
+        m_charWindowOffsetCheck = new QCheckBox(QStringLiteral("Apply window attachment offsets"), windowGroup);
         m_charWindowOffsetCheck->setToolTip(QStringLiteral("Apply Y and Z model-space offsets to supported sitting and lying poses, including window and taskbar placement."));
         connect(m_charWindowOffsetCheck, &QCheckBox::toggled, this, [this](bool enabled) {
             m_charWindowOffsetYSpin->setEnabled(enabled);
@@ -1186,7 +1188,7 @@ QWidget *MainWindow::buildCharacterDetailPage()
                 applyCharacterOrDefaultPatch({{key, value}});
             }
         });
-        windowForm->addRow(QStringLiteral("Attachment offsets (model units)"), offsetRow);
+        windowForm->addRow(QStringLiteral("Window offsets (model units)"), offsetRow);
         attachmentLayout->addWidget(windowGroup);
         attachmentLayout->addStretch(1);
 
@@ -1209,6 +1211,95 @@ QWidget *MainWindow::buildCharacterDetailPage()
         addNavigationPage(motionNavigationItem, motionPage);
         addNavigationPage(appearanceNavigationItem, appearancePage);
         addNavigationPage(windowNavigationItem, attachmentPage);
+    }
+
+    {
+        auto *page = new QWidget(m_charContentStack);
+        auto *layout = new QVBoxLayout(page);
+        auto *group = new QGroupBox(QStringLiteral("Character scale"), page);
+        auto *form = new QFormLayout(group);
+        form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
+
+        m_inheritScaleCheck = new QCheckBox(QStringLiteral("Use Default Character scale"), group);
+        m_inheritScaleCheck->setObjectName(QStringLiteral("inheritCharacterScale"));
+        form->addRow(m_inheritScaleCheck);
+
+        m_scaleModeCombo = new QComboBox(group);
+        m_scaleModeCombo->addItem(QStringLiteral("Fit to height"), QStringLiteral("fitToHeight"));
+        m_scaleModeCombo->addItem(QStringLiteral("Use model scale"), QStringLiteral("modelScale"));
+        auto *methodLabel = new QLabel(QStringLiteral("&Method:"), group);
+        methodLabel->setBuddy(m_scaleModeCombo);
+        form->addRow(methodLabel, m_scaleModeCombo);
+
+        m_scaleModeDescription = new QLabel(group);
+        m_scaleModeDescription->setWordWrap(true);
+        m_scaleModeDescription->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        form->addRow(QString(), m_scaleModeDescription);
+
+        auto *sizeRow = new QWidget(group);
+        sizeRow->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        auto *sizeLayout = new QHBoxLayout(sizeRow);
+        sizeLayout->setContentsMargins(0, 0, 0, 0);
+        m_scaleSlider = new QSlider(Qt::Horizontal, sizeRow);
+        // The slider has 5% stops. The spin box also supports exact percentages.
+        m_scaleSlider->setRange(5, 40);
+        m_scaleSlider->setTickInterval(5);
+        m_scaleSlider->setTickPosition(QSlider::TicksBelow);
+        m_scaleSlider->setPageStep(5);
+        m_scaleSlider->setTracking(false);
+        m_scaleSlider->setAccessibleName(QStringLiteral("Size in 5 percent steps"));
+        m_scaleSlider->setToolTip(QStringLiteral("25% to 200% in 5% steps"));
+        m_charSizeSpin = new QSpinBox(sizeRow);
+        m_charSizeSpin->setRange(25, 200);
+        m_charSizeSpin->setSuffix(QStringLiteral("%"));
+        m_charSizeSpin->setKeyboardTracking(false);
+        sizeLayout->addWidget(m_scaleSlider, 1);
+        sizeLayout->addWidget(m_charSizeSpin);
+        auto *sizeLabel = new QLabel(QStringLiteral("&Size:"), group);
+        sizeLabel->setBuddy(m_charSizeSpin);
+        form->addRow(sizeLabel, sizeRow);
+
+        const auto applyScale = [this] {
+            if (m_updatingUi || (!m_editingDefaults && m_inheritScaleCheck->isChecked()))
+                return;
+            const auto mode = m_scaleModeCombo->currentData();
+            const int size = m_charSizeSpin->value();
+            if (m_editingDefaults)
+                m_bridge->updateDefaults({{QStringLiteral("scaleMode"), mode}, {QStringLiteral("size"), size}});
+            else
+                m_bridge->setCharacterScale(m_selectedCharacterId,
+                    {{QStringLiteral("mode"), mode}, {QStringLiteral("percent"), size}});
+        };
+        connect(m_scaleModeCombo, &QComboBox::activated, this, applyScale);
+        connect(m_inheritScaleCheck, &QCheckBox::toggled, this, [this, applyScale](bool inherit) {
+            if (m_updatingUi || m_editingDefaults)
+                return;
+            if (inherit)
+                m_bridge->setCharacterScale(m_selectedCharacterId, {});
+            else
+                applyScale();
+        });
+        connect(m_scaleSlider, &QSlider::sliderMoved, this, [this](int step) {
+            const QSignalBlocker blocker(m_charSizeSpin);
+            m_charSizeSpin->setValue(step * 5);
+        });
+        connect(m_scaleSlider, &QSlider::valueChanged, this, [this](int step) {
+            if (!m_updatingUi)
+                m_charSizeSpin->setValue(step * 5);
+        });
+        connect(m_scaleSlider, &QSlider::sliderReleased, this, applyScale);
+        connect(m_charSizeSpin, &QSpinBox::valueChanged, this, [this, applyScale](int size) {
+            if (m_updatingUi)
+                return;
+            const QSignalBlocker blocker(m_scaleSlider);
+            m_scaleSlider->setValue((size + 2) / 5);
+            applyScale();
+        });
+
+        layout->addWidget(group);
+        layout->addStretch();
+        auto *scaleItem = new QTreeWidgetItem(m_charNavigation, {QStringLiteral("Scale")});
+        addNavigationPage(scaleItem, page);
     }
 
     // 2. Animations tab
@@ -1242,39 +1333,80 @@ QWidget *MainWindow::buildCharacterDetailPage()
             for (int i = 0; i < m_charAnimList->count(); ++i) {
                 auto *item = m_charAnimList->item(i);
                 item->setHidden(!needle.isEmpty()
-                    && !item->text().contains(needle, Qt::CaseInsensitive)
+                    && !item->data(Qt::UserRole + 1).toString().contains(needle, Qt::CaseInsensitive)
                     && !item->toolTip().contains(needle, Qt::CaseInsensitive));
             }
         });
+        auto *weightControls = new QFormLayout();
+        m_animationWeight = new QSpinBox(w);
+        m_animationWeight->setRange(1, 100);
+        m_animationWeight->setToolTip(QStringLiteral("Relative chance within the current playlist."));
+        weightControls->addRow(QStringLiteral("Selected animation weight:"), m_animationWeight);
+        connect(m_charAnimList, &QListWidget::currentItemChanged, this, &MainWindow::syncAnimationWeight);
+        connect(m_animationWeight, &QSpinBox::editingFinished, this, [this] {
+            const auto *item = m_charAnimList->currentItem();
+            if (!item || !m_animationWeight->isEnabled())
+                return;
+            const QString key = animationPlaylistKey();
+            const auto settings = m_editingDefaults ? m_bridge->defaults() : currentCharacter().value(QStringLiteral("settings")).toMap();
+            QVariantMap playlist = settings.value(key).toMap();
+            const QStringList paths = playlist.value(QStringLiteral("clips")).toStringList();
+            const int index = paths.indexOf(item->data(Qt::UserRole).toString());
+            if (index < 0)
+                return;
+            QVariantList weights = playlist.value(QStringLiteral("weights")).toList();
+            while (weights.size() < paths.size())
+                weights.append(1);
+            if (weights.at(index).toInt() == m_animationWeight->value())
+                return;
+            weights[index] = m_animationWeight->value();
+            playlist[QStringLiteral("weights")] = weights;
+            applyCharacterOrDefaultPatch({{key, playlist}});
+        });
         connect(m_charAnimList, &QListWidget::itemChanged, this, [this](QListWidgetItem *item) {
-            const QString catKey = QStringList{QStringLiteral("idlePlaylist"), QStringLiteral("walkPlaylist"), QStringLiteral("sitPlaylist"), QStringLiteral("layPlaylist")}.value(m_charAnimCategoryCombo->currentIndex());
-            const QVariantMap source = m_editingDefaults ? m_bridge->defaults()
-                : currentCharacter().value(QStringLiteral("settings")).toMap();
-            QVariantMap playlist = source.value(catKey).toMap();
+            const QString key = animationPlaylistKey();
+            const auto settings = m_editingDefaults ? m_bridge->defaults() : currentCharacter().value(QStringLiteral("settings")).toMap();
+            QVariantMap playlist = settings.value(key).toMap();
             QStringList clips = playlist.value(QStringLiteral("clips")).toStringList();
             QVariantList weights = playlist.value(QStringLiteral("weights")).toList();
             QStringList names = playlist.value(QStringLiteral("names")).toStringList();
             const QString path = item->data(Qt::UserRole).toString();
             const int oldIndex = clips.indexOf(path);
-            if (item->checkState() == Qt::Checked && oldIndex < 0) {
-                clips.append(path); weights.append(1); names.append(QString());
-            } else if (item->checkState() != Qt::Checked && oldIndex >= 0) {
-                if ((catKey == QStringLiteral("idlePlaylist") || catKey == QStringLiteral("walkPlaylist")) && clips.size() == 1) {
-                    const QSignalBlocker blocker(m_charAnimList);
-                    item->setCheckState(Qt::Checked);
-                    return;
-                }
+            const bool checked = item->checkState() == Qt::Checked;
+            if (checked == (oldIndex >= 0))
+                return;
+            if (!checked && clips.size() == 1 && (key == QStringLiteral("idlePlaylist") || key == QStringLiteral("walkPlaylist"))) {
+                const QSignalBlocker blocker(m_charAnimList);
+                item->setCheckState(Qt::Checked);
+                showFeedback(QStringLiteral("This playlist needs at least one animation."));
+                return;
+            }
+            while (weights.size() < clips.size()) weights.append(1);
+            while (names.size() < clips.size()) names.append(QString());
+            if (checked) {
+                clips.append(path);
+                weights.append(1);
+                names.append(QString());
+            } else {
                 clips.removeAt(oldIndex);
-                if (oldIndex < weights.size()) weights.removeAt(oldIndex);
-                if (oldIndex < names.size()) names.removeAt(oldIndex);
-            } else return;
+                weights.removeAt(oldIndex);
+                names.removeAt(oldIndex);
+            }
             playlist[QStringLiteral("clips")] = clips;
             playlist[QStringLiteral("weights")] = weights;
             playlist[QStringLiteral("names")] = names;
-            applyCharacterOrDefaultPatch({{catKey, playlist}});
+            // The snapshot can rebuild the list. Let the checkbox delegate finish first.
+            const bool defaults = m_editingDefaults;
+            const QString id = m_selectedCharacterId;
+            QMetaObject::invokeMethod(this, [this, key, playlist, defaults, id] {
+                if (defaults)
+                    m_bridge->updateDefaults({{key, playlist}});
+                else if (!id.isEmpty())
+                    m_bridge->updateCharacterSettings(id, {{key, playlist}});
+            }, Qt::QueuedConnection);
         });
         connect(m_charAnimList, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
-            const QString catKey = QStringList{QStringLiteral("idlePlaylist"), QStringLiteral("walkPlaylist"), QStringLiteral("sitPlaylist"), QStringLiteral("layPlaylist")}.value(m_charAnimCategoryCombo->currentIndex());
+            const QString catKey = animationPlaylistKey();
             const QVariantMap source = m_editingDefaults ? m_bridge->defaults()
                 : currentCharacter().value(QStringLiteral("settings")).toMap();
             QVariantMap playlist = source.value(catKey).toMap();
@@ -1283,18 +1415,16 @@ QWidget *MainWindow::buildCharacterDetailPage()
             if (row < 0) return;
             while (names.size() < playlist.value(QStringLiteral("clips")).toStringList().size()) names.append(QString());
             const QString name = QInputDialog::getText(this, QStringLiteral("Animation name"),
-                QStringLiteral("Display name:"), QLineEdit::Normal, item->text());
+                QStringLiteral("Display name:"), QLineEdit::Normal, item->data(Qt::UserRole + 1).toString());
             if (name.trimmed().isEmpty()) return;
             names[row] = name.trimmed();
             playlist[QStringLiteral("names")] = names;
-            if (auto *rowWidget = m_charAnimList->itemWidget(item))
-                if (auto *nameLabel = rowWidget->findChild<QLabel *>()) nameLabel->setText(name.trimmed());
             applyCharacterOrDefaultPatch({{catKey, playlist}});
         });
         auto *animActionsRow = new QHBoxLayout();
-        auto *addAnimBtn = new QPushButton(LucideIcon::icon(QStringLiteral("plus"), palette(), 16),
+        auto *addAnimBtn = new QPushButton(DesktopIcon::icon(QStringLiteral("list-add")),
                                            QStringLiteral("Add Animation…"), w);
-        addAnimBtn->setIconSize(QSize(16, 16));
+        DesktopIcon::setButtonSize(addAnimBtn, QSize(16, 16));
         connect(addAnimBtn, &QPushButton::clicked, this, [this] {
             const QString filter = buildCombinedFilter(
                 QStringLiteral("Supported Motions"), m_bridge->motionProviders(), QStringLiteral("*.vrma *.dcmotion *.vmd *.anim"));
@@ -1303,7 +1433,7 @@ QWidget *MainWindow::buildCharacterDetailPage()
             if (files.isEmpty())
                 return;
 
-            const QString catKey = QStringList{QStringLiteral("idlePlaylist"), QStringLiteral("walkPlaylist"), QStringLiteral("sitPlaylist"), QStringLiteral("layPlaylist")}.value(m_charAnimCategoryCombo->currentIndex());
+            const QString catKey = animationPlaylistKey();
             const QVariantMap source = m_editingDefaults
                 ? m_bridge->defaults()
                 : currentCharacter().value(QStringLiteral("settings")).toMap();
@@ -1335,6 +1465,7 @@ QWidget *MainWindow::buildCharacterDetailPage()
 
         v->addWidget(m_animationSearch);
         v->addWidget(m_charAnimCategoryCombo, 1);
+        v->addLayout(weightControls);
         v->addLayout(animActionsRow);
 
         addNavigationPage(new QTreeWidgetItem(m_charNavigation, {QStringLiteral("Animations")}), w);
@@ -1350,6 +1481,22 @@ QWidget *MainWindow::buildCharacterDetailPage()
         v->setSpacing(8);
 
         auto *rigOptions = new QHBoxLayout();
+        auto *policyLabel = new QLabel(QStringLiteral("Assignment policy:"), w);
+        auto *policyCombo = new QComboBox(w);
+        policyCombo->setObjectName(QStringLiteral("boneAssignmentPolicyCombo"));
+        policyCombo->addItem(QStringLiteral("Auto"), QStringLiteral("auto"));
+        policyCombo->addItem(QStringLiteral("Control bones"), QStringLiteral("control"));
+        policyCombo->addItem(QStringLiteral("Deform bones"), QStringLiteral("deform"));
+        policyCombo->addItem(QStringLiteral("Custom rules"), QStringLiteral("custom"));
+        policyCombo->setToolTip(QStringLiteral(
+            "Controls which bones receive canonical humanoid mapping. "
+            "Native skeletal constraints (e.g. PMX append/grant links) always remain active."));
+        connect(policyCombo, &QComboBox::activated, this, [this, policyCombo] {
+            if (!m_updatingUi)
+                applyCharacterOrDefaultPatch({{QStringLiteral("boneAssignmentPolicy"), policyCombo->currentData().toString()}});
+        });
+        rigOptions->addWidget(policyLabel);
+        rigOptions->addWidget(policyCombo);
         rigOptions->addStretch(1);
         m_rigSkeletonCheck = new QCheckBox(QStringLiteral("Skeleton"), w);
         m_rigNamesCheck = new QCheckBox(QStringLiteral("Bone labels"), w);
@@ -1378,12 +1525,18 @@ QWidget *MainWindow::buildCharacterDetailPage()
         treeTools->addWidget(m_rigViewCombo);
         v->addLayout(treeTools);
 
-        m_rigTree = new QTreeWidget(w);
+        m_rigTree = new DisclosureTree<QTreeWidget>(w);
         m_rigTree->setObjectName(QStringLiteral("rigBoneTree"));
-        m_rigTree->setColumnCount(2);
-        m_rigTree->setHeaderLabels({QStringLiteral("Model bones"), QStringLiteral("Mapping")});
+        m_rigTree->setColumnCount(3);
+        m_rigTree->setHeaderLabels({QStringLiteral("Model bones"), QStringLiteral("Mapping"), QStringLiteral("Group")});
+        m_rigTree->header()->setStretchLastSection(false);
+        m_rigTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+        m_rigTree->header()->setSectionResizeMode(1, QHeaderView::Interactive);
+        m_rigTree->header()->setSectionResizeMode(2, QHeaderView::Interactive);
+        m_rigTree->setColumnWidth(1, 160);
+        m_rigTree->setColumnWidth(2, 120);
         m_rigTree->setSelectionMode(QAbstractItemView::ExtendedSelection);
-        m_rigTree->setMinimumHeight(180);
+        m_rigTree->setMinimumHeight(220);
         m_rigTree->setContextMenuPolicy(Qt::CustomContextMenu);
         auto editMapping = [this](QTreeWidgetItem *item) {
             if (m_editingDefaults || m_selectedCharacterId.isEmpty() || !item)
@@ -1453,9 +1606,91 @@ QWidget *MainWindow::buildCharacterDetailPage()
             QAction *assign = menu.addAction(QStringLiteral("Assign mapping…"));
             QAction *unmapped = menu.addAction(QStringLiteral("Mark unmapped"));
             QAction *automatic = menu.addAction(QStringLiteral("Restore automatic mapping"));
+
+            menu.addSeparator();
+            QMenu *groupMenu = menu.addMenu(QStringLiteral("Assign group"));
+            QAction *unassignGroup = groupMenu->addAction(QStringLiteral("Unassigned"));
+            unassignGroup->setData(QString());
+            QAction *restoreMotion = groupMenu->addAction(QStringLiteral("Restore automatic motion"));
+            groupMenu->addSeparator();
+            QVariantMap rigNow = currentCharacter().value(QStringLiteral("settings")).toMap().value(QStringLiteral("rig")).toMap();
+            const QVariantMap orgNow = boneOrganization(rigNow);
+            const QVariantList orgGroups = orgNow.value(QStringLiteral("groups")).toList();
+            for (const QVariant &gv : orgGroups) {
+                const QVariantMap gm = gv.toMap();
+                const QString gid = gm.value(QStringLiteral("id")).toString();
+                if (gid.isEmpty() || gid == QStringLiteral("default"))
+                    continue;
+                QAction *act = groupMenu->addAction(gm.value(QStringLiteral("name")).toString());
+                act->setData(gid);
+            }
+
             QAction *chosen = menu.exec(m_rigTree->viewport()->mapToGlobal(position));
+            if (!chosen)
+                return;
             if (chosen == assign) {
                 editMapping(item);
+                return;
+            }
+            if (chosen->parent() == groupMenu) {
+                const QString targetGroupId = chosen->data().toString();
+                QStringList targetNodes = m_rigSelectionIds;
+                if (!targetNodes.contains(nodeId))
+                    targetNodes = QStringList{nodeId};
+
+                QVariantMap rig = currentCharacter().value(QStringLiteral("settings")).toMap().value(QStringLiteral("rig")).toMap();
+                QVariantMap grouping = boneOrganization(rig);
+                QVariantList groups = grouping.value(QStringLiteral("groups")).toList();
+                QVariantMap owners = rig.value(QStringLiteral("motionOwners")).toMap();
+                QVariantMap filter = collisionFilter(rig);
+                QVariantList collisionGroups = filter.value(QStringLiteral("groups")).toList();
+
+                for (QVariant &value : groups) {
+                    QVariantMap group = value.toMap();
+                    const QString gid = group.value(QStringLiteral("id")).toString();
+                    QStringList nodes = effectiveGroupNodes(group, m_bridge->rigTree());
+                    for (const QString &n : targetNodes)
+                        nodes.removeAll(n);
+                    if (!targetGroupId.isEmpty() && gid == targetGroupId) {
+                        for (const QString &n : targetNodes) {
+                            if (!nodes.contains(n))
+                                nodes.append(n);
+                        }
+                    }
+                    group[QStringLiteral("nodeIds")] = nodes;
+                    group[QStringLiteral("autoHumanoid")] = false;
+                    value = group;
+                }
+                for (QVariant &fv : collisionGroups) {
+                    QVariantMap fg = fv.toMap();
+                    const QString gid = fg.value(QStringLiteral("id")).toString();
+                    QStringList nodes = effectiveGroupNodes(fg, m_bridge->rigTree());
+                    for (const QString &n : targetNodes)
+                        nodes.removeAll(n);
+                    if (!targetGroupId.isEmpty() && gid == targetGroupId) {
+                        for (const QString &n : targetNodes) {
+                            if (!nodes.contains(n))
+                                nodes.append(n);
+                        }
+                    }
+                    fg[QStringLiteral("nodeIds")] = nodes;
+                    fg[QStringLiteral("autoHumanoid")] = false;
+                    fv = fg;
+                }
+                for (const QString &n : targetNodes) {
+                    if (chosen == restoreMotion)
+                        owners.remove(n);
+                    else if (targetGroupId.isEmpty())
+                        owners[n] = QStringLiteral("default");
+                    else
+                        owners[n] = targetGroupId;
+                }
+                grouping[QStringLiteral("groups")] = groups;
+                rig[QStringLiteral("motionOwners")] = owners;
+                storeCollisionFilter(rig, filter);
+                storeBoneOrganization(rig, grouping);
+                saveRigSettings(rig);
+                m_renderedRigTree.clear();
                 return;
             }
             QVariantMap rig = currentCharacter().value(QStringLiteral("settings")).toMap().value(QStringLiteral("rig")).toMap();
@@ -1477,7 +1712,8 @@ QWidget *MainWindow::buildCharacterDetailPage()
                 for (int i = 0; i < item->childCount(); ++i)
                     childMatch = filter(item->child(i)) || childMatch;
                 const bool selfMatch = item->text(0).contains(query, Qt::CaseInsensitive)
-                    || item->text(1).contains(query, Qt::CaseInsensitive);
+                    || item->text(1).contains(query, Qt::CaseInsensitive)
+                    || item->text(2).contains(query, Qt::CaseInsensitive);
                 item->setHidden(!query.isEmpty() && !selfMatch && !childMatch);
                 return selfMatch || childMatch;
             };
@@ -1506,15 +1742,15 @@ QWidget *MainWindow::buildCharacterDetailPage()
         v->addWidget(m_rigTree, 1);
 
         m_rigStatusLabel = new QLabel(w);
+        m_rigStatusLabel->setObjectName(QStringLiteral("rigMappingHealthLabel"));
         m_rigStatusLabel->setWordWrap(true);
         m_rigStatusLabel->hide();
         v->addWidget(m_rigStatusLabel);
 
-        auto *boneGroupsPage = new QWidget(m_charContentStack);
-        auto *boneGroupsLayout = new QVBoxLayout(boneGroupsPage);
-        boneGroupsLayout->setContentsMargins(12, 12, 12, 12);
-        auto *groupsBox = new QGroupBox(boneGroupsPage);
+        auto *groupsBox = new QGroupBox(QStringLiteral("Bone group"), w);
         auto *groupsLayout = new QVBoxLayout(groupsBox);
+        groupsLayout->setContentsMargins(8, 6, 8, 6);
+        groupsLayout->setSpacing(6);
         auto *groupRow = new QHBoxLayout();
         m_boneGroupCombo = new QComboBox(groupsBox);
         m_boneGroupCombo->setObjectName(QStringLiteral("boneGroupSelector"));
@@ -1523,11 +1759,23 @@ QWidget *MainWindow::buildCharacterDetailPage()
         auto *renameGroup = new QPushButton(QStringLiteral("Rename"), groupsBox);
         renameGroup->setObjectName(QStringLiteral("renameBoneGroup"));
         auto *deleteGroup = new QPushButton(QStringLiteral("Delete"), groupsBox);
+        deleteGroup->setProperty("dcButtonRole", QStringLiteral("destructive"));
         deleteGroup->setObjectName(QStringLiteral("deleteBoneGroup"));
         groupRow->addWidget(m_boneGroupCombo, 1);
         groupRow->addWidget(newGroup);
         groupRow->addWidget(renameGroup);
         groupRow->addWidget(deleteGroup);
+        auto *groupHelpBtn = new QToolButton(groupsBox);
+        groupHelpBtn->setObjectName(QStringLiteral("boneGroupHelpButton"));
+        groupHelpBtn->setIcon(DesktopIcon::icon(QStringLiteral("help-contextual")));
+        groupHelpBtn->setAccessibleName(QStringLiteral("Bone group help"));
+        groupHelpBtn->setAutoRaise(true);
+        connect(groupHelpBtn, &QToolButton::clicked, groupHelpBtn, [groupHelpBtn] {
+            const QString tip = groupHelpBtn->toolTip();
+            if (!tip.isEmpty())
+                QWhatsThis::showText(groupHelpBtn->mapToGlobal(groupHelpBtn->rect().bottomLeft()), tip, groupHelpBtn);
+        });
+        groupRow->addWidget(groupHelpBtn);
         groupsLayout->addLayout(groupRow);
         auto *membershipRow = new QHBoxLayout();
         auto *addMembers = new QPushButton(QStringLiteral("Assign selected"), groupsBox);
@@ -1538,10 +1786,10 @@ QWidget *MainWindow::buildCharacterDetailPage()
         membershipRow->addWidget(removeMembers);
         groupsLayout->addLayout(membershipRow);
         m_boneGroupInfo = new QLabel(groupsBox);
+        m_boneGroupInfo->setObjectName(QStringLiteral("boneGroupSummary"));
         m_boneGroupInfo->setWordWrap(true);
         groupsLayout->addWidget(m_boneGroupInfo);
-        boneGroupsLayout->addWidget(groupsBox);
-        boneGroupsLayout->addStretch(1);
+        v->addWidget(groupsBox);
         auto *resetRigBtn = new QPushButton(QStringLiteral("Reset Rig"), w);
         resetRigBtn->setObjectName(QStringLiteral("resetCharacterRig"));
         resetRigBtn->setToolTip(QStringLiteral("Restore automatic mappings and clear custom bone organization"));
@@ -1740,7 +1988,7 @@ QWidget *MainWindow::buildCharacterDetailPage()
                         owners[node] = id;
                         if (!collisionNodes.contains(node)) collisionNodes.append(node);
                     } else {
-                        if (owners.value(node).toString() == id) owners.remove(node);
+                        if (owners.value(node).toString() == id) owners[node] = QStringLiteral("default");
                         collisionNodes.removeAll(node);
                     }
                 }
@@ -1761,18 +2009,73 @@ QWidget *MainWindow::buildCharacterDetailPage()
             storeCollisionFilter(rig, filter);
             storeBoneOrganization(rig, grouping);
             saveRigSettings(rig);
+            m_renderedRigTree.clear();
         };
         connect(addMembers, &QPushButton::clicked, this, [changeMembership] { changeMembership(true); });
         connect(removeMembers, &QPushButton::clicked, this, [changeMembership] { changeMembership(false); });
 
         scroll->setWidget(w);
         m_rigNavigationItem = new QTreeWidgetItem(m_charNavigation, {QStringLiteral("Rig")});
-        m_rigNavigationItem->setFlags(m_rigNavigationItem->flags() & ~Qt::ItemIsSelectable);
         m_rigNavigationItem->setExpanded(true);
-        auto *mappingNavigationItem = new QTreeWidgetItem(m_rigNavigationItem, {QStringLiteral("Mapping")});
-        auto *groupsNavigationItem = new QTreeWidgetItem(m_rigNavigationItem, {QStringLiteral("Bone Groups")});
-        addNavigationPage(mappingNavigationItem, scroll);
-        addNavigationPage(groupsNavigationItem, boneGroupsPage);
+        m_rigBonesNavigationItem = new QTreeWidgetItem(m_rigNavigationItem, {QStringLiteral("Bones")});
+        addNavigationPage(m_rigBonesNavigationItem, scroll);
+
+        m_rigRulesPage = new RigRulesPage(m_charContentStack);
+        m_rigRulesNavigationItem = new QTreeWidgetItem(m_rigNavigationItem, {QStringLiteral("Rules")});
+        addNavigationPage(m_rigRulesNavigationItem, m_rigRulesPage);
+        addNavigationPage(m_rigNavigationItem, m_rigRulesPage);
+
+        connect(m_rigRulesPage, &RigRulesPage::policyChanged, this, [this](const QString &policy) {
+            if (!m_updatingUi)
+                applyCharacterOrDefaultPatch({{QStringLiteral("boneAssignmentPolicy"), policy}});
+        });
+        connect(m_rigRulesPage, &RigRulesPage::rulesChanged, this, [this](const QVariantList &rules) {
+            if (!m_updatingUi)
+                applyCharacterOrDefaultPatch({{QStringLiteral("boneAssignmentRules"), rules}});
+        });
+        connect(m_rigRulesPage, &RigRulesPage::inheritDefaultToggled, this, [this](bool useDefault) {
+            if (m_updatingUi || m_editingDefaults || m_selectedCharacterId.isEmpty())
+                return;
+            if (useDefault) {
+                applyCharacterOrDefaultPatch({
+                    {QStringLiteral("boneAssignmentPolicy"), QVariant()},
+                    {QStringLiteral("boneAssignmentRules"), QVariant()},
+                });
+            } else {
+                const QVariantMap defaults = m_bridge->defaults();
+                applyCharacterOrDefaultPatch({
+                    {QStringLiteral("boneAssignmentPolicy"), defaults.value(QStringLiteral("boneAssignmentPolicy"), QStringLiteral("auto"))},
+                    {QStringLiteral("boneAssignmentRules"), defaults.value(QStringLiteral("boneAssignmentRules")).toList()},
+                });
+            }
+        });
+        connect(m_rigRulesPage, &RigRulesPage::resetRulesRequested, this, [this] {
+            if (m_updatingUi)
+                return;
+            if (m_editingDefaults) {
+                applyCharacterOrDefaultPatch({
+                    {QStringLiteral("boneAssignmentPolicy"), QStringLiteral("auto")},
+                    {QStringLiteral("boneAssignmentRules"), QVariantList{}},
+                });
+            } else if (!m_selectedCharacterId.isEmpty()) {
+                applyCharacterOrDefaultPatch({
+                    {QStringLiteral("boneAssignmentPolicy"), QVariant()},
+                    {QStringLiteral("boneAssignmentRules"), QVariant()},
+                });
+            }
+        });
+        connect(m_rigRulesPage, &RigRulesPage::matchedNodeIdsSelected, this, [this](const QStringList &nodeIds) {
+            if (m_updatingUi || m_editingDefaults || m_selectedCharacterId.isEmpty())
+                return;
+            if (m_charNavigation->currentItem() != m_rigRulesNavigationItem)
+                return;
+            if (m_rigSelectionIds == nodeIds)
+                return;
+            QVariantMap rig = currentCharacter().value(QStringLiteral("settings")).toMap().value(QStringLiteral("rig")).toMap();
+            rig[QStringLiteral("selectedNodes")] = nodeIds;
+            m_rigSelectionIds = nodeIds;
+            saveRigSettings(rig);
+        });
     }
 
     // 4. Physics settings and collision relationships for Rig bone groups.
@@ -1783,10 +2086,6 @@ QWidget *MainWindow::buildCharacterDetailPage()
         v->setContentsMargins(12, 12, 12, 12);
         v->setSpacing(8);
         auto *form = new QFormLayout();
-        auto *physicsMode = new QComboBox(w);
-        physicsMode->addItem(QStringLiteral("Basic"), QStringLiteral("basic"));
-        physicsMode->addItem(QStringLiteral("Advanced"), QStringLiteral("advanced"));
-        physicsMode->setObjectName(QStringLiteral("physicsConfigurationMode"));
         m_charGravitySpin = new QDoubleSpinBox(w);
         m_charGravitySpin->setRange(0.0, 3.0);
         m_charGravitySpin->setSingleStep(0.1);
@@ -1794,7 +2093,9 @@ QWidget *MainWindow::buildCharacterDetailPage()
         connect(m_charGravitySpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double val) {
             if (!m_updatingUi) applyCharacterOrDefaultPatch({{QStringLiteral("dragGravity"), val}});
         });
-        form->addRow(QStringLiteral("Drag gravity:"), m_charGravitySpin);
+        m_charGravitySpin->setSpecialValueText(QStringLiteral("Off"));
+        m_charGravitySpin->setToolTip(QStringLiteral("Gravity after releasing the character over the desktop."));
+        form->addRow(QStringLiteral("Release gravity:"), m_charGravitySpin);
         m_charFootIkCheck = new QCheckBox(QStringLiteral("Foot IK (humanoid legs)"), w);
         connect(m_charFootIkCheck, &QCheckBox::toggled, this, [this](bool val) {
             if (!m_updatingUi)
@@ -1806,9 +2107,6 @@ QWidget *MainWindow::buildCharacterDetailPage()
         m_modelPhysicsControls = new QWidget(w);
         auto *modelPhysicsLayout = new QVBoxLayout(m_modelPhysicsControls);
         modelPhysicsLayout->setContentsMargins(0, 0, 0, 0);
-        auto *modeForm = new QFormLayout();
-        modeForm->addRow(QStringLiteral("Configuration:"), physicsMode);
-        modelPhysicsLayout->addLayout(modeForm);
         auto *motionGroup = new QGroupBox(QStringLiteral("Group motion"), m_modelPhysicsControls);
         auto *motionLayout = new QVBoxLayout(motionGroup);
         m_springGroupsList = new QListWidget(motionGroup);
@@ -1892,9 +2190,9 @@ QWidget *MainWindow::buildCharacterDetailPage()
         auto *collisionsPage = new QWidget(m_charContentStack);
         auto *collisionsLayout = new QVBoxLayout(collisionsPage);
         collisionsLayout->setContentsMargins(12, 12, 12, 12);
-        auto *collisionBox = new QGroupBox(collisionsPage);
+        auto *collisionBox = new QGroupBox(QStringLiteral("Bone group collisions"), collisionsPage);
         auto *collisionLayout = new QVBoxLayout(collisionBox);
-        auto *collisionHelp = new QLabel(QStringLiteral("Advanced collision relationships are preserved independently of bone organization. Shapes approximate the body and clothing."), collisionBox);
+        auto *collisionHelp = new QLabel(QStringLiteral("Choose which bone groups can collide. Each cell links the groups in its row and column."), collisionBox);
         collisionHelp->setWordWrap(true);
         collisionLayout->addWidget(collisionHelp);
         m_collisionMatrix = new QTableWidget(collisionBox);
@@ -1902,13 +2200,13 @@ QWidget *MainWindow::buildCharacterDetailPage()
         m_collisionMatrix->setMinimumHeight(180);
         m_collisionMatrix->setSelectionMode(QAbstractItemView::NoSelection);
         m_collisionMatrix->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        m_collisionMatrix->setFocusPolicy(Qt::NoFocus);
+        m_collisionMatrix->setCursor(Qt::PointingHandCursor);
+        m_collisionMatrix->setShowGrid(false);
+        m_collisionMatrix->setAlternatingRowColors(true);
         collisionLayout->addWidget(m_collisionMatrix);
         collisionsLayout->addWidget(collisionBox);
         collisionsLayout->addStretch(1);
-        collisionBox->setVisible(false);
-        connect(physicsMode, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [physicsMode, collisionBox](int) {
-            collisionBox->setVisible(physicsMode->currentData().toString() == QStringLiteral("advanced"));
-        });
         connect(m_collisionMatrix, &QTableWidget::cellChanged, this, [this](int row, int column) {
             if (m_updatingUi || m_editingDefaults) return;
             auto *rowHeader = m_collisionMatrix->verticalHeaderItem(row);
@@ -1931,6 +2229,14 @@ QWidget *MainWindow::buildCharacterDetailPage()
             grouping[QStringLiteral("collisions")] = pairs;
             storeCollisionFilter(rig, grouping);
             saveRigSettings(rig);
+        });
+        connect(m_collisionMatrix, &QTableWidget::cellClicked, this, [this](int row, int column) {
+            if (m_updatingUi || m_editingDefaults)
+                return;
+            auto *cell = m_collisionMatrix->item(row, column);
+            if (!cell)
+                return;
+            cell->setCheckState(cell->checkState() == Qt::Checked ? Qt::Unchecked : Qt::Checked);
         });
         auto *resetPhysicsBtn = new QPushButton(QStringLiteral("Reset Physics"), w);
         resetPhysicsBtn->setObjectName(QStringLiteral("resetCharacterPhysics"));
@@ -2009,6 +2315,7 @@ QWidget *MainWindow::buildCharacterDetailPage()
         auto *renameRow = new QHBoxLayout();
         m_charRenameEdit = new QLineEdit(w);
         auto *saveNameBtn = new QPushButton(QStringLiteral("Save"), w);
+        saveNameBtn->setProperty("dcButtonRole", QStringLiteral("primary"));
         connect(saveNameBtn, &QPushButton::clicked, this, [this] {
             if (!m_selectedCharacterId.isEmpty())
                 m_bridge->renameCharacter(m_selectedCharacterId, m_charRenameEdit->text());
@@ -2017,7 +2324,9 @@ QWidget *MainWindow::buildCharacterDetailPage()
         renameRow->addWidget(saveNameBtn);
 
         auto *modelRow = new QHBoxLayout();
-        m_charModelPathLabel = new ElidedLabel(QString(), Qt::ElideMiddle, w);
+        m_charModelPathLabel = new QLabel(w);
+        m_charModelPathLabel->setWordWrap(true);
+        m_charModelPathLabel->setTextFormat(Qt::PlainText);
         m_charChangeModelBtn = new QPushButton(QStringLiteral("Browse…"), w);
         connect(m_charChangeModelBtn, &QPushButton::clicked, this, [this] {
             const QVariantMap c = currentCharacter();
@@ -2035,24 +2344,22 @@ QWidget *MainWindow::buildCharacterDetailPage()
         modelRow->addWidget(m_charChangeModelBtn);
 
         auto *actionsRow = new QHBoxLayout();
-        auto *resetBtn = new QPushButton(LucideIcon::icon(QStringLiteral("person-ellipse"), palette(), 16),
-                                         QStringLiteral("Reset Position"), w);
-        resetBtn->setIconSize(QSize(16, 16));
-        connect(resetBtn, &QPushButton::clicked, this, [this] {
+        m_detailResetButton = new QPushButton(DesktopIcon::icon(QStringLiteral("edit-undo")),
+                                              QStringLiteral("Reset position"), w);
+        DesktopIcon::setButtonSize(m_detailResetButton, QSize(16, 16));
+        connect(m_detailResetButton, &QPushButton::clicked, this, [this] {
             if (!m_selectedCharacterId.isEmpty())
                 m_bridge->resetCharacterPosition(m_selectedCharacterId);
         });
 
-        auto *removeBtn = new QPushButton(LucideIcon::icon(QStringLiteral("trash-2"), palette(), 16),
-                                          QStringLiteral("Remove Character"), w);
-        removeBtn->setIconSize(QSize(16, 16));
+        auto *removeBtn = new QPushButton(DesktopIcon::icon(QStringLiteral("edit-delete")),
+                                        QStringLiteral("Delete character"), w);
+        DesktopIcon::setButtonSize(removeBtn, QSize(16, 16));
         connect(removeBtn, &QPushButton::clicked, this, [this] {
-            if (!m_selectedCharacterId.isEmpty()) {
-                m_bridge->removeCharacter(m_selectedCharacterId);
-                navigateTo(Page_Characters);
-            }
+            if (!m_selectedCharacterId.isEmpty())
+                confirmDeleteCharacter(m_selectedCharacterId, currentCharacter().value(QStringLiteral("name")).toString());
         });
-        actionsRow->addWidget(resetBtn);
+        actionsRow->addWidget(m_detailResetButton);
         actionsRow->addWidget(removeBtn);
 
         auto *syncBox = new QGroupBox(QStringLiteral("Synchronization"), w);
@@ -2061,11 +2368,11 @@ QWidget *MainWindow::buildCharacterDetailPage()
         m_characterSyncStatus->setObjectName(QStringLiteral("characterDetailSyncStatus"));
         m_characterSyncStatus->setWordWrap(true);
         syncLayout->addWidget(m_characterSyncStatus);
-        auto *syncBtn = new QPushButton(LucideIcon::icon(QStringLiteral("rotate-ccw"), palette(), 16),
+        auto *syncBtn = new QPushButton(DesktopIcon::icon(QStringLiteral("edit-undo")),
                                         QStringLiteral("Sync to Defaults"), syncBox);
         m_characterSyncButton = syncBtn;
         syncBtn->setObjectName(QStringLiteral("syncCharacterToDefaults"));
-        syncBtn->setIconSize(QSize(16, 16));
+        DesktopIcon::setButtonSize(syncBtn, QSize(16, 16));
         syncBtn->setToolTip(QStringLiteral("Discard independent shared settings and synchronize with Default Character"));
         connect(syncBtn, &QPushButton::clicked, this, [this] {
             if (!m_selectedCharacterId.isEmpty())
@@ -2093,17 +2400,17 @@ QWidget *MainWindow::buildCharacterDetailPage()
             m_charNavigation->setCurrentItem(m_debugNavigationItem->child(0));
             return;
         }
-        if (current == m_rigNavigationItem) {
-            m_charNavigation->setCurrentItem(m_rigNavigationItem->child(0));
-            return;
-        }
         if (current->text(0) == QStringLiteral("Physics") && current->childCount() > 0) {
             m_charNavigation->setCurrentItem(current->child(0));
             return;
         }
+        if (current == m_rigNavigationItem && !m_editingDefaults && m_rigBonesNavigationItem && !m_rigBonesNavigationItem->isHidden()) {
+            m_charNavigation->setCurrentItem(m_rigBonesNavigationItem);
+            return;
+        }
         if (!current->data(0, Qt::UserRole).isValid()) return;
         m_charContentStack->setCurrentIndex(current->data(0, Qt::UserRole).toInt());
-        if (current->parent() != m_rigNavigationItem)
+        if (current != m_rigNavigationItem && current->parent() != m_rigNavigationItem)
             clearRigSelection();
     });
     m_charNavigation->setCurrentItem(m_generalNavigationItem);
@@ -2116,7 +2423,7 @@ static QIcon colorSwatchIcon(const QColor &color)
     QPixmap pm(14, 14);
     pm.fill(color.isValid() ? color : Qt::white);
     QPainter p(&pm);
-    p.setPen(QColor(80, 80, 80));
+    p.setPen(QApplication::palette().color(QPalette::Mid));
     p.drawRect(0, 0, 13, 13);
     return QIcon(pm);
 }
@@ -2126,7 +2433,7 @@ QWidget *MainWindow::buildLightingSettingsPage()
     auto *scroll = makeVerticalScroll(m_stack);
     auto *content = new QWidget(scroll);
     auto *layout = new QVBoxLayout(content);
-    layout->setContentsMargins(16, 16, 16, 16);
+    layout->setContentsMargins(28, 16, 28, 20);
     layout->setSpacing(14);
 
     // Key Light (Sun)
@@ -2145,7 +2452,7 @@ QWidget *MainWindow::buildLightingSettingsPage()
     });
 
     m_sunColorBtn = new QPushButton(QStringLiteral("Sun Color…"), sunGroup);
-    m_sunColorBtn->setIconSize(QSize(14, 14));
+    DesktopIcon::setButtonSize(m_sunColorBtn, QSize(14, 14));
     connect(m_sunColorBtn, &QPushButton::clicked, this, [this] {
         QVariantMap ls = currentLightingSettings();
         const QVariantList c = ls.value(QStringLiteral("sunColor")).toList();
@@ -2258,9 +2565,9 @@ QWidget *MainWindow::buildLightingSettingsPage()
     auto *plHeader = new QHBoxLayout();
     auto *addWarmBtn = new QPushButton(QStringLiteral("+ Warm Key"), pointsGroup);
     auto *addRimBtn = new QPushButton(QStringLiteral("+ Cool Rim"), pointsGroup);
-    auto *addPointBtn = new QPushButton(LucideIcon::icon(QStringLiteral("plus"), palette(), 14),
+    auto *addPointBtn = new QPushButton(DesktopIcon::icon(QStringLiteral("list-add")),
                                         QStringLiteral("Add Point"), pointsGroup);
-    addPointBtn->setIconSize(QSize(14, 14));
+    DesktopIcon::setButtonSize(addPointBtn, QSize(14, 14));
     auto addPresetLight = [this](const QString &label, const QVariantList &pos, const QVariantList &color, double intensity) {
         QVariantMap ls = currentLightingSettings();
         QVariantList pts = ls.value(QStringLiteral("pointLights")).toList();
@@ -2303,15 +2610,53 @@ QWidget *MainWindow::buildLightingSettingsPage()
 
 QWidget *MainWindow::buildSettingsPage()
 {
-    auto *scroll = makeVerticalScroll(m_stack);
-    auto *content = new QWidget(scroll);
-    auto *layout = new QVBoxLayout(content);
-    layout->setContentsMargins(16, 16, 16, 16);
-    layout->setSpacing(14);
+    auto *splitter = new QSplitter(Qt::Horizontal, m_stack);
+    splitter->setObjectName(QStringLiteral("settingsSplitter"));
+    splitter->setHandleWidth(9);
+    splitter->setChildrenCollapsible(false);
+    m_settingsNavigation = new SidebarNavigation(splitter);
+    m_settingsNavigation->setObjectName(QStringLiteral("settingsNavigation"));
+    m_settingsNavigation->setAccessibleName(tr("Settings sections"));
+    m_settingsNavigation->setHeaderHidden(true);
+    m_settingsNavigation->setIndentation(16);
+    m_settingsNavigation->setMinimumWidth(164);
+    m_settingsContent = new QStackedWidget(splitter);
+    m_settingsContent->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_settingsContent->setMinimumWidth(320);
+    splitter->addWidget(m_settingsNavigation);
+    splitter->addWidget(m_settingsContent);
+    splitter->setStretchFactor(0, 0);
+    splitter->setStretchFactor(1, 1);
+    splitter->setSizes({180, 450});
+    SplitterPersistence::bind(splitter, QStringLiteral("settingsSplitter"));
 
-    // General
-    auto *genGroup = new QGroupBox(QStringLiteral("General"), content);
-    auto *genForm = new QFormLayout(genGroup);
+    const auto tab = [this](const QString &label, const QString &route) {
+        auto *scroll = makeVerticalScroll(m_settingsContent);
+        scroll->setProperty("dcMaterialScrollPane", true);
+        auto *page = new QWidget(scroll);
+        auto *layout = new QVBoxLayout(page);
+        const QMargins margins(14, 12, 14, 12);
+        layout->setProperty("dcBaseMargins", QVariant::fromValue(margins));
+        const double factor = qApp->property("dcUiScale").toDouble();
+        layout->setContentsMargins(qRound(margins.left() * factor), qRound(margins.top() * factor),
+                                   qRound(margins.right() * factor), qRound(margins.bottom() * factor));
+        scroll->setWidget(page);
+        auto *item = new QTreeWidgetItem(m_settingsNavigation, {label});
+        item->setData(0, Qt::UserRole, m_settingsContent->addWidget(scroll));
+        item->setData(0, Qt::UserRole + 1, route);
+        return layout;
+    };
+    auto *general = tab(tr("General"), QStringLiteral("general"));
+    auto *rendering = tab(tr("Rendering"), QStringLiteral("rendering"));
+    auto *interaction = tab(tr("Interaction"), QStringLiteral("interaction"));
+    auto *genGroup = general->parentWidget();
+    auto *genForm = new QFormLayout();
+    auto *renderForm = new QFormLayout();
+    auto *interactionForm = new QFormLayout();
+    general->addLayout(genForm);
+    rendering->addLayout(renderForm);
+    interaction->addLayout(interactionForm);
+    interaction->addStretch();
 
     m_languageCombo = new QComboBox(genGroup);
     m_languageCombo->addItem(QStringLiteral("System default"), QStringLiteral("system"));
@@ -2321,7 +2666,7 @@ QWidget *MainWindow::buildSettingsPage()
         m_bridge->setLanguage(m_languageCombo->itemData(idx).toString());
     });
 
-    m_dragHitCombo = new QComboBox(genGroup);
+    m_dragHitCombo = new QComboBox(interaction->parentWidget());
     m_dragHitCombo->addItem(QStringLiteral("Character silhouette"), QStringLiteral("silhouette"));
     m_dragHitCombo->addItem(QStringLiteral("Bounding box"), QStringLiteral("bounds"));
     connect(m_dragHitCombo, &QComboBox::activated, this, [this](int idx) {
@@ -2329,7 +2674,7 @@ QWidget *MainWindow::buildSettingsPage()
         m_bridge->setDragHitArea(m_dragHitCombo->itemData(idx).toString());
     });
 
-    m_renderModeCombo = new QComboBox(genGroup);
+    m_renderModeCombo = new QComboBox(rendering->parentWidget());
     m_renderModeCombo->addItem(QStringLiteral("Per-Character (isolated windows)"), QStringLiteral("perCharacter"));
     m_renderModeCombo->addItem(QStringLiteral("Shared World (low memory, no crop)"), QStringLiteral("sharedWorld"));
     m_renderModeCombo->setToolTip(QStringLiteral("Switching render mode reloads all active characters"));
@@ -2338,7 +2683,7 @@ QWidget *MainWindow::buildSettingsPage()
         m_bridge->setRenderMode(m_renderModeCombo->itemData(idx).toString());
     });
 
-    m_renderScaleCombo = new QComboBox(genGroup);
+    m_renderScaleCombo = new QComboBox(rendering->parentWidget());
     m_renderScaleCombo->addItem(QStringLiteral("50%"), 0.5);
     m_renderScaleCombo->addItem(QStringLiteral("75%"), 0.75);
     m_renderScaleCombo->addItem(QStringLiteral("100% (Native)"), 1.0);
@@ -2350,31 +2695,99 @@ QWidget *MainWindow::buildSettingsPage()
         m_bridge->setRenderScale(m_renderScaleCombo->itemData(idx).toDouble());
     });
 
-    genForm->addRow(QStringLiteral("Interface language:"), m_languageCombo);
-    genForm->addRow(QStringLiteral("Drag hit area:"), m_dragHitCombo);
-    genForm->addRow(QStringLiteral("Render mode:"), m_renderModeCombo);
-    genForm->addRow(QStringLiteral("Render scale:"), m_renderScaleCombo);
-    layout->addWidget(genGroup);
+    auto *guiGpuBox = new QGroupBox(tr("GUI graphics"), rendering->parentWidget());
+    auto *guiGpuForm = new QFormLayout(guiGpuBox);
+    guiGpuForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    m_guiGpuCombo = new QComboBox(guiGpuBox);
+    m_guiGpuCombo->setObjectName(QStringLiteral("guiGpuCombo"));
+    m_guiGpuCombo->setToolTip(QStringLiteral("Selects the graphics card used for hardware-accelerated UI components and GPU material rendering."));
+    connect(m_guiGpuCombo, &QComboBox::activated, this, [this](int idx) {
+        if (m_updatingUi || !m_appearance) return;
+        m_appearance->setGuiGpu(m_guiGpuCombo->itemData(idx).toString());
+    });
+    m_guiGpuDeviceLabel = new QLabel(guiGpuBox);
+    m_guiGpuDeviceLabel->setWordWrap(true);
+    m_guiGpuDeviceLabel->setTextFormat(Qt::PlainText);
+    m_guiGpuBackendLabel = new QLabel(guiGpuBox);
+    m_guiGpuBackendLabel->setTextFormat(Qt::PlainText);
+    m_guiGpuDriverLabel = new QLabel(guiGpuBox);
+    m_guiGpuDriverLabel->setTextFormat(Qt::PlainText);
+    m_guiGpuStatusLabel = new QLabel(guiGpuBox);
+    m_guiGpuStatusLabel->setObjectName(QStringLiteral("guiGpuStatusLabel"));
+    m_guiGpuStatusLabel->setWordWrap(true);
+    m_guiGpuStatusLabel->setTextFormat(Qt::PlainText);
+    guiGpuForm->addRow(tr("Graphics card:"), m_guiGpuCombo);
+    guiGpuForm->addRow(tr("Active device:"), m_guiGpuDeviceLabel);
+    guiGpuForm->addRow(tr("Backend:"), m_guiGpuBackendLabel);
+    guiGpuForm->addRow(tr("Driver:"), m_guiGpuDriverLabel);
+    guiGpuForm->addRow(tr("Status:"), m_guiGpuStatusLabel);
 
-    // Pause Rendering for Apps
-    auto *pauseGroup = new QGroupBox(QStringLiteral("Pause Rendering for Apps"), content);
-    auto *pauseLayout = new QVBoxLayout(pauseGroup);
+    auto *modelGpuBox = new QGroupBox(tr("Model graphics"), rendering->parentWidget());
+    auto *modelGpuForm = new QFormLayout(modelGpuBox);
+    modelGpuForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    m_modelGpuCombo = new QComboBox(modelGpuBox);
+    m_modelGpuCombo->setObjectName(QStringLiteral("modelGpuCombo"));
+    m_modelGpuCombo->setToolTip(QStringLiteral("Selects the graphics card used for Shared World and Per-Character 3D model renderers."));
+    connect(m_modelGpuCombo, &QComboBox::activated, this, [this](int idx) {
+        if (m_updatingUi) return;
+        m_bridge->setModelGpu(m_modelGpuCombo->itemData(idx).toString());
+    });
+    m_modelGpuDeviceLabel = new QLabel(modelGpuBox);
+    m_modelGpuDeviceLabel->setWordWrap(true);
+    m_modelGpuDeviceLabel->setTextFormat(Qt::PlainText);
+    m_modelGpuBackendLabel = new QLabel(modelGpuBox);
+    m_modelGpuBackendLabel->setTextFormat(Qt::PlainText);
+    m_modelGpuDriverLabel = new QLabel(modelGpuBox);
+    m_modelGpuDriverLabel->setTextFormat(Qt::PlainText);
+    m_modelGpuStatusLabel = new QLabel(modelGpuBox);
+    m_modelGpuStatusLabel->setObjectName(QStringLiteral("modelGpuStatusLabel"));
+    m_modelGpuStatusLabel->setWordWrap(true);
+    m_modelGpuStatusLabel->setTextFormat(Qt::PlainText);
+    modelGpuForm->addRow(tr("Graphics card:"), m_modelGpuCombo);
+    modelGpuForm->addRow(tr("Active device:"), m_modelGpuDeviceLabel);
+    modelGpuForm->addRow(tr("Backend:"), m_modelGpuBackendLabel);
+    modelGpuForm->addRow(tr("Driver:"), m_modelGpuDriverLabel);
+    modelGpuForm->addRow(tr("Status:"), m_modelGpuStatusLabel);
+
+    m_windowSizingCombo = new QComboBox(genGroup);
+    m_windowSizingCombo->addItem(QStringLiteral("Auto-fit window to page"), QStringLiteral("auto"));
+    m_windowSizingCombo->addItem(QStringLiteral("Manual (keep user size)"), QStringLiteral("manual"));
+    m_windowSizingCombo->setCurrentIndex(m_autoResizeWindow ? 0 : 1);
+    m_windowSizingCombo->setToolTip(QStringLiteral("Choose whether switching pages adjusts the window size to fit page content or keeps the size you set."));
+    connect(m_windowSizingCombo, &QComboBox::activated, this, [this](int idx) {
+        m_autoResizeWindow = (m_windowSizingCombo->itemData(idx).toString() == QStringLiteral("auto"));
+        QSettings prefs;
+        prefs.setValue(QStringLiteral("ui/autoResizeWindow"), m_autoResizeWindow);
+        applyPageMinimumSize(m_stack->currentIndex());
+    });
+
+    genForm->addRow(QStringLiteral("Interface language:"), m_languageCombo);
+    interactionForm->addRow(tr("Drag hit area:"), m_dragHitCombo);
+    renderForm->addRow(tr("Render mode:"), m_renderModeCombo);
+    renderForm->addRow(tr("Render scale:"), m_renderScaleCombo);
+    rendering->addWidget(guiGpuBox);
+    rendering->addWidget(modelGpuBox);
+    genForm->addRow(tr("Window sizing:"), m_windowSizingCombo);
+
+    auto *pauseGroup = rendering->parentWidget();
+    auto *pauseLayout = rendering;
+    pauseLayout->addWidget(new QLabel(tr("Apps that suspend rendering"), pauseGroup));
 
     auto *activeRow = new QHBoxLayout();
     m_activeAppsCombo = new QComboBox(pauseGroup);
     m_activeAppsCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     m_activeAppsCombo->setMinimumContentsLength(18);
 
-    auto *refreshAppsBtn = new QPushButton(LucideIcon::icon(QStringLiteral("rotate-ccw"), palette(), 16),
+    auto *refreshAppsBtn = new QPushButton(DesktopIcon::icon(QStringLiteral("view-refresh")),
                                            QString(), pauseGroup);
-    refreshAppsBtn->setFixedSize(30, 30);
-    refreshAppsBtn->setIconSize(QSize(16, 16));
+    refreshAppsBtn->setAccessibleName(QStringLiteral("Refresh active apps"));
+    DesktopIcon::setButtonSize(refreshAppsBtn, QSize(16, 16));
     refreshAppsBtn->setToolTip(QStringLiteral("Refresh active apps"));
     connect(refreshAppsBtn, &QPushButton::clicked, this, &MainWindow::refreshActiveApps);
 
-    auto *addActiveBtn = new QPushButton(LucideIcon::icon(QStringLiteral("plus"), palette(), 16),
+    auto *addActiveBtn = new QPushButton(DesktopIcon::icon(QStringLiteral("list-add")),
                                          QStringLiteral("Add"), pauseGroup);
-    addActiveBtn->setIconSize(QSize(16, 16));
+    DesktopIcon::setButtonSize(addActiveBtn, QSize(16, 16));
     connect(addActiveBtn, &QPushButton::clicked, this, [this] {
         const QString proc = m_activeAppsCombo->currentData().toString();
         if (!proc.isEmpty())
@@ -2388,9 +2801,9 @@ QWidget *MainWindow::buildSettingsPage()
     auto *addProcRow = new QHBoxLayout();
     m_pauseProcEdit = new QLineEdit(pauseGroup);
     m_pauseProcEdit->setPlaceholderText(QStringLiteral("Or enter process / app ID (e.g. slurp)"));
-    auto *addProcBtn = new QPushButton(LucideIcon::icon(QStringLiteral("plus"), palette(), 16),
+    auto *addProcBtn = new QPushButton(DesktopIcon::icon(QStringLiteral("list-add")),
                                        QStringLiteral("Add"), pauseGroup);
-    addProcBtn->setIconSize(QSize(16, 16));
+    DesktopIcon::setButtonSize(addProcBtn, QSize(16, 16));
     connect(addProcBtn, &QPushButton::clicked, this, [this] {
         m_bridge->addPauseProcess(m_pauseProcEdit->text());
         m_pauseProcEdit->clear();
@@ -2399,22 +2812,52 @@ QWidget *MainWindow::buildSettingsPage()
     addProcRow->addWidget(addProcBtn);
     pauseLayout->addLayout(addProcRow);
 
-    m_pauseListLayout = new QVBoxLayout();
-    pauseLayout->addLayout(m_pauseListLayout);
-    layout->addWidget(pauseGroup);
+    auto *pauseRules = new QHBoxLayout();
+    m_pauseRuleList = new QListWidget(pauseGroup);
+    m_pauseRuleList->setAccessibleName(QStringLiteral("Apps that pause rendering"));
+    m_pauseRuleList->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    const int pauseLine = m_pauseRuleList->fontMetrics().lineSpacing();
+    m_pauseRuleList->setMinimumHeight(pauseLine * 3);
+    m_pauseRuleList->setMaximumHeight(pauseLine * 6);
+    pauseRules->addWidget(m_pauseRuleList, 1);
+    auto *removeRule = new QPushButton(DesktopIcon::icon(QStringLiteral("edit-delete")),
+                                      QStringLiteral("Remove"), pauseGroup);
+    removeRule->setProperty("dcButtonRole", QStringLiteral("destructive"));
+    removeRule->setEnabled(false);
+    connect(m_pauseRuleList, &QListWidget::currentItemChanged, removeRule,
+            [removeRule](const QListWidgetItem *item) { removeRule->setEnabled(item != nullptr); });
+    connect(removeRule, &QPushButton::clicked, this, [this] {
+        if (const auto *item = m_pauseRuleList->currentItem())
+            m_bridge->removePauseProcess(item->text());
+    });
+    pauseRules->addWidget(removeRule, 0, Qt::AlignTop);
+    pauseLayout->addLayout(pauseRules);
+    rendering->addStretch();
 
     refreshActiveApps();
 
     // Built-in Plugins & Additional Plugins Folder
-    auto *pluginsGroup = new QGroupBox(QStringLiteral("Plugins"), content);
+    auto *pluginsGroup = new QWidget(genGroup);
     auto *pluginsOuter = new QVBoxLayout(pluginsGroup);
-    m_pluginsListLayout = new QVBoxLayout();
-    pluginsOuter->addLayout(m_pluginsListLayout);
+    m_pluginsList = new QTreeWidget(pluginsGroup);
+    m_pluginsList->setRootIsDecorated(false);
+    m_pluginsList->setHeaderLabels({QStringLiteral("Plugin"), QStringLiteral("Models"),
+                                    QStringLiteral("Motions"), QStringLiteral("Source")});
+    m_pluginsList->setAccessibleName(QStringLiteral("Built-in plugins"));
+    m_pluginsList->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_pluginsList->header()->setStretchLastSection(true);
+    m_pluginsList->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    const int pluginLine = m_pluginsList->fontMetrics().lineSpacing();
+    m_pluginsList->setMinimumHeight(pluginLine * 4);
+    m_pluginsList->setMaximumHeight(pluginLine * 7);
+    pluginsOuter->setContentsMargins(0, 0, 0, 0);
+    pluginsOuter->addWidget(new QLabel(tr("Plugins"), pluginsGroup));
+    pluginsOuter->addWidget(m_pluginsList);
 
-    auto *openPluginsBtn = new QPushButton(LucideIcon::icon(QStringLiteral("folder-open"), palette(), 16),
+    auto *openPluginsBtn = new QPushButton(DesktopIcon::icon(QStringLiteral("document-open")),
                                            QStringLiteral("Open Plugins Folder…"), pluginsGroup);
-    openPluginsBtn->setIconSize(QSize(16, 16));
-    connect(openPluginsBtn, &QPushButton::clicked, this, [] {
+    DesktopIcon::setButtonSize(openPluginsBtn, QSize(16, 16));
+    connect(openPluginsBtn, &QPushButton::clicked, this, [this] {
         const QString dataRoot = QProcessEnvironment::systemEnvironment().value(
             QStringLiteral("DESKTOP_COMPANION_DATA"),
             QDir::cleanPath(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
@@ -2424,61 +2867,500 @@ QWidget *MainWindow::buildSettingsPage()
         QDesktopServices::openUrl(QUrl::fromLocalFile(pluginsDir));
     });
     pluginsOuter->addWidget(openPluginsBtn);
-    layout->addWidget(pluginsGroup);
+    general->addWidget(pluginsGroup);
 
     // Runtime
-    auto *runtimeGroup = new QGroupBox(QStringLiteral("Runtime"), content);
+    auto *runtimeGroup = new QWidget(genGroup);
     auto *runtimeRow = new QHBoxLayout(runtimeGroup);
-    m_runtimeStatusLabel = new ElidedLabel(QString(), Qt::ElideRight, runtimeGroup);
-    auto *refreshBtn = new QPushButton(LucideIcon::icon(QStringLiteral("rotate-ccw"), palette(), 16),
+    m_runtimeStatusLabel = new QLabel(runtimeGroup);
+    m_runtimeStatusLabel->setWordWrap(true);
+    auto *refreshBtn = new QPushButton(DesktopIcon::icon(QStringLiteral("view-refresh")),
                                        QStringLiteral("Refresh"), runtimeGroup);
-    refreshBtn->setIconSize(QSize(16, 16));
+    DesktopIcon::setButtonSize(refreshBtn, QSize(16, 16));
     connect(refreshBtn, &QPushButton::clicked, m_bridge, &RuntimeBridge::refresh);
     runtimeRow->addWidget(m_runtimeStatusLabel, 1);
     runtimeRow->addWidget(refreshBtn);
-    layout->addWidget(runtimeGroup);
-    layout->addStretch(1);
+    runtimeRow->setContentsMargins(0, 0, 0, 0);
+    general->addWidget(runtimeGroup);
+    general->addStretch();
 
-    scroll->setWidget(content);
+    const int appearanceIndex = m_settingsContent->addWidget(m_appearancePage);
+    auto *appearance = new QTreeWidgetItem(m_settingsNavigation, {tr("Appearance")});
+    appearance->setFlags(Qt::ItemIsEnabled);
+    const auto addAppearanceItem = [appearanceIndex](QTreeWidgetItem *parent, const QString &label, const QString &route) {
+        auto *item = new QTreeWidgetItem(parent, {label});
+        item->setData(0, Qt::UserRole, appearanceIndex);
+        item->setData(0, Qt::UserRole + 1, route);
+        return item;
+    };
+    m_applicationThemeItem = addAppearanceItem(appearance, tr("Application Theme"), QStringLiteral("application"));
+    addAppearanceItem(appearance, tr("Icon Theme"), QStringLiteral("icons"));
+    auto *accessibility = tab(tr("Accessibility"), QStringLiteral("accessibility"));
+    m_accessibilityPage = m_settingsContent->widget(m_settingsContent->count() - 1);
+    m_appearance->buildAccessibilityControls(accessibility);
+
+    connect(m_settingsNavigation, &QTreeWidget::currentItemChanged, this,
+            [this](QTreeWidgetItem *item, QTreeWidgetItem *previous) {
+        if (!item || !(item->flags() & Qt::ItemIsSelectable))
+            return;
+        const int index = item->data(0, Qt::UserRole).toInt();
+        const bool appearancePage = m_settingsContent->widget(index) == m_appearancePage;
+        const bool ready = appearancePage
+            ? m_appearancePage->showSection(item->data(0, Qt::UserRole + 1).toString())
+            : m_appearancePage->persistPendingOptions();
+        if (!ready) {
+            const QSignalBlocker blocker(m_settingsNavigation);
+            m_settingsNavigation->setCurrentItem(previous);
+            return;
+        }
+        m_settingsContent->setCurrentIndex(index);
+    });
+    m_settingsNavigation->setCurrentItem(m_settingsNavigation->topLevelItem(0));
+    appearance->setExpanded(true);
+    return splitter;
+}
+
+QWidget *MainWindow::buildAboutPage()
+{
+    auto *scroll = new QScrollArea(m_stack);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    auto *page = new QWidget(scroll);
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(18, 14, 18, 12);
+    layout->setSpacing(7);
+
+    auto *logo = new QLabel(page);
+    DesktopIcon::setLabelIcon(logo, DesktopIcon::adaptive(windowIcon()), QSize(56, 56));
+    layout->addWidget(logo, 0, Qt::AlignHCenter);
+
+    const auto centeredLabel = [page, layout](const QString &text) {
+        auto *label = new QLabel(text, page);
+        label->setTextFormat(Qt::PlainText);
+        layout->addWidget(label, 0, Qt::AlignHCenter);
+        return label;
+    };
+    centeredLabel(QStringLiteral("Desktop Companion"));
+    auto *version = centeredLabel({});
+    const auto updateVersion = [this, version] {
+        const QString runtime = m_bridge->runtimeVersion();
+        version->setText(runtime.isEmpty() ? QStringLiteral("Version unavailable")
+                                           : QStringLiteral("Version %1").arg(runtime));
+    };
+    connect(m_bridge, &RuntimeBridge::stateChanged, page, updateVersion);
+    updateVersion();
+    layout->addSpacing(6);
+
+    const auto navigationRow = [page, layout](const QString &text, const QIcon &icon) {
+        auto *button = new QPushButton(page);
+        button->setAccessibleName(text);
+        button->setMinimumHeight(34);
+        auto *row = new QHBoxLayout(button);
+        row->setContentsMargins(12, 4, 12, 4);
+        auto *label = new QLabel(text, button);
+        auto *indicator = new QLabel(button);
+        indicator->setPixmap(icon.pixmap(QSize(16, 16)));
+        for (auto *item : {label, indicator}) {
+            item->setAttribute(Qt::WA_TransparentForMouseEvents);
+            item->setForegroundRole(QPalette::ButtonText);
+        }
+        row->addWidget(label, 1);
+        row->addWidget(indicator);
+        layout->addWidget(button);
+        auto *enter = new QShortcut(QKeySequence(Qt::Key_Return), button);
+        enter->setContext(Qt::WidgetShortcut);
+        QObject::connect(enter, &QShortcut::activated, button, &QPushButton::click);
+        return button;
+    };
+
+    const QIcon external = DesktopIcon::icon(QStringLiteral("open-link"));
+    auto *project = navigationRow(QStringLiteral("Project on GitHub"), external);
+    connect(project, &QPushButton::clicked, page, [] {
+        QDesktopServices::openUrl(QUrl(QStringLiteral("https://github.com/Kooraseru-Hub/desktop-companion")));
+    });
+
+    layout->addSpacing(6);
+    layout->addWidget(new QLabel(QStringLiteral("Application Information"), page));
+    auto *separator = new QFrame(page);
+    separator->setFrameShape(QFrame::HLine);
+    separator->setFrameShadow(QFrame::Sunken);
+    layout->addWidget(separator);
+
+    auto *info = new QGridLayout();
+    const auto addInfo = [page, info](int index, const QString &name, const QString &value) {
+        info->addWidget(new QLabel(name, page), index, 0);
+        auto *field = new QLabel(value, page);
+        field->setTextFormat(Qt::PlainText);
+        field->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        field->setAlignment(Qt::AlignTrailing | Qt::AlignVCenter);
+        info->addWidget(field, index, 1);
+    };
+    const QString revision = QStringLiteral(DC_BUILD_REVISION);
+    addInfo(0, QStringLiteral("Build"), revision.isEmpty() ? QStringLiteral("Unavailable") : revision);
+    addInfo(1, QStringLiteral("License"), QStringLiteral("Undetermined"));
+    layout->addLayout(info);
+    layout->addSpacing(6);
+
+    const auto addDetail = [this, navigationRow](const QString &text, int destination) {
+        const auto arrow = layoutDirection() == Qt::RightToLeft
+            ? QStringLiteral("go-previous") : QStringLiteral("go-next");
+        auto *button = navigationRow(text, DesktopIcon::icon(arrow));
+        button->setObjectName(QStringLiteral("destination%1").arg(destination));
+        connect(button, &QPushButton::clicked, this, [this, destination] { navigateTo(destination); });
+    };
+    addDetail(QStringLiteral("Contributors"), Page_Contributors);
+    addDetail(QStringLiteral("Licenses & Acknowledgments"), Page_Acknowledgments);
+    addDetail(QStringLiteral("System Information"), Page_SystemInformation);
+    layout->addStretch();
+    scroll->setWidget(page);
     return scroll;
+}
+
+QWidget *MainWindow::buildContributorsPage()
+{
+    auto *list = new QListWidget(m_stack);
+    list->setAccessibleName(QStringLiteral("Contributors"));
+    QFile file(QStringLiteral(":/app-about/contributors.txt"));
+    QStringList names;
+    if (file.open(QIODevice::ReadOnly)) {
+        for (const QString &line : QString::fromUtf8(file.readAll()).split(u'\n')) {
+            const QString name = line.trimmed();
+            if (!name.isEmpty() && !name.endsWith(QStringLiteral("[bot]")) && !names.contains(name))
+                names.append(name);
+        }
+    }
+    names.sort(Qt::CaseInsensitive);
+    if (names.isEmpty())
+        names.append(QStringLiteral("Contributor information is unavailable."));
+    list->addItems(names);
+    return list;
+}
+
+QWidget *MainWindow::buildAcknowledgmentsPage()
+{
+    auto *page = new QWidget(m_stack);
+    auto *layout = new QVBoxLayout(page);
+    auto *notice = new QTextBrowser(page);
+    notice->setOpenExternalLinks(true);
+    notice->setAccessibleName(QStringLiteral("Licenses and acknowledgments"));
+    QFile file(QStringLiteral(":/app-about/walk.md"));
+    if (file.open(QIODevice::ReadOnly))
+        notice->document()->setMarkdown(QString::fromUtf8(file.readAll()),
+            QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML);
+    layout->addWidget(notice, 1);
+    auto *aboutQt = new QPushButton(QStringLiteral("About Qt"), page);
+    connect(aboutQt, &QPushButton::clicked, qApp, &QApplication::aboutQt);
+    layout->addWidget(aboutQt, 0, Qt::AlignLeading);
+    return page;
+}
+
+QWidget *MainWindow::buildSystemInformationPage()
+{
+    auto *page = new QWidget(m_stack);
+    auto *layout = new QFormLayout(page);
+    layout->setContentsMargins(18, 18, 18, 18);
+    const auto addInfo = [page, layout](const QString &key, const QString &value) {
+        auto *label = new QLabel(value, page);
+        label->setTextFormat(Qt::PlainText);
+        label->setWordWrap(true);
+        label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        layout->addRow(key, label);
+        return label;
+    };
+    addInfo(QStringLiteral("Operating system"), QSysInfo::prettyProductName());
+    addInfo(QStringLiteral("Architecture"), QSysInfo::currentCpuArchitecture());
+    addInfo(QStringLiteral("Qt"), QString::fromLatin1(qVersion()));
+    auto *mode = addInfo(QStringLiteral("Renderer mode"), {});
+    auto *guiGpuInfo = addInfo(QStringLiteral("GUI acceleration device"), {});
+    auto *modelGpuInfo = addInfo(QStringLiteral("Model renderer device"), {});
+    const auto formatGpuStatus = [](const QVariantMap &status, const QString &inactiveText) {
+        const QString requested = status.value(QStringLiteral("requestedId")).toString();
+        const QString activeName = status.value(QStringLiteral("activeName")).toString();
+        const QString backend = status.value(QStringLiteral("activeBackend")).toString();
+        const QString driver = status.value(QStringLiteral("activeDriver")).toString();
+        const QString fallback = status.value(QStringLiteral("fallbackReason")).toString();
+        const bool verified = status.value(QStringLiteral("verified")).toBool();
+        if (!verified || activeName.isEmpty()) {
+            return fallback.isEmpty() ? inactiveText : QStringLiteral("%1 (%2)").arg(inactiveText, fallback);
+        }
+        QString text = activeName;
+        if (!backend.isEmpty())
+            text += QStringLiteral(" [%1]").arg(backend);
+        if (!driver.isEmpty())
+            text += QStringLiteral("\nDriver: %1").arg(driver);
+        if (!requested.isEmpty() && requested != status.value(QStringLiteral("activeId")).toString())
+            text += QStringLiteral("\nRequested: %1").arg(requested);
+        if (!fallback.isEmpty())
+            text += QStringLiteral("\nFallback: %1").arg(fallback);
+        return text;
+    };
+    const auto syncMode = [this, mode, guiGpuInfo, modelGpuInfo, formatGpuStatus] {
+        if (!m_bridge->runtimeAvailable()) {
+            mode->setText(QStringLiteral("Unavailable"));
+            modelGpuInfo->setText(QStringLiteral("Unavailable"));
+        } else {
+            mode->setText(m_bridge->renderMode() == QStringLiteral("sharedWorld")
+                ? QStringLiteral("Shared World") : QStringLiteral("Per Character"));
+            modelGpuInfo->setText(formatGpuStatus(
+                m_bridge->modelGpuStatus(),
+                QStringLiteral("Not yet initialized")));
+        }
+        if (m_appearance) {
+            guiGpuInfo->setText(formatGpuStatus(
+                m_appearance->guiGpuStatus(),
+                QStringLiteral("Inactive (2D widgets use CPU raster; activates for GPU material rendering)")));
+        } else {
+            guiGpuInfo->setText(QStringLiteral("CPU raster"));
+        }
+    };
+    connect(m_bridge, &RuntimeBridge::stateChanged, page, syncMode);
+    if (m_appearance)
+        connect(m_appearance, &AppearanceManager::guiGpuChanged, page, syncMode);
+    syncMode();
+    return page;
+}
+
+void MainWindow::refreshAppearanceIcons()
+{
+    for (const auto &entry : m_homeIconLabels) {
+        if (entry.first)
+            DesktopIcon::setLabelIcon(entry.first, DesktopIcon::icon(entry.second.first), QSize(entry.second.second, entry.second.second));
+    }
+    if (m_homeAboutButton)
+        m_homeAboutButton->setIcon(DesktopIcon::icon(DesktopIcon::Role::About));
+    if (m_homeHelpButton)
+        m_homeHelpButton->setIcon(DesktopIcon::icon(DesktopIcon::Role::Help));
+    if (m_backButton)
+        m_backButton->setIcon(DesktopIcon::icon(DesktopIcon::Role::Back));
+    if (m_helpPage)
+        m_helpPage->refreshIcons();
+}
+
+void MainWindow::resizeEvent(QResizeEvent *event)
+{
+    QMainWindow::resizeEvent(event);
+    updateWindowEffectsGeometry();
+}
+
+void MainWindow::showEvent(QShowEvent *event)
+{
+    QMainWindow::showEvent(event);
+    updateWindowEffectsGeometry();
+}
+
+void MainWindow::changeEvent(QEvent *event)
+{
+    QMainWindow::changeEvent(event);
+    if (!m_chrome)
+        return;
+    if (event->type() == QEvent::WindowStateChange || event->type() == QEvent::ActivationChange) {
+        m_chrome->updateButtons();
+        updateWindowEffectsGeometry();
+    }
+}
+
+void MainWindow::updateWindowEffectsGeometry()
+{
+    if (!m_backdrop || !m_appearance)
+        return;
+    const bool floating = m_csdActive && !isMaximized() && !isFullScreen();
+    auto *central = centralWidget();
+    central->layout()->setContentsMargins(floating ? QMargins(5, 5, 5, 5) : QMargins());
+    m_chrome->updateFrame(m_csdActive);
+    m_backdrop->setGeometry(central->rect());
+    m_backdrop->setRounded(floating);
+    if (!windowHandle())
+        return;
+
+    const bool blur = m_translucentActive && m_appearance->resolvedBlurBehind();
+    const QRegion region = m_backdrop->blurRegion();
+    WindowEffects::applyBlurBehind(this, blur && !region.isEmpty(), region);
+    const bool clientShadow = floating && !m_appearance->resolvedBackground().compositorOwnsMaterial;
+    WindowEffects::applyFrameShadow(this, clientShadow ? m_backdrop->cornerRadius() : 0);
+}
+
+void MainWindow::applyWindowEffects()
+{
+    if (!m_appearance)
+        return;
+
+    const auto bg = m_appearance->resolvedBackground();
+    const bool translucent = m_appearance->resolvedTranslucentWindow();
+    const bool clientFrame = m_appearance->resolvedClientSideDecoration();
+    const bool remap = translucent != m_translucentActive || clientFrame != m_csdActive;
+    const bool visible = isVisible();
+    const auto state = windowState();
+    const auto previousGeometry = geometry();
+    const QPointer<QWidget> previousFocus = focusWidget();
+    if (remap) {
+        if (windowHandle()) {
+            WindowEffects::applyBlurBehind(this, false);
+            WindowEffects::applyFrameShadow(this, 0);
+        }
+        if (visible)
+            hide();
+        if (windowHandle())
+            destroy(true, false); // Keep the QWidget tree and replace only its platform window.
+        setAttribute(Qt::WA_TranslucentBackground, translucent);
+        setAttribute(Qt::WA_NoSystemBackground, translucent);
+        setWindowFlag(Qt::FramelessWindowHint, clientFrame);
+        m_translucentActive = translucent;
+        m_csdActive = clientFrame;
+    }
+
+    centralWidget()->setAutoFillBackground(!bg.enabled && !translucent);
+
+    // QScrollArea::setWidget() enables automatic background fills on the content.
+    // Save and restore that policy for containers so native editor controls keep their palettes.
+    if (remap) {
+        for (auto *area : centralWidget()->findChildren<QScrollArea *>()) {
+            for (auto *surface : {area->viewport(), area->widget()}) {
+                if (!surface)
+                    continue;
+                const auto attribute = "desktopCompanionOriginalAutoFill";
+                if (translucent) {
+                    surface->setProperty(attribute, surface->autoFillBackground());
+                    surface->setAutoFillBackground(false);
+                } else if (surface->property(attribute).isValid()) {
+                    surface->setAutoFillBackground(surface->property(attribute).toBool());
+                    surface->setProperty(attribute, {});
+                }
+            }
+        }
+    }
+    if (bg.enabled)
+        m_backdrop->setBackground(bg);
+    else if (m_backdrop->hasBackground())
+        m_backdrop->clearBackground();
+    updateWindowEffectsGeometry();
+
+    if (remap && visible) {
+        if (!state.testFlag(Qt::WindowMaximized) && !state.testFlag(Qt::WindowFullScreen))
+            setGeometry(previousGeometry);
+        setWindowState(state & ~Qt::WindowActive);
+        show();
+        if (previousFocus && previousFocus->isVisibleTo(this))
+            previousFocus->setFocus(Qt::OtherFocusReason);
+    }
+    update();
+}
+
+QSize MainWindow::preferredPageSize(int pageIndex) const
+{
+    switch (pageIndex) {
+    case Page_Home: return QSize(520, 580);
+    case Page_About:
+    case Page_Contributors:
+    case Page_Acknowledgments:
+    case Page_SystemInformation: return QSize(560, 540);
+    case Page_Help: return QSize(860, 620);
+    case Page_Environment: return QSize(560, 560);
+    case Page_Settings: return QSize(620, 620);
+    case Page_Appearance: return QSize(600, 600);
+    case Page_Characters: return QSize(720, 560);
+    case Page_CharacterDetail: return QSize(840, 640);
+    case Page_LightingSettings: return QSize(680, 600);
+    case Page_Emotes: return QSize(900, 640);
+    default: return QSize(600, 560);
+    }
+}
+
+void MainWindow::applyPageMinimumSize(int pageIndex)
+{
+    QSize minimum(460, 480);
+    switch (pageIndex) {
+    case Page_Home:
+    case Page_About:
+    case Page_Contributors:
+    case Page_Acknowledgments:
+    case Page_SystemInformation: minimum = QSize(340, 340); break;
+    case Page_Settings: minimum = QSize(590, 480); break;
+    case Page_Help: minimum = QSize(460, 380); break;
+    case Page_Appearance: minimum = QSize(460, 420); break;
+    case Page_Characters: minimum = QSize(660, 500); break;
+    case Page_CharacterDetail: minimum = QSize(720, 540); break;
+    case Page_Emotes: minimum = QSize(780, 540); break;
+    default: break;
+    }
+
+    if (!m_autoResizeWindow) {
+        // Keep the window under user control with a compact floor.
+        setMinimumSize(pageIndex == Page_Appearance ? minimum : QSize(340, 340));
+        return;
+    }
+
+    setMinimumSize(minimum);
+    QSize target = preferredPageSize(pageIndex).expandedTo(minimum);
+    if (QScreen *activeScreen = screen() ? screen() : QGuiApplication::primaryScreen()) {
+        const QSize available = activeScreen->availableGeometry().size() - QSize(40, 60);
+        target = target.boundedTo(available).expandedTo(minimum);
+    }
+    if (size() != target)
+        resize(target);
 }
 
 void MainWindow::navigateTo(int pageIndex)
 {
-    if (pageIndex != Page_CharacterDetail && m_stack->currentIndex() == Page_CharacterDetail)
-        clearRigSelection();
-    m_stack->setCurrentIndex(pageIndex);
-    m_backButton->setVisible(pageIndex != Page_Home);
-
-    switch (pageIndex) {
-    case Page_Emotes: m_pageTitle->setText(QStringLiteral("Emotes")); break;
-    case Page_Environment: m_pageTitle->setText(QStringLiteral("Environment")); break;
-    case Page_Characters: m_pageTitle->setText(QStringLiteral("Characters")); break;
-    case Page_CharacterDetail: {
-        if (m_editingDefaults) {
-            m_pageTitle->setText(QStringLiteral("Default Character"));
-        } else {
-            const QString name = currentCharacter().value(QStringLiteral("name")).toString();
-            m_pageTitle->setText(name.isEmpty() ? QStringLiteral("Character Settings") : name);
-        }
-        break;
+    const bool openAppearance = pageIndex == Page_Appearance;
+    if (openAppearance)
+        pageIndex = Page_Settings;
+    const int previousPage = m_stack->currentIndex();
+    if (previousPage == Page_Settings && pageIndex != Page_Settings
+        && m_appearancePage && !m_appearancePage->confirmLeaveIfDirty()) {
+        return;
     }
+    if (pageIndex != Page_CharacterDetail && previousPage == Page_CharacterDetail)
+        clearRigSelection();
+    m_feedback->clear();
+    m_stack->setCurrentIndex(pageIndex);
+    if (openAppearance) {
+        m_applicationThemeItem->parent()->setExpanded(true);
+        m_settingsNavigation->setCurrentItem(m_applicationThemeItem);
+    }
+    applyPageMinimumSize(pageIndex);
+    m_footer->setVisible(pageIndex != Page_Home);
+    if (pageIndex == Page_Home || pageIndex == Page_About) {
+        const QString previousDestination = QStringLiteral("destination%1").arg(previousPage);
+        if (auto *destination = m_stack->currentWidget()->findChild<QPushButton *>(previousDestination))
+            destination->setFocus(Qt::OtherFocusReason);
+    }
+    m_bridge->setEmotesPageActive(pageIndex == Page_Emotes);
+
+    QString section;
+    QString subtitle = QApplication::applicationDisplayName();
+    switch (pageIndex) {
+    case Page_Emotes:
+        m_bridge->refresh();
+        section = QStringLiteral("Emotes");
+        break;
+    case Page_About: section = QStringLiteral("About"); break;
+    case Page_Contributors: section = QStringLiteral("Contributors"); break;
+    case Page_Acknowledgments: section = QStringLiteral("Licenses & Acknowledgments"); break;
+    case Page_SystemInformation: section = QStringLiteral("System Information"); break;
+    case Page_Help: section = QStringLiteral("Help & Support"); break;
+    case Page_Environment: section = QStringLiteral("Environment"); break;
+    case Page_Characters: section = QStringLiteral("Characters"); break;
+    case Page_CharacterDetail:
     case Page_LightingSettings: {
-        if (m_editingDefaults) {
-            m_pageTitle->setText(QStringLiteral("Default Lighting"));
+        const QString name = m_editingDefaults ? QStringLiteral("Default Character")
+            : currentCharacter().value(QStringLiteral("name")).toString();
+        if (pageIndex == Page_LightingSettings) {
+            section = tr("Lighting");
+            subtitle = name;
         } else {
-            const QString name = currentCharacter().value(QStringLiteral("name")).toString();
-            m_pageTitle->setText(name.isEmpty() ? QStringLiteral("Lighting Settings")
-                                                : QStringLiteral("%1: Lighting").arg(name));
+            section = name;
         }
         break;
     }
     case Page_Settings:
+        if (m_appearancePage) m_appearancePage->reload();
         refreshActiveApps();
-        m_pageTitle->setText(QStringLiteral("Settings"));
+        section = QStringLiteral("Settings");
         break;
-    default: m_pageTitle->setText(QStringLiteral("Desktop Companion")); break;
+    default: break;
     }
+    setWindowTitle(section.isEmpty() ? QApplication::applicationDisplayName() : section);
+    m_chrome->setSubtitle(section.isEmpty() ? QString() : subtitle);
 }
 
 void MainWindow::clearRigSelection()
@@ -2529,6 +3411,9 @@ void MainWindow::openCharacterDetail(const QString &characterId)
     m_rigSelectionIds.clear();
     m_renderedRigTree.clear();
     m_rigNavigationItem->setHidden(false);
+    m_rigBonesNavigationItem->setHidden(false);
+    m_rigRulesNavigationItem->setHidden(false);
+    m_rigNavigationItem->setExpanded(true);
     m_physicsCollisionNavigationItem->setHidden(false);
     m_modelPhysicsControls->setVisible(true);
     m_debugNavigationItem->setHidden(false);
@@ -2548,7 +3433,10 @@ void MainWindow::openDefaultCharacter()
     m_rigSelectionIds.clear();
     m_renderedRigTree.clear();
     m_bridge->loadRigTree(QString());
-    m_rigNavigationItem->setHidden(true);
+    m_rigNavigationItem->setHidden(false);
+    m_rigBonesNavigationItem->setHidden(true);
+    m_rigRulesNavigationItem->setHidden(true);
+    m_rigNavigationItem->setExpanded(true);
     m_physicsCollisionNavigationItem->setHidden(true);
     m_modelPhysicsControls->setVisible(false);
     m_debugNavigationItem->setHidden(true);
@@ -2658,7 +3546,7 @@ void MainWindow::rebuildPointLightsUi(const QVariantList &lights)
             ? QColor::fromRgbF(col[0].toDouble(), col[1].toDouble(), col[2].toDouble())
             : QColor(Qt::white);
         colorBtn->setIcon(colorSwatchIcon(swatch));
-        colorBtn->setIconSize(QSize(14, 14));
+        DesktopIcon::setButtonSize(colorBtn, QSize(14, 14));
         connect(colorBtn, &QPushButton::clicked, this, [this, i, swatch] {
             const QColor picked = QColorDialog::getColor(swatch, this, QStringLiteral("Point Light Color"));
             if (!picked.isValid()) return;
@@ -2673,9 +3561,9 @@ void MainWindow::rebuildPointLightsUi(const QVariantList &lights)
             }
         });
 
-        auto *removeBtn = new QPushButton(LucideIcon::icon(QStringLiteral("trash-2"), palette(), 14), QString(), card);
-        removeBtn->setFixedSize(26, 26);
-        removeBtn->setIconSize(QSize(14, 14));
+        auto *removeBtn = new QPushButton(DesktopIcon::icon(QStringLiteral("edit-delete")), QString(), card);
+        removeBtn->setAccessibleName(QStringLiteral("Remove light point"));
+        DesktopIcon::setButtonSize(removeBtn, QSize(14, 14));
         connect(removeBtn, &QPushButton::clicked, this, [this, i] {
             QVariantMap ls = currentLightingSettings();
             QVariantList pts = ls.value(QStringLiteral("pointLights")).toList();
@@ -2753,22 +3641,18 @@ QVariantMap MainWindow::currentCharacter() const
     return {};
 }
 
-QString MainWindow::formatTime(double seconds) const
-{
-    const int whole = qMax(0, static_cast<int>(seconds));
-    return QStringLiteral("%1:%2").arg(whole / 60).arg(whole % 60, 2, 10, QLatin1Char('0'));
-}
-
 void MainWindow::syncFromBridge()
 {
     m_updatingUi = true;
 
-    m_charactersButton->setText(
-        QStringLiteral("Characters (%1 of %2 active)")
-            .arg(m_bridge->enabledCount())
-            .arg(m_bridge->totalCount()));
-
     m_runtimeStatusLabel->setText(m_bridge->runtimeStatusText());
+    m_languageCombo->parentWidget()->setEnabled(m_bridge->runtimeAvailable());
+    m_pauseRuleList->parentWidget()->setEnabled(m_bridge->runtimeAvailable());
+    m_selectAreaButton->setEnabled(!m_bridge->busy() && m_bridge->runtimeAvailable());
+    m_stack->widget(Page_Environment)->setEnabled(m_bridge->runtimeAvailable());
+    m_stack->widget(Page_Emotes)->setEnabled(m_bridge->runtimeAvailable());
+    m_stack->widget(Page_CharacterDetail)->setEnabled(m_bridge->runtimeAvailable());
+    m_stack->widget(Page_LightingSettings)->setEnabled(m_bridge->runtimeAvailable());
 
     const int langIdx = m_languageCombo->findData(m_bridge->language());
     if (langIdx >= 0) m_languageCombo->setCurrentIndex(langIdx);
@@ -2792,134 +3676,31 @@ void MainWindow::syncFromBridge()
         m_renderScaleCombo->setCurrentIndex(bestIdx);
         m_renderScaleCombo->setEnabled(m_bridge->renderMode() == QStringLiteral("sharedWorld"));
     }
+    syncGraphicsSelectors();
 
-    // Rebuild roster with proper elided filenames (no horizontal overflow!)
-    while (QLayoutItem *item = m_rosterLayout->takeAt(0)) {
-        if (QWidget *w = item->widget()) {
-            w->hide();
-            w->deleteLater();
-        }
-        delete item;
-    }
-    for (const auto &entry : m_bridge->companions()) {
-        const QVariantMap c = entry.toMap();
-        const QString id = c.value(QStringLiteral("id")).toString();
-        const QString name = c.value(QStringLiteral("name")).toString();
-        const QString modelPath = c.value(QStringLiteral("model")).toString();
-        const QString modelFile = QFileInfo(modelPath).fileName();
+    if (m_rosterSnapshot != m_bridge->companions() || m_rosterRuntimeAvailable != m_bridge->runtimeAvailable())
+        syncRoster();
 
-        auto *rowWidget = new QWidget(this);
-        auto *row = new QHBoxLayout(rowWidget);
-        row->setContentsMargins(0, 2, 0, 2);
-        row->setSpacing(8);
+    const QString selectedApp = m_pauseRuleList->currentItem() ? m_pauseRuleList->currentItem()->text() : QString();
+    m_pauseRuleList->clear();
+    m_pauseRuleList->addItems(m_bridge->pauseProcesses());
+    const auto matches = m_pauseRuleList->findItems(selectedApp, Qt::MatchExactly);
+    if (!matches.isEmpty())
+        m_pauseRuleList->setCurrentItem(matches.first());
 
-        auto *enableCheck = new QCheckBox(rowWidget);
-        enableCheck->setChecked(c.value(QStringLiteral("enabled")).toBool());
-        connect(enableCheck, &QCheckBox::toggled, this, [this, id](bool checked) {
-            m_bridge->setCharacterEnabled(id, checked);
-        });
-
-        auto *infoCol = new QVBoxLayout();
-        infoCol->setSpacing(1);
-        auto *nameLabel = new ElidedLabel(name, Qt::ElideRight, rowWidget);
-        QFont nf = nameLabel->font();
-        nf.setBold(true);
-        nameLabel->setFont(nf);
-
-        auto *modelLabel = new ElidedLabel(modelFile.isEmpty() ? modelPath : modelFile, Qt::ElideMiddle, rowWidget);
-        modelLabel->setToolTip(modelPath);
-        QFont mf = modelLabel->font();
-        mf.setPointSize(qMax(8, mf.pointSize() - 1));
-        modelLabel->setFont(mf);
-
-        infoCol->addWidget(nameLabel);
-        infoCol->addWidget(modelLabel);
-        auto *syncLabel = new QLabel(c.value(QStringLiteral("overrides")).toMap().isEmpty()
-            ? QStringLiteral("Synced with defaults") : QStringLiteral("Independent settings"), rowWidget);
-        syncLabel->setObjectName(QStringLiteral("characterSyncStatus"));
-        QFont syncFont = syncLabel->font();
-        syncFont.setPointSize(qMax(8, syncFont.pointSize() - 1));
-        syncLabel->setFont(syncFont);
-        infoCol->addWidget(syncLabel);
-
-        auto *configureBtn = new QPushButton(LucideIcon::icon(QStringLiteral("settings"), palette(), 14),
-                                             QStringLiteral("Configure"), rowWidget);
-        configureBtn->setIconSize(QSize(14, 14));
-        connect(configureBtn, &QPushButton::clicked, this, [this, id] { openCharacterDetail(id); });
-
-        auto *resetBtn = new QPushButton(LucideIcon::icon(QStringLiteral("person-ellipse"), palette(), 14),
-                                         QString(), rowWidget);
-        resetBtn->setFixedSize(28, 28);
-        resetBtn->setIconSize(QSize(14, 14));
-        resetBtn->setToolTip(QStringLiteral("Reset position"));
-        connect(resetBtn, &QPushButton::clicked, this, [this, id] { m_bridge->resetCharacterPosition(id); });
-
-        auto *removeBtn = new QPushButton(LucideIcon::icon(QStringLiteral("trash-2"), palette(), 14),
-                                          QString(), rowWidget);
-        removeBtn->setFixedSize(28, 28);
-        removeBtn->setIconSize(QSize(14, 14));
-        removeBtn->setToolTip(QStringLiteral("Remove character"));
-        connect(removeBtn, &QPushButton::clicked, this, [this, id] { m_bridge->removeCharacter(id); });
-
-        row->addWidget(enableCheck);
-        row->addLayout(infoCol, 1);
-        row->addWidget(configureBtn);
-        row->addWidget(resetBtn);
-        row->addWidget(removeBtn);
-        m_rosterLayout->addWidget(rowWidget);
-    }
-
-    // Rebuild pause processes list
-    while (QLayoutItem *item = m_pauseListLayout->takeAt(0)) {
-        if (QWidget *w = item->widget()) {
-            w->hide();
-            w->deleteLater();
-        }
-        delete item;
-    }
-    for (const QString &proc : m_bridge->pauseProcesses()) {
-        auto *rowWidget = new QWidget(this);
-        auto *row = new QHBoxLayout(rowWidget);
-        row->setContentsMargins(0, 2, 0, 2);
-
-        auto *label = new ElidedLabel(proc, Qt::ElideRight, rowWidget);
-        auto *removeBtn = new QPushButton(LucideIcon::icon(QStringLiteral("trash-2"), palette(), 14),
-                                          QString(), rowWidget);
-        removeBtn->setFixedSize(28, 28);
-        removeBtn->setIconSize(QSize(14, 14));
-        removeBtn->setToolTip(QStringLiteral("Remove"));
-        connect(removeBtn, &QPushButton::clicked, this, [this, proc] { m_bridge->removePauseProcess(proc); });
-
-        row->addWidget(label, 1);
-        row->addWidget(removeBtn);
-        m_pauseListLayout->addWidget(rowWidget);
-    }
-
-    // Rebuild built-in plugins list
-    while (QLayoutItem *item = m_pluginsListLayout->takeAt(0)) {
-        if (QWidget *w = item->widget()) {
-            w->hide();
-            w->deleteLater();
-        }
-        delete item;
-    }
-    for (const auto &entry : m_bridge->builtInPlugins()) {
-        const QVariantMap p = entry.toMap();
-        const QStringList models = p.value(QStringLiteral("modelExtensions")).toStringList();
-        const QStringList motions = p.value(QStringLiteral("motionExtensions")).toStringList();
-        const QStringList sources = p.value(QStringLiteral("sourceExtensions")).toStringList();
-        QStringList exts;
-        if (!models.isEmpty()) exts << QStringLiteral("Models: .%1").arg(models.join(QStringLiteral(", .")));
-        if (!motions.isEmpty()) exts << QStringLiteral("Motions: .%1").arg(motions.join(QStringLiteral(", .")));
-        if (!sources.isEmpty()) exts << QStringLiteral("Source: .%1").arg(sources.join(QStringLiteral(", .")));
-
-        const QString pluginName = p.value(QStringLiteral("name")).toString();
-        const QString text = exts.isEmpty()
-            ? pluginName
-            : QStringLiteral("%1 (%2)").arg(pluginName, exts.join(QStringLiteral(" | ")));
-        auto *lbl = new ElidedLabel(text, Qt::ElideRight, this);
-        lbl->setToolTip(lbl->text());
-        m_pluginsListLayout->addWidget(lbl);
+    const auto extensions = [](const QVariantMap &plugin, const QString &key) {
+        QStringList result;
+        for (const QString &extension : plugin.value(key).toStringList())
+            result.append(QStringLiteral(".%1").arg(extension));
+        return result.join(QStringLiteral(", "));
+    };
+    m_pluginsList->clear();
+    for (const QVariant &entry : m_bridge->builtInPlugins()) {
+        const QVariantMap plugin = entry.toMap();
+        new QTreeWidgetItem(m_pluginsList, {plugin.value(QStringLiteral("name")).toString(),
+            extensions(plugin, QStringLiteral("modelExtensions")),
+            extensions(plugin, QStringLiteral("motionExtensions")),
+            extensions(plugin, QStringLiteral("sourceExtensions"))});
     }
 
     m_updatingUi = false;
@@ -2945,7 +3726,22 @@ void MainWindow::syncCharacterDetailFromBridge()
 
     m_updatingUi = true;
 
-    m_charSizeSpin->setValue(s.value(QStringLiteral("size"), 100).toInt());
+    const bool inheritsScale = !m_editingDefaults && c.value(QStringLiteral("scaleOverride")).toMap().isEmpty();
+    const auto scaleMode = s.value(QStringLiteral("scaleMode"), QStringLiteral("fitToHeight")).toString();
+    const int size = s.value(QStringLiteral("size"), 100).toInt();
+    m_inheritScaleCheck->setVisible(!m_editingDefaults);
+    m_inheritScaleCheck->setChecked(inheritsScale);
+    m_scaleModeCombo->setCurrentIndex(m_scaleModeCombo->findData(scaleMode));
+    m_scaleModeCombo->setEnabled(!inheritsScale);
+    m_scaleModeDescription->setText(scaleMode == QStringLiteral("modelScale")
+        ? QStringLiteral("Uses the model’s imported dimensions, so taller models appear taller.")
+        : QStringLiteral("Fits each model into the same on-screen frame."));
+    if (!m_scaleSlider->isSliderDown()) {
+        m_charSizeSpin->setValue(size);
+        m_scaleSlider->setValue((size + 2) / 5);
+    }
+    m_charSizeSpin->setEnabled(!inheritsScale);
+    m_scaleSlider->setEnabled(!inheritsScale);
 
     const int presetIdx = m_charPresetCombo->findData(s.value(QStringLiteral("behaviorProfile"), QStringLiteral("interactive")));
     if (presetIdx >= 0) m_charPresetCombo->setCurrentIndex(presetIdx);
@@ -2958,19 +3754,34 @@ void MainWindow::syncCharacterDetailFromBridge()
     m_charLookTransitionSpin->setEnabled(follow);
     m_charLookTransitionSpin->setValue(s.value(QStringLiteral("lookTransition"), 0.2).toDouble());
 
+    m_canvasPositionGroup->setVisible(!m_editingDefaults);
+    const auto position = c.value(QStringLiteral("canvasPosition")).toMap();
+    if (m_canvasCharacter != m_selectedCharacterId || m_canvasSnapshot != position) {
+        m_canvasCharacter = m_selectedCharacterId;
+        m_canvasSnapshot = position;
+        m_canvasX->setValue(position.value(QStringLiteral("x")).toDouble());
+        m_canvasY->setValue(position.value(QStringLiteral("y")).toDouble());
+        m_canvasZ->setValue(position.value(QStringLiteral("z")).toDouble());
+    }
+    const bool sharedWorld = m_bridge->renderMode() == QStringLiteral("sharedWorld");
+    m_canvasZ->setEnabled(sharedWorld);
+    m_canvasZ->setToolTip(sharedWorld ? QStringLiteral("Positive Z moves the character toward the camera.")
+                                     : QStringLiteral("Canvas depth is available in Shared World."));
     const QVariantMap taskbarPlacement = c.value(QStringLiteral("taskbarPlacement")).toMap();
     const bool followsWindow = !taskbarPlacement.value(QStringLiteral("window")).toString().isEmpty();
+    const bool followsPanel = !taskbarPlacement.value(QStringLiteral("panel")).toMap().isEmpty();
     m_charWindowFollowStatus->setText(followsWindow
         ? QStringLiteral("Following a window")
-        : !taskbarPlacement.value(QStringLiteral("panel")).toMap().isEmpty()
+        : followsPanel
             ? QStringLiteral("Following a panel")
-            : (taskbarPlacement.isEmpty() ? QStringLiteral("Drag onto a window or panel to follow it")
-                                          : QStringLiteral("Attached to the screen bottom")));
-    m_charWindowReleaseBtn->setVisible(!m_editingDefaults && !taskbarPlacement.isEmpty());
+            : QStringLiteral("Drag onto a window or panel to follow it"));
+    m_charWindowFollowStatus->parentWidget()->setVisible(!m_editingDefaults);
+    m_charWindowReleaseBtn->setVisible(followsWindow || followsPanel);
     m_charWindowOffsetCheck->setChecked(s.value(QStringLiteral("windowOffsetEnabled"), false).toBool());
     m_charWindowOffsetYSpin->setValue(s.value(QStringLiteral("windowOffsetY"), 0.0).toDouble());
     const bool hasDepthPane = m_bridge->renderMode() == QStringLiteral("sharedWorld");
     const auto zKey = hasDepthPane ? QStringLiteral("windowPaneDepth") : QStringLiteral("windowOffsetZ");
+    m_charWindowOffsetZSpin->setPrefix(hasDepthPane ? QStringLiteral("Pane depth ") : QStringLiteral("Z "));
     m_charWindowOffsetZSpin->setValue(s.value(zKey, 0.0).toDouble());
     m_charWindowOffsetZSpin->setToolTip(hasDepthPane
         ? QStringLiteral("Pane depth. Positive values move the pane away from the camera.")
@@ -2986,12 +3797,12 @@ void MainWindow::syncCharacterDetailFromBridge()
     // Animations playlist
     const QString selectedAnimationPath = m_charAnimList->currentItem()
         ? m_charAnimList->currentItem()->data(Qt::UserRole).toString() : QString();
+    const QSignalBlocker listBlocker(m_charAnimList);
     m_charAnimList->clear();
-    const QString catKey = QStringList{QStringLiteral("idlePlaylist"), QStringLiteral("walkPlaylist"), QStringLiteral("sitPlaylist"), QStringLiteral("layPlaylist")}.value(m_charAnimCategoryCombo->currentIndex());
+    const QString catKey = animationPlaylistKey();
     const QVariantMap playlist = s.value(catKey).toMap();
     const QStringList clips = playlist.value(QStringLiteral("clips")).toStringList();
     const QStringList names = playlist.value(QStringLiteral("names")).toStringList();
-    const QVariantList weights = playlist.value(QStringLiteral("weights")).toList();
     QStringList assets = clips;
     QStringList supportedExtensions;
     for (const QVariant &providerValue : m_bridge->motionProviders()) {
@@ -3019,7 +3830,6 @@ void MainWindow::syncCharacterDetailFromBridge()
         if (leftActive != rightActive) return leftActive;
         return QString::compare(QFileInfo(left).completeBaseName(), QFileInfo(right).completeBaseName(), Qt::CaseInsensitive) < 0;
     });
-    const QSignalBlocker listBlocker(m_charAnimList);
     for (const QString &path : assets) {
         const int playlistIndex = clips.indexOf(path);
         const QString fallback = path == QStringLiteral("bundled:idle") ? QStringLiteral("Idle")
@@ -3027,47 +3837,10 @@ void MainWindow::syncCharacterDetailFromBridge()
         const QString displayName = playlistIndex >= 0 && playlistIndex < names.size() && !names.at(playlistIndex).trimmed().isEmpty()
             ? names.at(playlistIndex) : fallback;
         auto *item = new QListWidgetItem(displayName, m_charAnimList);
-        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-        item->setCheckState(playlistIndex >= 0 ? Qt::Checked : Qt::Unchecked);
         item->setToolTip(path);
         item->setData(Qt::UserRole, path);
-        auto *rowWidget = new QWidget(m_charAnimList);
-        auto *rowLayout = new QHBoxLayout(rowWidget);
-        rowLayout->setContentsMargins(4, 1, 4, 1);
-        auto *nameLabel = new QLabel(displayName, rowWidget);
-        QFont animationFont = nameLabel->font();
-        animationFont.setWeight(QFont::Normal);
-        nameLabel->setFont(animationFont);
-        auto *weight = new QSpinBox(rowWidget);
-        auto *weightLabel = new QLabel(QStringLiteral("Weight"), rowWidget);
-        QFont weightFont = weightLabel->font();
-        weightFont.setWeight(QFont::Normal);
-        weightLabel->setFont(weightFont);
-        weight->setRange(1, 100);
-        weight->setToolTip(QStringLiteral("Relative chance for this animation in the playlist (1–100)."));
-        weight->setEnabled(playlistIndex >= 0);
-        weight->setVisible(playlistIndex >= 0);
-        weight->setFixedWidth(68);
-        weight->setValue(playlistIndex >= 0 && playlistIndex < weights.size() ? weights.at(playlistIndex).toInt() : 1);
-        rowLayout->addWidget(nameLabel, 1);
-        rowLayout->addWidget(weightLabel);
-        rowLayout->addWidget(weight);
-        weightLabel->setVisible(playlistIndex >= 0);
-        m_charAnimList->setItemWidget(item, rowWidget);
-        item->setSizeHint(rowWidget->sizeHint());
-        connect(weight, &QSpinBox::editingFinished, this, [this, path, weight, catKey] {
-            const QVariantMap source = m_editingDefaults ? m_bridge->defaults()
-                : currentCharacter().value(QStringLiteral("settings")).toMap();
-            QVariantMap updated = source.value(catKey).toMap();
-            const QStringList paths = updated.value(QStringLiteral("clips")).toStringList();
-            QVariantList values = updated.value(QStringLiteral("weights")).toList();
-            while (values.size() < paths.size()) values.append(1);
-            const int index = paths.indexOf(path);
-            if (index < 0 || index >= values.size()) return;
-            values[index] = weight->value();
-            updated[QStringLiteral("weights")] = values;
-            applyCharacterOrDefaultPatch({{catKey, updated}});
-        });
+        item->setData(Qt::UserRole + 1, displayName);
+        item->setCheckState(playlistIndex >= 0 ? Qt::Checked : Qt::Unchecked);
     }
     for (int i = 0; i < m_charAnimList->count(); ++i)
         if (!selectedAnimationPath.isEmpty() && m_charAnimList->item(i)->data(Qt::UserRole).toString() == selectedAnimationPath)
@@ -3080,6 +3853,8 @@ void MainWindow::syncCharacterDetailFromBridge()
                 && !item->toolTip().contains(query, Qt::CaseInsensitive));
         }
     }
+
+    syncAnimationWeight();
 
     // Physics and leg-only IK
     m_charGravitySpin->setValue(s.value(QStringLiteral("dragGravity"), 0.0).toDouble());
@@ -3099,7 +3874,12 @@ void MainWindow::syncCharacterDetailFromBridge()
 
     // Details
     if (!m_editingDefaults) {
-        m_charRenameEdit->setText(c.value(QStringLiteral("name")).toString());
+        const QString name = c.value(QStringLiteral("name")).toString();
+        m_charRenameEdit->setText(name);
+        if (m_stack->currentIndex() == Page_CharacterDetail)
+            setWindowTitle(name.isEmpty() ? QApplication::applicationDisplayName() : name);
+        const bool enabled = c.value(QStringLiteral("enabled")).toBool();
+        m_detailResetButton->setEnabled(enabled && m_bridge->runtimeAvailable());
         const QString modelPath = c.value(QStringLiteral("model")).toString();
         m_charModelPathLabel->setText(QFileInfo(modelPath).fileName().isEmpty() ? modelPath : QFileInfo(modelPath).fileName());
         m_charModelPathLabel->setToolTip(modelPath);
@@ -3111,15 +3891,36 @@ void MainWindow::syncCharacterDetailFromBridge()
                 : QStringLiteral("Choose a different model file"));
         }
         if (m_characterSyncStatus) {
-            const bool synced = c.value(QStringLiteral("overrides")).toMap().isEmpty();
+            const bool customBehavior = !c.value(QStringLiteral("overrides")).toMap().isEmpty();
+            const bool customScale = !c.value(QStringLiteral("scaleOverride")).toMap().isEmpty();
+            const bool synced = !customBehavior && !customScale;
             m_characterSyncButton->setEnabled(!synced && !m_bridge->busy() && m_bridge->runtimeAvailable());
             m_characterSyncStatus->setText(synced
                 ? QStringLiteral("Synced with defaults. Shared settings follow future default changes.")
-                : QStringLiteral("Independent settings. Shared settings stay unchanged when defaults change."));
+                : customBehavior
+                    ? QStringLiteral("Uses independent behavior settings. See Scale for scale inheritance.")
+                    : QStringLiteral("Uses a custom scale. Other settings follow defaults."));
         }
     }
 
     m_updatingUi = false;
+}
+
+QString MainWindow::animationPlaylistKey() const
+{
+    return QStringList{QStringLiteral("idlePlaylist"), QStringLiteral("walkPlaylist"),
+                       QStringLiteral("sitPlaylist"), QStringLiteral("layPlaylist")}
+        .value(m_charAnimCategoryCombo->currentIndex());
+}
+
+void MainWindow::syncAnimationWeight()
+{
+    const auto *item = m_charAnimList->currentItem();
+    const auto settings = m_editingDefaults ? m_bridge->defaults() : currentCharacter().value(QStringLiteral("settings")).toMap();
+    const auto playlist = settings.value(animationPlaylistKey()).toMap();
+    const int index = item ? playlist.value(QStringLiteral("clips")).toStringList().indexOf(item->data(Qt::UserRole).toString()) : -1;
+    m_animationWeight->setEnabled(index >= 0);
+    m_animationWeight->setValue(index >= 0 ? playlist.value(QStringLiteral("weights")).toList().value(index, 1).toInt() : 1);
 }
 
 void MainWindow::saveRigSettings(const QVariantMap &rigSettings)
@@ -3166,6 +3967,24 @@ void MainWindow::rebuildRigTree(const QVariantMap &tree, const QString &selected
     const QVariantMap settings = currentCharacter().value(QStringLiteral("settings")).toMap();
     const QVariantMap rigSettings = settings.value(QStringLiteral("rig")).toMap();
     const QVariantMap mappingOverrides = rigSettings.value(QStringLiteral("mappingOverrides")).toMap();
+    // Build nodeId -> groupName lookup for the Group column.
+    QHash<QString, QString> nodeGroupNames;
+    const auto autoSprings = tree.value(QStringLiteral("automaticSprings")).toList();
+    for (const QVariant &entry : autoSprings) {
+        const auto group = entry.toMap();
+        for (const auto &node : group.value(QStringLiteral("nodeIds")).toList())
+            nodeGroupNames.insert(node.toString(), group.value(QStringLiteral("name")).toString());
+    }
+    const QVariantMap org = boneOrganization(rigSettings);
+    for (const QVariant &gv : org.value(QStringLiteral("groups")).toList()) {
+        const QVariantMap gm = gv.toMap();
+        const QString gname = gm.value(QStringLiteral("name")).toString();
+        const QString gid = gm.value(QStringLiteral("id")).toString();
+        if (gid == QStringLiteral("default") || gname.isEmpty())
+            continue;
+        for (const QString &nid : effectiveGroupNodes(gm, tree))
+            nodeGroupNames.insert(nid, gname);
+    }
     const QStringList selection = m_rigSelectionIds.isEmpty() && !selectedNode.isEmpty()
         ? QStringList{selectedNode} : m_rigSelectionIds;
     m_rigTree->blockSignals(true);
@@ -3185,6 +4004,7 @@ void MainWindow::rebuildRigTree(const QVariantMap &tree, const QString &selected
             ? (mappingOverrides.value(id).isNull() ? QStringLiteral("Unmapped") : QStringLiteral("Manual: %1").arg(canonical))
             : (canonical.isEmpty() ? QStringLiteral("Unmapped") : QStringLiteral("Automatic: %1").arg(canonical));
         item->setText(1, mappingStatus);
+        item->setText(2, nodeGroupNames.value(id, QStringLiteral("Unassigned")));
         if (!spring.isEmpty()) {
             item->setText(1, item->text(1) + QStringLiteral(" (Spring)"));
             item->setToolTip(0, QStringLiteral("Imported spring settings: stiffness %1, damping %2, gravity %3")
@@ -3195,6 +4015,48 @@ void MainWindow::rebuildRigTree(const QVariantMap &tree, const QString &selected
         item->setData(0, Qt::UserRole, id);
         item->setData(0, Qt::UserRole + 1, node);
         items.insert(id, item);
+    }
+
+    // Update compact core humanoid mapping health summary (e.g. "Core mapping: 22/22 ready" or "Missing core mapping ...").
+    if (m_rigStatusLabel && !nodes.isEmpty()) {
+        static const QStringList kCoreBones = {
+            QStringLiteral("hips"), QStringLiteral("spine"), QStringLiteral("chest"),
+            QStringLiteral("upperChest"), QStringLiteral("neck"), QStringLiteral("head"),
+            QStringLiteral("leftShoulder"), QStringLiteral("leftUpperArm"), QStringLiteral("leftLowerArm"), QStringLiteral("leftHand"),
+            QStringLiteral("rightShoulder"), QStringLiteral("rightUpperArm"), QStringLiteral("rightLowerArm"), QStringLiteral("rightHand"),
+            QStringLiteral("leftUpperLeg"), QStringLiteral("leftLowerLeg"), QStringLiteral("leftFoot"), QStringLiteral("leftToes"),
+            QStringLiteral("rightUpperLeg"), QStringLiteral("rightLowerLeg"), QStringLiteral("rightFoot"), QStringLiteral("rightToes"),
+        };
+        QSet<QString> mappedLower;
+        for (const QVariant &entry : nodes) {
+            const QString cid = entry.toMap().value(QStringLiteral("canonicalId")).toString().toLower();
+            if (!cid.isEmpty())
+                mappedLower.insert(cid);
+        }
+        QStringList missing;
+        for (const QString &req : kCoreBones) {
+            if (!mappedLower.contains(req.toLower()))
+                missing.append(req);
+        }
+        const int nativeConstraints = tree.value(QStringLiteral("appendConstraintsCount")).toInt();
+        const int cycleDiag = tree.value(QStringLiteral("cycleDiagnostics")).toInt();
+        QString status;
+        if (missing.isEmpty()) {
+            status = QStringLiteral("Core mapping: %1/%1 ready").arg(kCoreBones.size());
+            m_rigStatusLabel->setToolTip(QStringLiteral("All core humanoid bones are mapped."));
+        } else {
+            status = QStringLiteral("Missing core mapping (%1/%2): %3")
+                .arg(kCoreBones.size() - missing.size())
+                .arg(kCoreBones.size())
+                .arg(missing.join(QStringLiteral(", ")));
+            m_rigStatusLabel->setToolTip(status);
+        }
+        if (nativeConstraints > 0)
+            status += QStringLiteral("\nNative constraints: %1").arg(nativeConstraints);
+        if (cycleDiag > 0)
+            status += QStringLiteral("\nWarning: %1 cyclic constraint(s)").arg(cycleDiag);
+        m_rigStatusLabel->setText(status);
+        m_rigStatusLabel->show();
     }
 
     if (m_rigViewCombo && m_rigViewCombo->currentData().toString() == QStringLiteral("semantic")) {
@@ -3262,6 +4124,31 @@ void MainWindow::syncRigUi(const QVariantMap &character, const QVariantMap &sett
         return;
     const bool wasUpdatingUi = m_updatingUi;
     m_updatingUi = true;
+
+    if (m_rigRulesPage) {
+        const QVariantMap overrides = character.value(QStringLiteral("overrides")).toMap();
+        const bool hasLocalOverride = !m_editingDefaults && (
+            overrides.contains(QStringLiteral("boneAssignmentPolicy")) ||
+            overrides.contains(QStringLiteral("boneAssignmentRules")));
+        const bool inheriting = !m_editingDefaults && !hasLocalOverride;
+        m_rigRulesPage->setContext(m_editingDefaults, inheriting);
+
+        const QVariantMap source = inheriting ? m_bridge->defaults() : settings;
+        const QString policy = source.value(QStringLiteral("boneAssignmentPolicy"), QStringLiteral("auto")).toString();
+        const QVariantList rules = source.value(QStringLiteral("boneAssignmentRules")).toList();
+        m_rigRulesPage->setState(policy, rules);
+
+        if (!m_editingDefaults) {
+            const QVariantMap tree = m_bridge->rigTree();
+            QStringList targets;
+            for (const QVariant &entry : tree.value(QStringLiteral("mappingTargets")).toList())
+                targets.append(entry.toMap().value(QStringLiteral("id")).toString());
+            m_rigRulesPage->setRigNodes(tree.value(QStringLiteral("nodes")).toList(), targets);
+        } else {
+            m_rigRulesPage->setRigNodes({}, {});
+        }
+    }
+
     const QVariantMap rig = settings.value(QStringLiteral("rig")).toMap();
     const QVariantMap grouping = boneOrganization(rig);
     const QVariantList groups = grouping.value(QStringLiteral("groups")).toList();
@@ -3309,10 +4196,14 @@ void MainWindow::syncRigUi(const QVariantMap &character, const QVariantMap &sett
             }
         }
     }
-    m_boneGroupInfo->setText(QStringLiteral("%1 bones assigned. Unassigned contains bones without an organization group. Assign selected moves bones to this group and updates their motion owner.")
-        .arg(members));
+    const QString groupName = m_boneGroupCombo->currentText();
+    m_boneGroupInfo->setText(QStringLiteral("%1 bones in %2.").arg(members).arg(groupName));
+    m_boneGroupInfo->setAccessibleName(QStringLiteral("Bone group membership"));
+    QString groupHelp = QStringLiteral("Unassigned contains bones without an organization group. Assign selected moves bones to this group and updates their motion owner.");
     if (automaticBody)
-        m_boneGroupInfo->setText(m_boneGroupInfo->text() + QStringLiteral(" Body follows mapped humanoid bones until its membership is edited."));
+        groupHelp += QStringLiteral(" Body follows mapped humanoid bones until its membership is edited.");
+    if (auto *helpBtn = findChild<QToolButton *>(QStringLiteral("boneGroupHelpButton")))
+        helpBtn->setToolTip(groupHelp);
 
     const QVariantList presets = m_bridge->springPresets();
     {
@@ -3325,7 +4216,14 @@ void MainWindow::syncRigUi(const QVariantMap &character, const QVariantMap &sett
             m_springPresetCombo->setItemData(index, preset, Qt::UserRole + 1);
         }
     }
-    const QVariantList springs = rig.value(QStringLiteral("springGroups")).toList();
+    QVariantList springs = rig.value(QStringLiteral("springGroups")).toList();
+    for (const auto &entry : m_bridge->rigTree().value(QStringLiteral("automaticSprings")).toList()) {
+        const auto id = entry.toMap().value(QStringLiteral("id"));
+        if (std::none_of(springs.cbegin(), springs.cend(), [&id](const QVariant &saved) {
+            return saved.toMap().value(QStringLiteral("id")) == id;
+        }))
+            springs.append(entry);
+    }
     QVariantList physicsGroups = groups;
     QSet<QString> physicsGroupIds;
     for (const QVariant &value : groups)
@@ -3416,8 +4314,9 @@ void MainWindow::syncRigUi(const QVariantMap &character, const QVariantMap &sett
                     if ((a == first && b == second) || (a == second && b == first)) { checked = true; break; }
                 }
                 auto *cell = new QTableWidgetItem();
-                cell->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+                cell->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
                 cell->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+                cell->setTextAlignment(Qt::AlignCenter);
                 m_collisionMatrix->setItem(row, column, cell);
             }
         }
@@ -3521,156 +4420,208 @@ void MainWindow::updateDependentControlStates()
 
 void MainWindow::syncEmotesFromBridge()
 {
+    // EmotesPage synchronizes directly from RuntimeBridge::emoteChanged/stateChanged.
+}
+
+void MainWindow::syncGraphicsSelectors()
+{
+    const auto typeLabel = [](const QString &type) {
+        if (type == QStringLiteral("discreteGpu")) return QStringLiteral("Discrete");
+        if (type == QStringLiteral("integratedGpu")) return QStringLiteral("Integrated");
+        if (type == QStringLiteral("virtualGpu")) return QStringLiteral("Virtual");
+        if (type == QStringLiteral("cpu")) return QStringLiteral("Software");
+        return QString();
+    };
+    const auto formatBackend = [](const QString &raw) {
+        const QString lower = raw.trimmed().toLower();
+        if (lower == QStringLiteral("vulkan")) return QStringLiteral("Vulkan");
+        if (lower == QStringLiteral("gl") || lower == QStringLiteral("opengl")) return QStringLiteral("OpenGL");
+        if (lower == QStringLiteral("dx12")) return QStringLiteral("DirectX 12");
+        if (lower == QStringLiteral("metal")) return QStringLiteral("Metal");
+        return raw.isEmpty() ? QStringLiteral("Not active") : raw;
+    };
+    const auto updateGpuFields = [&formatBackend](const QVariantMap &status, const QString &inactiveStatus,
+                                                  QLabel *deviceLabel, QLabel *backendLabel,
+                                                  QLabel *driverLabel, QLabel *statusLabel) {
+        const bool verified = status.value(QStringLiteral("verified")).toBool();
+        const QString name = status.value(QStringLiteral("activeName")).toString();
+        const QString backend = status.value(QStringLiteral("activeBackend")).toString();
+        const QString driver = status.value(QStringLiteral("activeDriver")).toString();
+        const QString fallback = status.value(QStringLiteral("fallbackReason")).toString();
+        if (deviceLabel)
+            deviceLabel->setText(verified && !name.isEmpty() ? name : QStringLiteral("Not active"));
+        if (backendLabel)
+            backendLabel->setText(verified && !backend.isEmpty() ? formatBackend(backend) : QStringLiteral("Not active"));
+        if (driverLabel)
+            driverLabel->setText(verified && !driver.isEmpty() ? driver : tr("Unavailable"));
+        if (statusLabel) {
+            if (verified && !name.isEmpty())
+                statusLabel->setText(fallback.isEmpty() ? QStringLiteral("Active")
+                                                        : QStringLiteral("Fallback: %1").arg(fallback));
+            else
+                statusLabel->setText(fallback.isEmpty() ? inactiveStatus : fallback);
+        }
+    };
+    struct SystemDrmGpu {
+        QString pciBusId;
+        QString name;
+        QString deviceType;
+        QString kernelDriver;
+    };
+    const auto detectSystemGpus = []() -> QList<SystemDrmGpu> {
+        QList<SystemDrmGpu> found;
+#ifdef Q_OS_LINUX
+        const QDir drm(QStringLiteral("/sys/class/drm"));
+        const QStringList cards = drm.entryList({QStringLiteral("card*")}, QDir::Dirs | QDir::NoDotAndDotDot);
+        QSet<QString> seen;
+        for (const QString &card : cards) {
+            if (card.contains(u'-'))
+                continue;
+            const QString devPath = drm.filePath(card + QStringLiteral("/device"));
+            const QString canonical = QFileInfo(devPath).canonicalFilePath();
+            if (canonical.isEmpty())
+                continue;
+            const QString slot = QFileInfo(canonical).fileName();
+            if (slot.isEmpty() || seen.contains(slot))
+                continue;
+            seen.insert(slot);
+            QFile vendorFile(devPath + QStringLiteral("/vendor"));
+            QFile deviceFile(devPath + QStringLiteral("/device"));
+            QString vendor, device;
+            if (vendorFile.open(QIODevice::ReadOnly))
+                vendor = QString::fromUtf8(vendorFile.readAll()).trimmed().toLower();
+            if (deviceFile.open(QIODevice::ReadOnly))
+                device = QString::fromUtf8(deviceFile.readAll()).trimmed().toLower();
+            const QString driver = QFileInfo(QFileInfo(devPath + QStringLiteral("/driver")).canonicalFilePath()).fileName();
+            QString name = QStringLiteral("GPU [%1:%2]").arg(vendor, device);
+            QProcess lspci;
+            lspci.start(QStringLiteral("lspci"), {QStringLiteral("-s"), slot});
+            if (lspci.waitForFinished(500) && lspci.exitCode() == 0) {
+                const QString line = QString::fromUtf8(lspci.readAllStandardOutput()).trimmed();
+                const int colon = line.indexOf(QStringLiteral(": "));
+                if (colon > 0)
+                    name = line.mid(colon + 2).section(QStringLiteral(" (rev"), 0, 0).trimmed();
+            }
+            const QString devType = (vendor == QStringLiteral("0x8086") || vendor == QStringLiteral("0x1002"))
+                && slot.startsWith(QStringLiteral("0000:00:"))
+                ? QStringLiteral("integratedGpu") : QStringLiteral("discreteGpu");
+            found.append({slot, name, devType, driver});
+        }
+#endif
+        return found;
+    };
+    const QList<SystemDrmGpu> systemGpus = detectSystemGpus();
+
+    const bool wasUpdating = m_updatingUi;
     m_updatingUi = true;
-    const QVariantMap session = m_bridge->emoteSession();
-    const bool playing = session.value(QStringLiteral("playing")).toBool();
-    const double pos = session.value(QStringLiteral("positionSeconds")).toDouble();
-    const double dur = session.value(QStringLiteral("durationSeconds")).toDouble();
-    const double vol = session.value(QStringLiteral("volume")).toDouble();
 
-    if (m_danceCombo) {
-        m_danceCombo->clear();
-        for (const auto &entry : m_bridge->dances()) {
-            const QVariantMap d = entry.toMap();
-            m_danceCombo->addItem(d.value(QStringLiteral("name")).toString(), d.value(QStringLiteral("id")));
+    if (m_guiGpuCombo && m_appearance) {
+        const QSignalBlocker block(m_guiGpuCombo);
+        m_guiGpuCombo->clear();
+        m_guiGpuCombo->addItem(QStringLiteral("Automatic"), QString());
+        auto *guiModel = qobject_cast<QStandardItemModel *>(m_guiGpuCombo->model());
+        QSet<QString> seenBuses;
+        const QVariantList adapters = m_appearance->guiGpuAdapters();
+        for (const QVariant &entry : adapters) {
+            const QVariantMap info = entry.toMap();
+            const QString id = info.value(QStringLiteral("id")).toString();
+            const QString name = info.value(QStringLiteral("name")).toString();
+            const QString kind = typeLabel(info.value(QStringLiteral("deviceType")).toString());
+            const QString bus = info.value(QStringLiteral("pciBusId")).toString();
+            if (!bus.isEmpty())
+                seenBuses.insert(bus);
+            QString label = kind.isEmpty() ? name : QStringLiteral("%1 (%2)").arg(name, kind);
+            if (!bus.isEmpty())
+                label += QStringLiteral(" [%1]").arg(bus);
+            m_guiGpuCombo->addItem(label, id);
         }
-        const int dIdx = m_danceCombo->findData(m_bridge->activeDanceId());
-        if (dIdx >= 0)
-            m_danceCombo->setCurrentIndex(dIdx);
-        else if (m_danceCombo->count() == 0)
-            m_danceCombo->addItem(QStringLiteral("No dance selected"), QString());
-    }
-
-    const QString audioName = session.value(QStringLiteral("audioName"), QStringLiteral("No paired audio")).toString();
-    if (m_danceAudioLabel) {
-        m_danceAudioLabel->setText(audioName);
-        m_danceAudioLabel->setToolTip(session.value(QStringLiteral("audioPath")).toString());
-    }
-
-    m_timelineSlider->setMaximum(qMax(1, static_cast<int>(dur)));
-    if (!m_timelineSlider->isSliderDown()) {
-        m_timelineSlider->setValue(static_cast<int>(pos));
-        m_timeDisplayLabel->setText(QStringLiteral("%1 / %2").arg(formatTime(pos), formatTime(dur)));
-    }
-
-    const QVariantMap env = m_bridge->environment();
-    if (m_emoteLockXCheck) m_emoteLockXCheck->setChecked(env.value(QStringLiteral("danceLockX")).toBool());
-    if (m_emoteLockYCheck) m_emoteLockYCheck->setChecked(env.value(QStringLiteral("danceLockY")).toBool());
-    if (m_emoteLockZCheck) m_emoteLockZCheck->setChecked(env.value(QStringLiteral("danceLockZ")).toBool());
-
-    const QVariantMap assignments = session.value(QStringLiteral("assignments")).toMap();
-    const QString danceId = m_bridge->activeDanceId();
-    bool hasPairedDance = false;
-    for (const auto &entry : m_bridge->companions()) {
-        const QVariantMap c = entry.toMap();
-        if (!c.value(QStringLiteral("enabled")).toBool())
-            continue;
-        if (!assignments.value(c.value(QStringLiteral("id")).toString()).toString().isEmpty()) {
-            hasPairedDance = true;
-            break;
+        for (const SystemDrmGpu &gpu : systemGpus) {
+            if (seenBuses.contains(gpu.pciBusId))
+                continue;
+            const QString kind = typeLabel(gpu.deviceType);
+            const QString label = QStringLiteral("%1 (%2) [%3] (No Vulkan driver)")
+                                      .arg(gpu.name, kind.isEmpty() ? QStringLiteral("GPU") : kind, gpu.pciBusId);
+            m_guiGpuCombo->addItem(label, QStringLiteral("drm:%1").arg(gpu.pciBusId));
+            if (guiModel) {
+                if (auto *item = guiModel->item(m_guiGpuCombo->count() - 1)) {
+                    item->setEnabled(false);
+                    item->setToolTip(QStringLiteral("Detected via DRM (%1), but no Vulkan ICD/driver is available for wgpu.")
+                                         .arg(gpu.kernelDriver.isEmpty() ? QStringLiteral("unknown") : gpu.kernelDriver));
+                }
+            }
         }
-    }
-    const bool hasActiveDance = session.value(QStringLiteral("hasActiveDance")).toBool();
-    const bool canPlay = !danceId.isEmpty() && hasPairedDance;
-    const bool canStop = hasActiveDance || playing;
-
-    m_playbackGroup->setVisible(canPlay || canStop);
-    m_playButton->setEnabled(canPlay || playing);
-    m_stopButton->setEnabled(canStop);
-    m_timelineSlider->setEnabled((canPlay || canStop) && dur > 0.0);
-
-    m_playButton->setText(playing ? QStringLiteral("Pause") : QStringLiteral("Play"));
-    m_playButton->setIcon(LucideIcon::icon(playing ? QStringLiteral("pause") : QStringLiteral("play"), palette(), 16));
-
-    m_muteButton->setIcon(LucideIcon::icon(vol <= 0.001 ? QStringLiteral("volume-x") : QStringLiteral("volume-2"), palette(), 16));
-    if (!m_volumeSlider->isSliderDown())
-        m_volumeSlider->setValue(static_cast<int>(vol * 100.0));
-
-    const QVariantList emotes = m_bridge->availableEmotes();
-
-    QStringList keyParts{danceId};
-    for (const auto &entry : m_bridge->companions()) {
-        const QVariantMap c = entry.toMap();
-        if (!c.value(QStringLiteral("enabled")).toBool())
-            continue;
-        const QString id = c.value(QStringLiteral("id")).toString();
-        keyParts << id << c.value(QStringLiteral("name")).toString() << assignments.value(id).toString();
-    }
-    for (const auto &emoteEntry : emotes) {
-        const QVariantMap em = emoteEntry.toMap();
-        keyParts << em.value(QStringLiteral("id")).toString() << em.value(QStringLiteral("label")).toString();
-    }
-    const QString assignmentsKey = keyParts.join(QLatin1Char('|'));
-    if (assignmentsKey == m_lastAssignmentsKey) {
-        m_updatingUi = false;
-        return;
-    }
-    m_lastAssignmentsKey = assignmentsKey;
-
-    // Rebuild character pairing rows for the active dance
-    while (QLayoutItem *item = m_assignmentsLayout->takeAt(0)) {
-        if (QWidget *w = item->widget()) {
-            w->hide();
-            w->deleteLater();
+        const QString saved = m_appearance->guiGpuId();
+        int idx = m_guiGpuCombo->findData(saved);
+        if (idx < 0 && !saved.isEmpty()) {
+            m_guiGpuCombo->addItem(QStringLiteral("%1 (Unavailable)").arg(saved), saved);
+            idx = m_guiGpuCombo->count() - 1;
         }
-        delete item;
+        m_guiGpuCombo->setCurrentIndex(qMax(0, idx));
+        updateGpuFields(m_appearance->guiGpuStatus(),
+                        QStringLiteral("Used for GPU-accelerated UI & material rendering (2D widgets use CPU raster)."),
+                        m_guiGpuDeviceLabel, m_guiGpuBackendLabel, m_guiGpuDriverLabel, m_guiGpuStatusLabel);
     }
 
-    bool hasActiveCompanion = false;
-    for (const auto &entry : m_bridge->companions()) {
-        const QVariantMap c = entry.toMap();
-        if (!c.value(QStringLiteral("enabled")).toBool())
-            continue;
-        hasActiveCompanion = true;
-        const QString id = c.value(QStringLiteral("id")).toString();
-        const QString assignedClip = assignments.value(id).toString();
-
-        auto *rowWidget = new QWidget(this);
-        auto *row = new QHBoxLayout(rowWidget);
-        row->setContentsMargins(0, 2, 0, 2);
-        row->setSpacing(6);
-
-        auto *nameLabel = new ElidedLabel(c.value(QStringLiteral("name")).toString(), Qt::ElideRight, rowWidget);
-        auto *combo = new QComboBox(rowWidget);
-        combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        combo->setMinimumContentsLength(14);
-        combo->addItem(QStringLiteral("None"), QString());
-        for (const auto &emoteEntry : emotes) {
-            const QVariantMap em = emoteEntry.toMap();
-            combo->addItem(em.value(QStringLiteral("label")).toString(), em.value(QStringLiteral("id")).toString());
+    if (m_modelGpuCombo) {
+        const QSignalBlocker block(m_modelGpuCombo);
+        m_modelGpuCombo->clear();
+        m_modelGpuCombo->addItem(QStringLiteral("Automatic"), QString());
+        QSet<QString> seenBuses;
+        const QVariantList adapters = m_bridge->graphicsAdapters();
+        auto *model = qobject_cast<QStandardItemModel *>(m_modelGpuCombo->model());
+        for (const QVariant &entry : adapters) {
+            const QVariantMap info = entry.toMap();
+            const QString id = info.value(QStringLiteral("id")).toString();
+            const QString name = info.value(QStringLiteral("name")).toString();
+            const QString kind = typeLabel(info.value(QStringLiteral("deviceType")).toString());
+            const QString bus = info.value(QStringLiteral("pciBusId")).toString();
+            if (!bus.isEmpty())
+                seenBuses.insert(bus);
+            const bool supported = info.value(QStringLiteral("supportsModelRenderer"), true).toBool();
+            const QString reason = info.value(QStringLiteral("unusableReason")).toString();
+            QString label = kind.isEmpty() ? name : QStringLiteral("%1 (%2)").arg(name, kind);
+            if (!bus.isEmpty())
+                label += QStringLiteral(" [%1]").arg(bus);
+            if (!supported)
+                label += QStringLiteral(" (Unsupported)");
+            m_modelGpuCombo->addItem(label, id);
+            if (model && !supported) {
+                if (auto *item = model->item(m_modelGpuCombo->count() - 1)) {
+                    item->setEnabled(false);
+                    if (!reason.isEmpty())
+                        item->setToolTip(reason);
+                }
+            }
         }
-        const int idx = combo->findData(assignedClip);
-        combo->setCurrentIndex(idx >= 0 ? idx : 0);
-
-        connect(combo, &QComboBox::activated, this, [this, danceId, id, combo](int index) {
-            m_bridge->assignDanceMotion(danceId, id, combo->itemData(index).toString());
-        });
-
-        auto *browseMotionBtn = new QPushButton(LucideIcon::icon(QStringLiteral("folder-open"), palette(), 14),
-                                                QString(), rowWidget);
-        browseMotionBtn->setFixedSize(28, 28);
-        browseMotionBtn->setIconSize(QSize(14, 14));
-        browseMotionBtn->setToolTip(QStringLiteral("Assign motion file for %1").arg(c.value(QStringLiteral("name")).toString()));
-        connect(browseMotionBtn, &QPushButton::clicked, this, [this, danceId, id, name = c.value(QStringLiteral("name")).toString()] {
-            const QString filter = buildCombinedFilter(
-                QStringLiteral("Supported Motions"), m_bridge->motionProviders(), QStringLiteral("*.vrma *.dcmotion *.vmd *.anim"));
-            const QString file = QFileDialog::getOpenFileName(
-                this, QStringLiteral("Assign Motion for %1").arg(name), QString(), filter);
-            if (!file.isEmpty())
-                m_bridge->assignDanceMotion(danceId, id, file);
-        });
-
-        row->addWidget(nameLabel, 1);
-        row->addWidget(combo, 1);
-        row->addWidget(browseMotionBtn);
-        m_assignmentsLayout->addWidget(rowWidget);
+        for (const SystemDrmGpu &gpu : systemGpus) {
+            if (seenBuses.contains(gpu.pciBusId))
+                continue;
+            const QString kind = typeLabel(gpu.deviceType);
+            const QString label = QStringLiteral("%1 (%2) [%3] (No Vulkan driver)")
+                                      .arg(gpu.name, kind.isEmpty() ? QStringLiteral("GPU") : kind, gpu.pciBusId);
+            m_modelGpuCombo->addItem(label, QStringLiteral("drm:%1").arg(gpu.pciBusId));
+            if (model) {
+                if (auto *item = model->item(m_modelGpuCombo->count() - 1)) {
+                    item->setEnabled(false);
+                    item->setToolTip(QStringLiteral("Detected via DRM (%1), but no Vulkan ICD/driver is available for wgpu.")
+                                         .arg(gpu.kernelDriver.isEmpty() ? QStringLiteral("unknown") : gpu.kernelDriver));
+                }
+            }
+        }
+        const QString saved = m_bridge->modelGpu();
+        int idx = m_modelGpuCombo->findData(saved);
+        if (idx < 0 && !saved.isEmpty()) {
+            m_modelGpuCombo->addItem(QStringLiteral("%1 (Unavailable)").arg(saved), saved);
+            idx = m_modelGpuCombo->count() - 1;
+        }
+        m_modelGpuCombo->setCurrentIndex(qMax(0, idx));
+        m_modelGpuCombo->setEnabled(m_bridge->runtimeAvailable());
+        updateGpuFields(m_bridge->modelGpuStatus(),
+                        QStringLiteral("Used for Shared World and Per-Character 3D model renderers."),
+                        m_modelGpuDeviceLabel, m_modelGpuBackendLabel, m_modelGpuDriverLabel, m_modelGpuStatusLabel);
     }
-    if (!hasActiveCompanion) {
-        auto *empty = new QLabel(QStringLiteral("No active characters enabled."), this);
-        empty->setEnabled(false);
-        m_assignmentsLayout->addWidget(empty);
-    }
-    m_updatingUi = false;
+
+    m_updatingUi = wasUpdating;
 }
 
 void MainWindow::syncEnvironmentFromBridge()
@@ -3680,32 +4631,29 @@ void MainWindow::syncEnvironmentFromBridge()
 
     const int modeIdx = m_wanderModeCombo->findData(env.value(QStringLiteral("wanderMode")).toString());
     if (modeIdx >= 0) m_wanderModeCombo->setCurrentIndex(modeIdx);
-    if (m_wanderRegionRow)
-        m_wanderRegionRow->setVisible(m_wanderModeCombo->currentData().toString() == QStringLiteral("inArea"));
+    const bool hasRegion = m_wanderModeCombo->currentData().toString() == QStringLiteral("inArea");
+    m_wanderRegionRow->setVisible(hasRegion);
+    m_wanderRegionCaption->setVisible(hasRegion);
 
     const QVariantMap area = env.value(QStringLiteral("wanderArea")).toMap();
-    m_wanderRegionLabel->setText(area.isEmpty() ? QStringLiteral("No area selected") :
+    const bool areaDefined = area.value(QStringLiteral("width")).toInt() > 0
+        && area.value(QStringLiteral("height")).toInt() > 0;
+    m_wanderRegionLabel->setText(!areaDefined ? QStringLiteral("No area selected") :
         QStringLiteral("%1 x %2 at (%3, %4)")
             .arg(area.value(QStringLiteral("width")).toInt())
             .arg(area.value(QStringLiteral("height")).toInt())
             .arg(area.value(QStringLiteral("x")).toInt())
             .arg(area.value(QStringLiteral("y")).toInt()));
 
-    const bool collisions = env.value(QStringLiteral("collisionSurfaces")).toBool();
-    m_collisionCheck->setChecked(collisions);
-    m_collideWindowsCheck->setChecked(env.value(QStringLiteral("collideWindows")).toBool());
-    m_collidePanelsCheck->setChecked(env.value(QStringLiteral("collidePanels")).toBool());
-    m_collideWindowsCheck->setEnabled(collisions);
-    m_collidePanelsCheck->setEnabled(collisions);
     if (m_alwaysOnTopCheck)
         m_alwaysOnTopCheck->setChecked(env.value(QStringLiteral("alwaysOnTop"), false).toBool());
-
-    const bool lockX = env.value(QStringLiteral("danceLockX")).toBool();
-    const bool lockY = env.value(QStringLiteral("danceLockY")).toBool();
-    const bool lockZ = env.value(QStringLiteral("danceLockZ")).toBool();
-    if (m_emoteLockXCheck) m_emoteLockXCheck->setChecked(lockX);
-    if (m_emoteLockYCheck) m_emoteLockYCheck->setChecked(lockY);
-    if (m_emoteLockZCheck) m_emoteLockZCheck->setChecked(lockZ);
+    if (m_cameraProjectionCombo) {
+        const QString proj = env.value(QStringLiteral("cameraProjection"), QStringLiteral("perspective")).toString();
+        const int idx = m_cameraProjectionCombo->findData(proj);
+        if (idx >= 0) m_cameraProjectionCombo->setCurrentIndex(idx);
+    }
+    if (m_pickingDebugCheck)
+        m_pickingDebugCheck->setChecked(env.value(QStringLiteral("pickingDebug"), false).toBool());
 
     m_updatingUi = false;
 }

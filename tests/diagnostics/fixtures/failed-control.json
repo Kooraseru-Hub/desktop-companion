@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "steps": [
+    {
+      "type": "invoke",
+      "op": "animation.play",
+      "args": {"characterId": {"$ref": "target#/characterId"}, "clipId": "bundled:idle", "loop": true}
+    },
+    {"type": "assert", "actual": "intentional assertion failure", "comparison": "eq", "expected": "different value"}
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "family": "Nord",
+  "upstream": {
+    "repository": "https://github.com/nordtheme/nord",
+    "license": "MIT",
+    "attribution": "Arctic Ice Studio"
+  },
+  "variants": [
+    {
+      "id": "preset:nord/default",
+      "variant": "Nord",
+      "isDark": true,
+      "tokens": {
+        "bg": "#2E3440",
+        "base": "#242933",
+        "surface": "#3B4252",
+        "fg": "#ECEFF4",
+        "subtext": "#D8DEE9",
+        "accent": "#88C0D0",
+        "link": "#81A1C1",
+        "border": "#4C566A"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    }
+  ],
+  "widgetStyle": "modern"
+}

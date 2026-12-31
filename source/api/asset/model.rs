@@ -12,6 +12,32 @@ pub struct Model {
     pub humanoid: Vec<BoneBinding>,
     pub expressions: Vec<Expression>,
     pub spring_chains: Vec<SpringChain>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub append_constraints: Vec<AppendConstraint>,
+}
+
+/// Format-declared bone evaluation ordering and constraint metadata.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BoneEvaluationMetadata {
+    pub deform_layer: i32,
+    pub source_index: u32,
+    pub after_physics: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed_axis: Option<[f32; 3]>,
+}
+
+/// Native append/grant relationship declared explicitly by the model format (e.g. PMX).
+/// Uses stable numeric node indices — never string names — and preserves unclamped finite ratios.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppendConstraint {
+    pub target: u32,
+    pub source: u32,
+    pub ratio: f32,
+    pub inherit_rotation: bool,
+    pub inherit_translation: bool,
+    pub local: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -32,6 +58,8 @@ pub struct Node {
     pub first_person: Option<FirstPerson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub morph_weights: Option<Vec<f32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evaluation: Option<BoneEvaluationMetadata>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]

@@ -1,39 +1,19 @@
 -- hosts/linux/build.luau
 --!strict
 
+const Process = require("@lune/process")
+const Resources = require("../../source/packaging/resources")
+
 local Linux = {}
 
---# Modules
-
-local Process = require("@lune/process")
-local Resources = require("../../source/packaging/resources")
-local CargoChecks = require("../../source/cargo/checks")
-local Hosts = require("@registry/hosts")
-local Shape = require("@registry/shape")
-
---# Functions
-
--- Native preflight uses the installed Linux toolchain; distribution builds still own Docker packaging.
-local function check(operation: CargoChecks.Operation): CargoChecks.Execution
-	assert(Process.os == "linux", "Linux checks require a native Linux runner")
-	return CargoChecks.Execute(operation, { CARGO_BUILD_JOBS = Process.env.CARGO_BUILD_JOBS or "2" }, nil, true)
-end
-
-function Linux.Architecture(): string
-	return CargoChecks.Architecture()
-end
-
-function Linux.Checks(_target: Hosts.Target)
-	return CargoChecks.Checks(check)
-end
-
-function Linux.Run(target: Hosts.Target, _development: boolean?)
-
-	local platform = Shape.Text(target.configuration.platform, "container platform")
+--- Build the Linux distribution and stage its factory resources.
+function Linux.Run(platform: string)
+	assert(platform == "linux/amd64", "unsupported Linux package platform: " .. platform)
 	local docker = Process.exec("docker", { "info", "--format", "{{.OSType}}" })
 	assert(docker.ok and docker.stdout:match("^linux%s*$"), "Linux packaging requires a Linux Docker engine")
 	local buildx = Process.exec("docker", { "buildx", "version" })
 	assert(buildx.ok, "Buildx is required to honor the Dockerfile-specific context exclusions")
+	local stage = "build/results/builds/linux"
 	local result = Process.exec("docker", {
 		"buildx",
 		"build",
@@ -43,11 +23,11 @@ function Linux.Run(target: Hosts.Target, _development: boolean?)
 		"--file",
 		"hosts/linux/Dockerfile",
 		"--output",
-		"type=local,dest=build/results/builds/local",
+		"type=local,dest=" .. stage,
 		".",
 	}, { stdio = "inherit" })
-	assert(result.ok, "Linux distribution build failed for " .. target.name)
-	Resources.Stage(".", "build/results/builds/local/share/desktop-companion/resources")
+	assert(result.ok, "Linux distribution build failed")
+	Resources.Stage(".", stage .. "/share/desktop-companion/resources")
 end
 
 return Linux

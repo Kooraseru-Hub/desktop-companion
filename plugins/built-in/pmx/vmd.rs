@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 const FPS: f32 = 30.0;
 const METERS_PER_UNIT: f32 = 0.08;
-const CANONICAL_HIPS_HEIGHT: f32 = 0.85;
+pub const CANONICAL_HIPS_HEIGHT: f32 = 0.85;
 /// Standard MMD A-pose arm downward angle (~38.5°), matching MMD elbow hinge axes.
 const A_POSE_ARM_RADIANS: f32 = 38.5 * PI / 180.0;
 const KNEE_MIN_ANGLE_RAD: f32 = -PI;
@@ -205,6 +205,8 @@ pub struct VmdSampledMotion {
     pub duration: f32,
     pub times: Vec<f32>,
     pub hips_offsets: Vec<[f32; 3]>,
+    pub root_positions: Vec<[f32; 3]>,
+    pub root_rotations: Vec<[f32; 4]>,
     pub rotations: Vec<(SampledHumanBone, Vec<[f32; 4]>)>,
     pub named_tracks: Vec<VmdNamedTrack>,
     pub morph_tracks: Vec<VmdMorphTrack>,
@@ -230,6 +232,7 @@ struct CanonicalMmdRig {
     ik_solver_name_to_index: HashMap<Vec<u8>, usize>,
     solver_count: usize,
     hips_idx: usize,
+    groove_idx: usize,
     left_foot_idx: usize,
     right_foot_idx: usize,
     tracked_bones: Vec<(SampledHumanBone, usize)>,
@@ -686,6 +689,7 @@ fn build_canonical_mmd_rig(extra_names: &[String]) -> Result<CanonicalMmdRig> {
         ik_solver_name_to_index,
         solver_count,
         hips_idx: hips.as_usize(),
+        groove_idx: groove.as_usize(),
         left_foot_idx: l_foot.as_usize(),
         right_foot_idx: r_foot.as_usize(),
         tracked_bones,
@@ -842,6 +846,9 @@ pub fn sample_vmd_motion(bytes: &[u8]) -> Result<VmdSampledMotion> {
     let mut raw_hips_y = Vec::with_capacity(times.len());
     let mut raw_hips_z = Vec::with_capacity(times.len());
     let mut raw_ankle_y = Vec::with_capacity(times.len());
+    let mut root_positions = Vec::with_capacity(times.len());
+    let mut root_rotations = Vec::with_capacity(times.len());
+    let rest_root_y = rest_matrices[rig.groove_idx].w_axis.y;
     let mut tracks: Vec<Vec<[f32; 4]>> =
         vec![Vec::with_capacity(times.len()); rig.tracked_bones.len()];
     let mut named_tracks: Vec<_> = rig.extra_bones.iter().map(|(name, _)| VmdNamedTrack {
@@ -856,6 +863,13 @@ pub fn sample_vmd_motion(bytes: &[u8]) -> Result<VmdSampledMotion> {
         let frame = t * FPS;
         runtime.evaluate_clip_frame(&clip, frame);
         let world_matrices = runtime.world_matrices();
+
+        // Groove inherits All Parent and Center. Sample the composed transform
+        // before pelvis animation and the rolling floor calculation.
+        let root = world_matrices[rig.groove_idx];
+        root_positions.push([root.w_axis.x * METERS_PER_UNIT,
+            (root.w_axis.y - rest_root_y) * METERS_PER_UNIT, -root.w_axis.z * METERS_PER_UNIT]);
+        root_rotations.push(mmd_quat_to_vca(Quat::from_mat3(&Mat3::from_mat4(root))).to_array());
 
         raw_hips_x.push(world_matrices[rig.hips_idx].w_axis.x - rest_hips_x);
         raw_hips_y.push(world_matrices[rig.hips_idx].w_axis.y - rest_hips_y);
@@ -918,6 +932,8 @@ pub fn sample_vmd_motion(bytes: &[u8]) -> Result<VmdSampledMotion> {
         duration,
         times,
         hips_offsets,
+        root_positions,
+        root_rotations,
         rotations,
         named_tracks,
         morph_tracks,

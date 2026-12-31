@@ -268,9 +268,9 @@ pub enum BoneConnection {
 
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub struct InheritRotateOrTranslation {
-    rotate_or_translation: RotateOrTranslation,
-    bone_index: BoneIndex,
-    weight: f32,
+    pub rotate_or_translation: RotateOrTranslation,
+    pub bone_index: BoneIndex,
+    pub weight: f32,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]

@@ -174,7 +174,7 @@ mod tests {
 
     #[test]
     fn vrm0_and_vrm1_expression_bindings_accept_mmd_mouth_tracks() {
-        let vrm0 = gltf::Gltf::from_slice_without_validation(include_bytes!("../../../assets/workshop/characters/demo.vrm")).unwrap();
+        let vrm0 = gltf::Gltf::from_slice_without_validation(include_bytes!("../../../content/workshop/characters/demo.vrm")).unwrap();
         let old = bevy_vrm::extensions::expression_bindings(&vrm0);
         let old_binding = old.values().flatten().find(|binding| binding.names.iter().any(|name| name == "a")).unwrap().clone();
         let vrm1 = br#"{"asset":{"version":"2.0"},"nodes":[{"mesh":0}],"meshes":[{"primitives":[]}],"extensionsUsed":["VRMC_vrm"],"extensions":{"VRMC_vrm":{"expressions":{"preset":{"aa":{"morphTargetBinds":[{"node":0,"index":1,"weight":0.75}]}}}}}}"#;

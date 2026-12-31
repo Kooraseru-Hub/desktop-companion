@@ -1,0 +1,98 @@
+{
+  "family": "Rosé Pine",
+  "upstream": {
+    "repository": "https://github.com/rose-pine/rose-pine-theme",
+    "license": "MIT",
+    "attribution": "Rosé Pine"
+  },
+  "variants": [
+    {
+      "id": "preset:rose-pine/main",
+      "variant": "Main",
+      "isDark": true,
+      "tokens": {
+        "bg": "#191724",
+        "base": "#1F1D2E",
+        "surface": "#26233A",
+        "fg": "#E0DEF4",
+        "subtext": "#908CAA",
+        "accent": "#C4A7E7",
+        "link": "#9CCFD8",
+        "border": "#403D52"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    },
+    {
+      "id": "preset:rose-pine/moon",
+      "variant": "Moon",
+      "isDark": true,
+      "tokens": {
+        "bg": "#232136",
+        "base": "#2A273F",
+        "surface": "#393552",
+        "fg": "#E0DEF4",
+        "subtext": "#908CAA",
+        "accent": "#C4A7E7",
+        "link": "#9CCFD8",
+        "border": "#44415A"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    },
+    {
+      "id": "preset:rose-pine/dawn",
+      "variant": "Dawn",
+      "isDark": false,
+      "tokens": {
+        "bg": "#FAF4ED",
+        "base": "#FFFAF3",
+        "surface": "#F2E9E1",
+        "fg": "#575279",
+        "subtext": "#797593",
+        "accent": "#907AA9",
+        "link": "#56949F",
+        "border": "#DFDAD9"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    }
+  ],
+  "widgetStyle": "modern"
+}

@@ -1,4 +1,15 @@
 mod app;
+#[cfg(target_os = "linux")]
+#[path = "api/diagnostics/mod.rs"]
+mod diagnostics;
+#[cfg(target_os = "linux")]
+mod debug_cli;
+#[cfg(target_os = "linux")]
+mod debug_scenario;
+#[cfg(target_os = "linux")]
+mod debug_mcp;
+#[cfg(target_os = "linux")]
+mod debug_artifacts;
 #[path = "api/host.rs"]
 mod host_api;
 #[path = "../hosts/mod.rs"]
@@ -45,6 +56,9 @@ fn main() -> anyhow::Result<()> {
     {
         let mut arguments = std::env::args().skip(1);
         let first = arguments.next();
+        if first.as_deref() == Some("debug") {
+            return debug_cli::run(arguments);
+        }
         if first.as_deref() == Some("--shared-world") {
             anyhow::ensure!(
                 arguments.next().is_none(),

@@ -726,7 +726,7 @@ mod tests {
             let source = root.join("input.vrma");
             std::fs::write(
                 &source,
-                include_bytes!("../../../assets/workshop/animations/idle.vrma"),
+                include_bytes!("../../../content/workshop/animations/idle.vrma"),
             )?;
             let library = root.join("library");
             import_at(&library, &source, "idle")?;

@@ -1,0 +1,6 @@
+[
+  {"name":"missing input", "files":["content/missing.vrma"], "defaults":{}},
+  {"name":"undeclared default", "files":["content/idle.vrma"], "defaults":{"idle":"content/missing.vrma"}},
+  {"name":"parent traversal", "files":["content/nested/../idle.vrma"], "defaults":{}},
+  {"name":"absolute path", "files":["/content/idle.vrma"], "defaults":{}}
+]

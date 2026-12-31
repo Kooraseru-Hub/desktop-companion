@@ -9,34 +9,15 @@
         "source/qt/stage-installer.sh"
       ],
       "options": {
-        "cwd": "${workspaceFolder}"
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "DESKTOP_COMPANION_LIVE_DEBUG": "1",
+          "DESKTOP_COMPANION_LIVE_DEBUG_CONTROL": "1"
+        }
       },
       "group": {
         "kind": "build",
         "isDefault": true
-      },
-      "problemMatcher": []
-    },
-    {
-      "label": "Build Installer",
-      "type": "process",
-      "command": "bash",
-      "args": [
-        "source/qt/stage-installer.sh",
-        "--no-run"
-      ],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "group": "build",
-      "problemMatcher": []
-    },
-    {
-      "label": "Launch Staged Installer",
-      "type": "process",
-      "command": "./build/staging/linux-x64/desktop-companion-setup",
-      "options": {
-        "cwd": "${workspaceFolder}"
       },
       "problemMatcher": []
     }

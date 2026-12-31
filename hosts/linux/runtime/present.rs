@@ -2,13 +2,27 @@ use crate::app::rendering::Renderer;
 use anyhow::{Context, Result, bail, ensure};
 use bevy::render::render_resource::TextureViewId;
 use bevy::render::renderer::{RenderAdapter, RenderDevice, RenderInstance, RenderQueue};
-use companion_wayland_gpu::LayerGpuSurface;
-use smithay_client_toolkit::shell::wlr_layer::LayerSurface;
+use companion_wayland_gpu::{LayerGpuSurface, XdgGpuSurface};
+use smithay_client_toolkit::shell::{wlr_layer::LayerSurface, xdg::window::Window};
 use wayland_client::Connection;
 
-/// Owns GPU presentation resources tied to one native layer-shell surface.
+enum NativeSurface {
+    Layer(LayerGpuSurface),
+    Xdg(XdgGpuSurface),
+}
+
+impl NativeSurface {
+    fn surface(&self) -> &wgpu::Surface<'static> {
+        match self {
+            Self::Layer(native) => native.surface(),
+            Self::Xdg(native) => native.surface(),
+        }
+    }
+}
+
+/// Owns GPU presentation resources tied to one native Wayland surface.
 pub struct Presenter {
-    native: LayerGpuSurface,
+    native: NativeSurface,
     config: wgpu::SurfaceConfiguration,
     device: RenderDevice,
     queue: RenderQueue,
@@ -36,12 +50,32 @@ impl Presenter {
         connection: Connection,
         layer: LayerSurface,
     ) -> Result<Self> {
+        let instance = app
+            .sub_app(bevy::render::RenderApp)
+            .world()
+            .resource::<RenderInstance>();
+        let native = NativeSurface::Layer(LayerGpuSurface::new(instance, connection, layer)?);
+        Self::from_native(app, native)
+    }
+
+    pub fn from_app_xdg(
+        app: &bevy::prelude::App,
+        connection: Connection,
+        window: Window,
+    ) -> Result<Self> {
+        let instance = app
+            .sub_app(bevy::render::RenderApp)
+            .world()
+            .resource::<RenderInstance>();
+        let native = NativeSurface::Xdg(XdgGpuSurface::new(instance, connection, window)?);
+        Self::from_native(app, native)
+    }
+
+    fn from_native(app: &bevy::prelude::App, native: NativeSurface) -> Result<Self> {
         let world = app.sub_app(bevy::render::RenderApp).world();
-        let instance = world.resource::<RenderInstance>();
         let adapter = world.resource::<RenderAdapter>();
         let device = world.resource::<RenderDevice>().clone();
         let queue = world.resource::<RenderQueue>().clone();
-        let native = LayerGpuSurface::new(instance, connection, layer)?;
         let caps = native.surface().get_capabilities(adapter);
         ensure!(
             caps.alpha_modes
@@ -60,7 +94,11 @@ impl Presenter {
                 Ok("mailbox") => wgpu::PresentMode::Mailbox,
                 Ok("immediate") => wgpu::PresentMode::Immediate,
                 Ok("fifo-relaxed") => wgpu::PresentMode::FifoRelaxed,
-                Ok("fifo") | Err(_) => wgpu::PresentMode::Fifo,
+                Ok("fifo") => wgpu::PresentMode::Fifo,
+                Err(_) if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) => {
+                    wgpu::PresentMode::Mailbox
+                }
+                Err(_) => wgpu::PresentMode::Fifo,
                 Ok(mode) => bail!("unknown experimental presentation mode {mode}"),
             };
         ensure!(
@@ -70,8 +108,8 @@ impl Presenter {
         );
         let frame_latency =
             match std::env::var("DESKTOP_COMPANION_EXPERIMENT_FRAME_LATENCY").as_deref() {
-                Ok("1") => 1,
-                Ok("2") | Err(_) => 2,
+                Ok("1") | Err(_) => 1,
+                Ok("2") => 2,
                 Ok(value) => bail!("unknown experimental frame latency {value}"),
             };
         if std::env::var_os("DESKTOP_COMPANION_TRACE_WINDOW_FOLLOW").is_some() {
@@ -201,6 +239,11 @@ impl Presenter {
             occlusion_capacity,
             occlusion_limit,
         })
+    }
+
+    /// Returns whether the surface uses non-blocking latest-frame-wins presentation.
+    pub fn is_mailbox(&self) -> bool {
+        matches!(self.config.present_mode, wgpu::PresentMode::Mailbox | wgpu::PresentMode::Immediate)
     }
 
     /// Applies compositor-selected physical dimensions to the surface.

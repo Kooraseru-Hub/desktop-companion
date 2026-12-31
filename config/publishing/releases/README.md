@@ -68,16 +68,12 @@ Declare deliverable globs in the release configuration:
 ```json
 {
   "release": {
-    "assets": ["build/artifacts/application/*.exe"]
+    "assets": ["build/artifacts/application/*.tar.gz"]
   }
 }
 ```
 
-The current template builds Windows fixture executables; these are attached as
-standalone downloads to demonstrate the pipeline. Consuming projects select their
-own apps/archives with these globs. An entry may override `assets`, including `[]`
-for a notes-only release. An omitted setting also produces a notes-only release.
-No GitHub Packages record or registry format is involved.
+The Desktop Companion release attaches the verified Linux archive. An entry may override `assets`, including `[]` for a notes-only release.
 
 Release staging waits for compilation, copies only matching regular files, and
 records SHA-256 hashes. Configured globs matching no files, filename collisions,

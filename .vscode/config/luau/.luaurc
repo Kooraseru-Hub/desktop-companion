@@ -19,9 +19,6 @@
     // External dependencies
     "lute": "@workspace/dependencies/managed/types/lute",
     "std": "@lute/std",
-    "lune": "@workspace/config/luau/luau-lsp/lune",
-    "registry": "@workspace/libraries/registry",
-    "arbor": "@workspace/libraries/arbor",
-    "preflight": "@workspace/libraries/preflight"
+    "lune": "@workspace/config/luau/luau-lsp/lune"
   }
 }

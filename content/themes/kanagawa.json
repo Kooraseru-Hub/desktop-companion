@@ -1,0 +1,98 @@
+{
+  "family": "Kanagawa",
+  "upstream": {
+    "repository": "https://github.com/rebelot/kanagawa.nvim",
+    "license": "MIT",
+    "attribution": "rebelot"
+  },
+  "variants": [
+    {
+      "id": "preset:kanagawa/wave",
+      "variant": "Wave",
+      "isDark": true,
+      "tokens": {
+        "bg": "#1F1F28",
+        "base": "#16161D",
+        "surface": "#2A2A37",
+        "fg": "#DCD7BA",
+        "subtext": "#727169",
+        "accent": "#7E9CD8",
+        "link": "#7FB4CA",
+        "border": "#363646"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    },
+    {
+      "id": "preset:kanagawa/dragon",
+      "variant": "Dragon",
+      "isDark": true,
+      "tokens": {
+        "bg": "#181616",
+        "base": "#0D0C0C",
+        "surface": "#282727",
+        "fg": "#C5C9C5",
+        "subtext": "#737C73",
+        "accent": "#8BA4B0",
+        "link": "#8EA4A2",
+        "border": "#393836"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    },
+    {
+      "id": "preset:kanagawa/lotus",
+      "variant": "Lotus",
+      "isDark": false,
+      "tokens": {
+        "bg": "#F2ECBC",
+        "base": "#F2ECBC",
+        "surface": "#E5DDB0",
+        "fg": "#545464",
+        "subtext": "#8A8980",
+        "accent": "#4D699B",
+        "link": "#597B75",
+        "border": "#D5CEA3"
+      },
+      "mapping": {
+        "window": "bg",
+        "windowText": "fg",
+        "base": "base",
+        "alternateBase": "surface",
+        "surface": "surface",
+        "text": "fg",
+        "subtext": "subtext",
+        "button": "surface",
+        "buttonText": "fg",
+        "accent": "accent",
+        "link": "link",
+        "border": "border"
+      }
+    }
+  ],
+  "widgetStyle": "modern"
+}

@@ -11,9 +11,9 @@ if [[ ${1:-} == --sync-widget ]]; then
     fi
 fi
 
-if [[ -x "$workspace/build/open-desktop-companion" ]]; then
-    exec "$workspace/build/open-desktop-companion" "$@"
+app="$workspace/build/staging/linux-x64/payload/bin/desktop-companion-management"
+if [[ ! -x "$app" ]]; then
+    echo 'Use Run Installer to stage the Qt application.' >&2
+    exit 1
 fi
-
-export DESKTOP_COMPANION_RUNTIME="${DESKTOP_COMPANION_RUNTIME-$workspace/build/temp/cargo/release/desktop-companion}"
-exec "$workspace/build/temp/management/debug/desktop-companion-management" "$@"
+exec "$app" "$@"
