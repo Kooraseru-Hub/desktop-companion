@@ -182,7 +182,7 @@ jobs:
           fi
       - name: resolve organization storage policy
         if: matrix.host.id != 'hostless' && matrix.host.cache_paths != '' && steps.preflight.outputs.compat_key != ''
-        run: echo '{"invalid":"simulated-storage-unavailable"}' > "$RUNNER_TEMP/storage-policy.json"
+        run: node dependencies/managed/packages/ci-packages/storage/storage.cjs resolve > "$RUNNER_TEMP/storage-policy.json"
       - name: check durable snapshot without downloading when GitHub cache is available
         id: persistent-check
         if: matrix.host.id != 'hostless' && matrix.host.cache_paths != '' && steps.preflight.outputs.gh_available == 'true'
@@ -544,7 +544,7 @@ jobs:
           fi
       - name: resolve organization storage policy
         if: matrix.host.id != 'hostless' && matrix.host.cache_paths != '' && steps.build-meta.outputs.compat_key != ''
-        run: echo '{"invalid":"simulated-storage-unavailable"}' > "$RUNNER_TEMP/storage-policy.json"
+        run: node dependencies/managed/packages/ci-packages/storage/storage.cjs resolve > "$RUNNER_TEMP/storage-policy.json"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         if: matrix.host.id != 'hostless' && matrix.host.cache_paths != '' && steps.build-meta.outputs.compat_key != ''
         continue-on-error: true
