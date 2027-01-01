@@ -32,7 +32,7 @@ case "${1:?Select prepare, build or test}" in
         jq -r '.files | to_entries[] | "\(.value.sha256)  \(.key)"' \
             "$destination/share/desktop-companion/resources/manifest.json" > "$destination/factory.sha256"
         (cd "$destination/share/desktop-companion/resources" && sha256sum -c "$destination/factory.sha256")
-        image=$(awk 'NR==2 && $1=="FROM" {print $2}' hosts/linux/Dockerfile)
+        image=$(awk '$1=="FROM" {print $2; exit}' hosts/linux/Dockerfile)
         docker run --rm -v "$destination:/package:ro" "$image" bash -euc '
             dnf -qy install qt6-qtdeclarative qt6-qtsvg libwayland-client mesa-libEGL libxkbcommon jq kwin layer-shell-qt kf6-kcolorscheme kf6-kwindowsystem yaml-cpp
             for file in /package/desktop-companion-setup /package/bin/desktop-companion /package/bin/desktop-companion-management /package/bin/desktop-companion-radial /package/bin/qt-material-worker /package/bin/kwin-glass.so /package/bin/companion-cursor \
