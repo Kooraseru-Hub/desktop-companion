@@ -1680,6 +1680,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "companion-physics"
+version = "0.1.0"
+dependencies = [
+ "glam 0.33.12",
+ "serde",
+]
+
+[[package]]
 name = "companion-plugin-api"
 version = "0.1.0"
 dependencies = [
@@ -2009,6 +2017,7 @@ dependencies = [
  "calloop",
  "calloop-wayland-source",
  "companion-joints",
+ "companion-physics",
  "companion-plugin-api",
  "companion-pmx",
  "companion-unity",

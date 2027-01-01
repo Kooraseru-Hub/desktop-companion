@@ -7,7 +7,7 @@ default-run = "desktop-companion"
 build = "build.rs"
 
 [workspace]
-members = ["../../hosts/linux/windowing/wayland/client", "../api/plugin", "../api/asset", "../api/joints", "../../plugins/built-in/unity", "../../plugins/built-in/vrm", "../../plugins/built-in/pmx"]
+members = ["../../hosts/linux/windowing/wayland/client", "../api/plugin", "../api/asset", "../api/joints", "../physics", "../../plugins/built-in/unity", "../../plugins/built-in/vrm", "../../plugins/built-in/pmx"]
 default-members = ["."]
 exclude = ["../../plugins/built-in/vrm/vendor/bevy_vrm"]
 resolver = "3"
@@ -27,6 +27,7 @@ unity-player-development = []
 [dependencies]
 companion-plugin-api = { path = "../api/plugin" }
 companion-joints = { path = "../api/joints" }
+companion-physics = { path = "../physics" }
 companion-vrm = { path = "../../plugins/built-in/vrm" }
 companion-pmx = { path = "../../plugins/built-in/pmx" }
 virtual-character-asset = { path = "../api/asset" }
