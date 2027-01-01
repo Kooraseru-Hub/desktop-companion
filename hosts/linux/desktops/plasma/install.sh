@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-    echo 'Usage: bash hosts/linux/runtime/plasma/install.sh [--package EXTRACTED_PACKAGE]' >&2
+    echo 'Usage: bash hosts/linux/desktops/plasma/install.sh [--package EXTRACTED_PACKAGE]' >&2
     exit 2
 }
 package=
@@ -49,11 +49,11 @@ if [[ -z "$package" ]]; then
     cmake -S source/qt -B "$qt_target" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF "${qt_options[@]}"
     cmake --build "$qt_target" --parallel "$CARGO_BUILD_JOBS"
     cmake --install "$qt_target" --prefix "$package" --component management
-    cmake -S hosts/linux/runtime/plasma -B "$cmake_target" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOMPANION_WORKBENCH=OFF
+    cmake -S hosts/linux/desktops/plasma -B "$cmake_target" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOMPANION_WORKBENCH=OFF
     cmake --build "$cmake_target" --parallel "$CARGO_BUILD_JOBS"
     install -Dm755 "$rust_target/release/desktop-companion" "$package/bin/desktop-companion"
     install -Dm755 "$cmake_target/companion-cursor" "$package/bin/companion-cursor"
-    install -Dm755 hosts/linux/runtime/plasma/control.sh "$package/bin/desktop-companion-control"
+    install -Dm755 hosts/linux/desktops/plasma/control.sh "$package/bin/desktop-companion-control"
     mkdir -p "$package/plasma"
     cp -a -- "$cmake_target/package" "$package/plasma/package"
     dependencies/managed/bin/lune/lune run source/packaging/linux-resources "$package"

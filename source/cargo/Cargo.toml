@@ -7,7 +7,7 @@ default-run = "desktop-companion"
 build = "build.rs"
 
 [workspace]
-members = ["../../hosts/linux/runtime/wayland", "../api/plugin", "../api/asset", "../api/joints", "../../plugins/built-in/unity", "../../plugins/built-in/vrm", "../../plugins/built-in/pmx"]
+members = ["../../hosts/linux/windowing/wayland/client", "../api/plugin", "../api/asset", "../api/joints", "../../plugins/built-in/unity", "../../plugins/built-in/vrm", "../../plugins/built-in/pmx"]
 default-members = ["."]
 exclude = ["../../plugins/built-in/vrm/vendor/bevy_vrm"]
 resolver = "3"
@@ -52,7 +52,7 @@ uuid = { version = "1", features = ["v4"] }
 rmcp = { version = "3.16", default-features = false, features = ["server", "transport-io"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }
 tempfile = "3"
-companion-wayland-gpu = { path = "../../hosts/linux/runtime/wayland" }
+companion-wayland-gpu = { path = "../../hosts/linux/windowing/wayland/client" }
 nix = { version = "0.31", features = ["signal", "process", "resource", "time"] }
 smithay-client-toolkit = { version = "0.20", default-features = false, features = ["calloop"] }
 wayland-client = "0.31"

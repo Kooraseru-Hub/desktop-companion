@@ -50,7 +50,8 @@ fn main() -> anyhow::Result<()> {
         .skip(1)
         .eq([management::REQUEST_ARGUMENT])
     {
-        return app::management::run();
+        use host_api::DesktopHost;
+        return app::management::run(hosts::Native::control());
     }
     #[cfg(target_os = "linux")]
     {

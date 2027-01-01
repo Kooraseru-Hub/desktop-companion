@@ -6,7 +6,7 @@ export NO_AT_BRIDGE="${NO_AT_BRIDGE-1}"
 export GTK_A11Y="${GTK_A11Y-none}"
 if [[ ${1:-} == --sync-widget ]]; then
     shift
-    if ! bash "$workspace/hosts/linux/runtime/plasma/sync-workbench-widget.sh" "$workspace/build/temp/cmake/plasma/package"; then
+    if ! bash "$workspace/hosts/linux/desktops/plasma/sync-workbench-widget.sh" "$workspace/build/temp/cmake/plasma/package"; then
         echo 'Continuing with the available Desktop Companion tray integration.' >&2
     fi
 fi

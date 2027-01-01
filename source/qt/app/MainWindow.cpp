@@ -6,7 +6,7 @@
 #include "WindowChrome.h"
 #include "DesktopIcon.h"
 #include "HelpPage.h"
-#ifdef Q_OS_LINUX
+#ifdef DC_ENABLE_PLASMA
 #include "PlasmaManagement.h"
 #endif
 #include "SplitterPersistence.h"
@@ -510,7 +510,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
         event->ignore();
         return;
     }
-#ifdef Q_OS_LINUX
+#ifdef DC_ENABLE_PLASMA
     if (!m_quitting && PlasmaManagement::trayAvailable()) {
         hide();
         event->ignore();

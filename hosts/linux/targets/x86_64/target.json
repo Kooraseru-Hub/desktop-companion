@@ -29,7 +29,7 @@
         "source/qt/CMakeLists.txt",
         "source/qt/material-worker/Cargo.toml",
         "source/qt/material-worker/Cargo.lock",
-        "hosts/linux/runtime/plasma/CMakeLists.txt"
+        "hosts/linux/desktops/plasma/CMakeLists.txt"
       ]
     }
   }

@@ -6,7 +6,7 @@
 #endif
 #include "MainWindow.h"
 #include "RuntimeBridge.h"
-#ifdef Q_OS_LINUX
+#ifdef DC_ENABLE_PLASMA
 #include "PlasmaManagement.h"
 #endif
 
@@ -59,7 +59,7 @@ int main(int argc, char *argv[])
         return 0;
     }
 
-#ifdef Q_OS_LINUX
+#ifdef DC_ENABLE_PLASMA
     if (!interactivePreview && previewSnapshotPath.isEmpty() && PlasmaManagement::activateExisting())
         return 0;
 #endif
@@ -91,7 +91,7 @@ int main(int argc, char *argv[])
             dialog->setAttribute(Qt::WA_DeleteOnClose);
             dialog->open();
         });
-#ifdef Q_OS_LINUX
+#ifdef DC_ENABLE_PLASMA
     PlasmaManagement plasma(bridge, window, !interactivePreview && previewSnapshotPath.isEmpty());
 #endif
     const int probeIndex = arguments.indexOf(QStringLiteral("--appearance-probe"));

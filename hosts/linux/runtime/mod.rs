@@ -31,13 +31,61 @@ use crate::app::{
     preferences::Store,
     rendering::Renderer,
 };
-use crate::host_api::DesktopHost;
+use crate::host_api::{DesktopHost, HostCapabilities, HostControl};
 use anyhow::Result;
+
+struct LinuxControl;
+
+impl HostControl for LinuxControl {
+    fn capabilities(&self) -> HostCapabilities {
+        Native::capabilities()
+    }
+
+    fn stop_managed(&self) -> Result<()> {
+        stop_managed()
+    }
+
+    fn start_managed(&self, id: &str) -> Result<()> {
+        start_managed(id)
+    }
+
+    fn start_shared_world(&self) -> Result<()> {
+        start_shared_world()
+    }
+
+    fn pick_wander_area(&self) -> Result<Option<WanderArea>, String> {
+        pick_wander_area()
+    }
+
+    fn validate_wander_area(&self, area: WanderArea) -> Result<()> {
+        validate_wander_area(area)
+    }
+}
+
+static CONTROL: LinuxControl = LinuxControl;
 
 /// Compiled Linux desktop backend; renderer and content providers remain shared.
 pub(crate) struct Native;
 
 impl DesktopHost for Native {
+    fn capabilities() -> HostCapabilities {
+        HostCapabilities {
+            desktop_session: std::env::var_os("WAYLAND_DISPLAY").is_some(),
+            layer_shell: true,
+            seat_input: true,
+            wander_area_picker: true,
+            kwin_bridge: std::env::var("XDG_CURRENT_DESKTOP")
+                .is_ok_and(|value| value.contains("KDE")),
+            kwin_glass: true,
+            plasma_integration: std::env::var("XDG_CURRENT_DESKTOP")
+                .is_ok_and(|value| value.contains("KDE")),
+        }
+    }
+
+    fn control() -> &'static dyn HostControl {
+        &CONTROL
+    }
+
     fn run(options: Options) -> Result<()> {
         if options.experimental_xdg_attach {
             return xdg_experimental::run(options);

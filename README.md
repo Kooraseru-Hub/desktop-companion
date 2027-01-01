@@ -37,7 +37,7 @@ The installer provisions the pinned Lune release through the workspace dependenc
 sudo pacman -S --needed base-devel cmake ninja pkgconf qt6-base qt6-declarative qt6-svg qt6-tools kconfig kpackage spectacle wayland libxkbcommon vulkan-icd-loader
 sudo pacman -S --needed kwin extra-cmake-modules kdecoration kcolorscheme kwindowsystem layer-shell-qt yaml-cpp
 rustup toolchain install 1.98.0 --profile minimal
-bash hosts/linux/runtime/plasma/install.sh
+bash hosts/linux/desktops/plasma/install.sh
 ```
 
 Open **System Tray Settings → Entries**, enable **Desktop Companion**, choose an

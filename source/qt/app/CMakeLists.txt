@@ -43,9 +43,16 @@ target_link_libraries(desktop-companion-management PRIVATE
     Qt6::Svg
 )
 
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+option(DC_BUILD_PLASMA "Build optional Plasma DBus management integration" ON)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND DC_BUILD_PLASMA)
     find_package(Qt6 REQUIRED COMPONENTS DBus)
-    target_sources(desktop-companion-management PRIVATE PlasmaManagement.cpp PlasmaManagement.h)
+    set(plasma_qt_dir "${DC_REPOSITORY_ROOT}/hosts/linux/desktops/plasma/qt")
+    target_sources(desktop-companion-management PRIVATE
+        "${plasma_qt_dir}/PlasmaManagement.cpp"
+        "${plasma_qt_dir}/PlasmaManagement.h"
+    )
+    target_include_directories(desktop-companion-management PRIVATE "${plasma_qt_dir}")
+    target_compile_definitions(desktop-companion-management PRIVATE DC_ENABLE_PLASMA=1)
     target_link_libraries(desktop-companion-management PRIVATE Qt6::DBus)
 endif()
 

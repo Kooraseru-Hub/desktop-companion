@@ -10,7 +10,7 @@ case "${1:?Select prepare, build or test}" in
         stage=build/results/builds/linux
         rm -rf -- "$stage"
         lune run hosts/linux/targets/ci
-        cp -- hosts/linux/runtime/plasma/install.sh "$stage/install.sh"
+        cp -- hosts/linux/desktops/plasma/install.sh "$stage/install.sh"
         mkdir -p -- "$(dirname -- "$CI_HOST_ARTIFACT")"
         tar -czf "$CI_HOST_ARTIFACT" -C "$stage" bin share plasma install.sh desktop-companion-setup
         ;;

@@ -41,10 +41,10 @@ cmake --install build/temp/qt-release --prefix "$payload" --component management
 
 if [[ "$(uname -s)" == Linux ]]; then
     echo "[stage] Building Plasma cursor helper..."
-    cmake -S hosts/linux/runtime/plasma -B build/temp/cmake/plasma -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOMPANION_WORKBENCH=OFF
+    cmake -S hosts/linux/desktops/plasma -B build/temp/cmake/plasma -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOMPANION_WORKBENCH=OFF
     cmake --build build/temp/cmake/plasma
     install -Dm755 build/temp/cmake/plasma/companion-cursor "$payload/bin/companion-cursor"
-    install -Dm755 hosts/linux/runtime/plasma/control.sh "$payload/bin/desktop-companion-control"
+    install -Dm755 hosts/linux/desktops/plasma/control.sh "$payload/bin/desktop-companion-control"
     mkdir -p "$payload/plasma"
     cp -a -- build/temp/cmake/plasma/package "$payload/plasma/package"
 fi

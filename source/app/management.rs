@@ -1653,7 +1653,51 @@ fn valid_node_id(id: &str) -> bool {
     })
 }
 
-pub(crate) fn run() -> Result<()> {
+fn reconcile_renderers(
+    store: &Store,
+    state: &Configuration,
+    host: &dyn crate::host_api::HostControl,
+    is_render_mode_change: bool,
+    explicit_start: bool,
+) -> Result<()> {
+    if is_render_mode_change {
+        host.stop_managed()?;
+    }
+    if state.render_mode == crate::management::RenderMode::SharedWorld {
+        if state.companions.iter().any(|character| character.enabled) {
+            if let Err(error) = host.start_shared_world()
+                && let Some(first) = state.companions.iter().find(|c| c.enabled)
+            {
+                let key = character_key(RENDERER_STATUS, &first.id);
+                store.set(&key, &format!("Could not start Shared World: {error:#}"))?;
+            }
+        } else {
+            host.stop_managed()?;
+        }
+    } else {
+        for character in state
+            .companions
+            .iter()
+            .filter(|character| character.enabled)
+        {
+            let key = character_key(RENDERER_STATUS, &character.id);
+            if (explicit_start
+                || !store
+                    .get::<String>(&key)?
+                    .is_some_and(|status| status.starts_with("Could not")))
+                && let Err(error) = host.start_managed(&character.id)
+            {
+                store.set(
+                    &key,
+                    &format!("Could not start {}: {error:#}", character.identity.name),
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn run(host: &dyn crate::host_api::HostControl) -> Result<()> {
     let mut input = Vec::new();
     const MAX_REQUEST_BYTES: u64 = 2 * 1024 * 1024;
     std::io::stdin()
@@ -1790,10 +1834,9 @@ pub(crate) fn run() -> Result<()> {
         .ok()
         .filter(|path| path.is_dir())
         .map(|path| path.to_string_lossy().into_owned());
-    #[cfg(target_os = "linux")]
     if matches!(&request, Request::Shutdown) {
         let _ = Store::user().and_then(|store| store.set(OVERLAY_PAUSED, &false));
-        crate::hosts::implementation::stop_managed()?;
+        host.stop_managed()?;
         let store = Store::user()?;
         let state = configuration(&store)?;
         let snapshot = Snapshot {
@@ -1840,26 +1883,23 @@ pub(crate) fn run() -> Result<()> {
     }
     let mut store = Store::user()?;
     if matches!(request, Request::PickWanderArea) {
-        #[cfg(target_os = "linux")]
-        {
-            let paused = store.get::<bool>(OVERLAY_PAUSED)?.unwrap_or(false);
-            store.set(OVERLAY_PAUSED, &true)?;
-            let selection = crate::hosts::implementation::pick_wander_area();
-            store.set(OVERLAY_PAUSED, &paused)?;
-            request = selection
-                .map_err(anyhow::Error::msg)?
-                .map_or(Request::Snapshot, |area| Request::SetWanderArea { area });
+        if !host.capabilities().wander_area_picker {
+            anyhow::bail!("Desktop area selection is not available on this host");
         }
-        #[cfg(not(target_os = "linux"))]
-        anyhow::bail!("Desktop area selection is currently available on Linux");
+        let paused = store.get::<bool>(OVERLAY_PAUSED)?.unwrap_or(false);
+        store.set(OVERLAY_PAUSED, &true)?;
+        let selection = host.pick_wander_area();
+        store.set(OVERLAY_PAUSED, &paused)?;
+        request = selection
+            .map_err(anyhow::Error::msg)?
+            .map_or(Request::Snapshot, |area| Request::SetWanderArea { area });
     }
     if let Request::SetWanderArea { area } = &request {
         ensure!(
             (160..=8192).contains(&area.width) && (180..=8192).contains(&area.height),
             "Choose an area between 160 × 180 and 8192 × 8192 logical pixels"
         );
-        #[cfg(target_os = "linux")]
-        crate::hosts::implementation::validate_wander_area(*area)?;
+        host.validate_wander_area(*area)?;
     }
     let providers = providers::file_catalog(&store, providers::Kind::Model)?;
     let motion_providers = providers::file_catalog(&store, providers::Kind::Motion)?;
@@ -1924,23 +1964,20 @@ pub(crate) fn run() -> Result<()> {
                 }
                 rig_for_response = Some(rig);
             }
-            #[cfg(target_os = "linux")]
             if settings.wander_area != previous.settings.wander_area
                 && let Some(area) = settings.wander_area
-                && std::env::var_os("WAYLAND_DISPLAY").is_some()
+                && host.capabilities().desktop_session
             {
-                crate::hosts::implementation::validate_wander_area(area)?;
+                host.validate_wander_area(area)?;
             }
         }
     }
-    #[cfg(target_os = "linux")]
     let is_render_mode_change = matches!(
         &request,
         Request::SetRenderMode { .. }
             | Request::SetRenderScale { .. }
             | Request::SetModelGpu { .. }
     );
-    #[cfg(target_os = "linux")]
     let explicit_start = matches!(
         &request,
         Request::Save { id: None, .. }
@@ -2247,48 +2284,10 @@ pub(crate) fn run() -> Result<()> {
             }
         }
     }
-    #[cfg(target_os = "linux")]
-    if is_render_mode_change
-        && std::env::var_os("DESKTOP_COMPANION_MANAGE_RENDERER").is_some()
-        && std::env::var_os("WAYLAND_DISPLAY").is_some()
-    {
-        crate::hosts::implementation::stop_managed()?;
-    }
-    #[cfg(target_os = "linux")]
     if std::env::var_os("DESKTOP_COMPANION_MANAGE_RENDERER").is_some()
-        && std::env::var_os("WAYLAND_DISPLAY").is_some()
+        && host.capabilities().desktop_session
     {
-        if state.render_mode == crate::management::RenderMode::SharedWorld {
-            if state.companions.iter().any(|character| character.enabled) {
-                if let Err(error) = crate::hosts::implementation::start_shared_world()
-                    && let Some(first) = state.companions.iter().find(|c| c.enabled)
-                {
-                    let key = character_key(RENDERER_STATUS, &first.id);
-                    store.set(&key, &format!("Could not start Shared World: {error:#}"))?;
-                }
-            } else {
-                crate::hosts::implementation::stop_managed()?;
-            }
-        } else {
-            for character in state
-                .companions
-                .iter()
-                .filter(|character| character.enabled)
-            {
-                let key = character_key(RENDERER_STATUS, &character.id);
-                if (explicit_start
-                    || !store
-                        .get::<String>(&key)?
-                        .is_some_and(|status| status.starts_with("Could not")))
-                    && let Err(error) = crate::hosts::implementation::start_managed(&character.id)
-                {
-                    store.set(
-                        &key,
-                        &format!("Could not start {}: {error:#}", character.identity.name),
-                    )?;
-                }
-            }
-        }
+        reconcile_renderers(&store, &state, host, is_render_mode_change, explicit_start)?;
     }
     let rig = if let Some(rig) = rig_for_response {
         Some(rig)
@@ -3270,6 +3269,101 @@ mod tests {
             },
         };
         assert!(handle_dance_control(&store, &req_stop)?.is_none());
+        Ok(())
+    }
+
+    struct FakeHost {
+        capabilities: crate::host_api::HostCapabilities,
+        events: std::cell::RefCell<Vec<String>>,
+        fail_start: bool,
+    }
+
+    impl crate::host_api::HostControl for FakeHost {
+        fn capabilities(&self) -> crate::host_api::HostCapabilities {
+            self.capabilities
+        }
+
+        fn stop_managed(&self) -> Result<()> {
+            self.events.borrow_mut().push("stop".into());
+            Ok(())
+        }
+
+        fn start_managed(&self, id: &str) -> Result<()> {
+            self.events.borrow_mut().push(format!("start:{id}"));
+            if self.fail_start {
+                anyhow::bail!("simulated start failure");
+            }
+            Ok(())
+        }
+
+        fn start_shared_world(&self) -> Result<()> {
+            self.events.borrow_mut().push("start_shared".into());
+            if self.fail_start {
+                anyhow::bail!("simulated shared failure");
+            }
+            Ok(())
+        }
+
+        fn pick_wander_area(&self) -> Result<Option<WanderArea>, String> {
+            self.events.borrow_mut().push("pick".into());
+            Ok(None)
+        }
+
+        fn validate_wander_area(&self, _area: WanderArea) -> Result<()> {
+            self.events.borrow_mut().push("validate".into());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn reconcile_renderers_uses_injected_host_port_and_records_failures() -> Result<()> {
+        let store = Store::open(Path::new(":memory:"))?;
+        let mut state = Configuration::default();
+        state.companions.push(Character {
+            id: "c1".into(),
+            identity: crate::management::CharacterIdentity {
+                name: "Demo".into(),
+                model: "demo.vrm".into(),
+                provider: "vrm".into(),
+            },
+            enabled: true,
+            overrides: Default::default(),
+            settings: default_settings(),
+            position_revision: 0,
+            scale_override: None,
+            canvas_position: None,
+            taskbar_placement: None,
+        });
+        state.render_mode = crate::management::RenderMode::PerCharacter;
+
+        let fake = FakeHost {
+            capabilities: crate::host_api::HostCapabilities {
+                desktop_session: true,
+                ..Default::default()
+            },
+            events: std::cell::RefCell::new(Vec::new()),
+            fail_start: true,
+        };
+        reconcile_renderers(&store, &state, &fake, true, true)?;
+        assert_eq!(fake.events.borrow().as_slice(), &["stop", "start:c1"]);
+        let status = store.get::<String>(&character_key(RENDERER_STATUS, "c1"))?;
+        assert!(
+            status
+                .as_deref()
+                .is_some_and(|s| s.starts_with("Could not start Demo:"))
+        );
+
+        fake.events.borrow_mut().clear();
+        reconcile_renderers(&store, &state, &fake, false, false)?;
+        assert!(
+            fake.events.borrow().is_empty(),
+            "non-explicit call should not retry failed start"
+        );
+
+        state.render_mode = crate::management::RenderMode::SharedWorld;
+        state.companions[0].enabled = false;
+        reconcile_renderers(&store, &state, &fake, false, false)?;
+        assert_eq!(fake.events.borrow().as_slice(), &["stop"]);
         Ok(())
     }
 }

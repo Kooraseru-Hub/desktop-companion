@@ -56,9 +56,9 @@ RUN cmake -S source/qt -B build/temp/qt-release -G Ninja -DCMAKE_BUILD_TYPE=Rele
 
 FROM environment AS plasma-build
 WORKDIR /workspace
-COPY hosts/linux/runtime/plasma/ hosts/linux/runtime/plasma/
+COPY hosts/linux/desktops/plasma/ hosts/linux/desktops/plasma/
 COPY content/icons/icon.png content/icons/icon.png
-RUN cmake -S hosts/linux/runtime/plasma -B build/temp/cmake/plasma -G Ninja -DCMAKE_BUILD_TYPE=Release \
+RUN cmake -S hosts/linux/desktops/plasma -B build/temp/cmake/plasma -G Ninja -DCMAKE_BUILD_TYPE=Release \
     && cmake --build build/temp/cmake/plasma --parallel 2
 
 FROM scratch AS distribution
@@ -69,4 +69,4 @@ COPY --from=management-build /workspace/build/results/share/ /share/
 COPY --from=plasma-build /workspace/build/temp/cmake/plasma/companion-cursor /bin/companion-cursor
 COPY --from=plasma-build /workspace/build/temp/cmake/plasma/package /plasma/package
 
-COPY --chmod=755 hosts/linux/runtime/plasma/control.sh /bin/desktop-companion-control
+COPY --chmod=755 hosts/linux/desktops/plasma/control.sh /bin/desktop-companion-control
