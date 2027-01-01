@@ -10,7 +10,7 @@ The owning directory supplies `validation.json` for its platform constraints.
 Fabricator discovers and validates these declarations; it does not maintain a
 second environment catalogue. Source configuration selects environment identities
 through `build.targets` and optional image output through `images.names`.
-Application builds retain the host-owned `targets/<architecture>/build.toml` and
+Application builds retain the host-owned `targets/<architecture>/target.json` and
 `build.luau` contract. A compiler environment does not establish an application
 runtime implementation or native platform acceptance.
 

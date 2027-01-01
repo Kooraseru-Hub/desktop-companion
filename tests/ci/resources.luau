@@ -22,10 +22,10 @@ local function preservesBaseline(input: Input): boolean
 	if Fs.isDir(root) then
 		Fs.removeDir(root)
 	end
-	Fs.writeDir(root .. "/source")
+	Fs.writeDir(root .. "/source/packaging")
 	Fs.writeDir(root .. "/content/nested")
 	Fs.writeFile(root .. "/content/idle.vrma", "baseline fixture")
-	local declaration = root .. "/source/build.toml"
+	local declaration = root .. "/source/packaging/resources.toml"
 	Fs.writeFile(
 		declaration,
 		'[resources]\nfiles=["content/idle.vrma"]\n[resources.defaults]\nidle="content/idle.vrma"\n'

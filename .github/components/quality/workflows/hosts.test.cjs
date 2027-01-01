@@ -7,14 +7,16 @@ const os = require("node:os");
 const path = require("node:path");
 const { matrix } = require("./native-contract.cjs");
 
-test("Plasma is a native x64 package on Linux", () => {
+test("Plasma is a canonical native x64 package on Linux", () => {
   const [entry] = matrix();
   assert.deepEqual(matrix().map(host => host.id), ["linux-x64"]);
+  assert.equal(entry.contract, "canonical");
   assert.equal(entry.runner, "ubuntu-24.04");
   assert.equal(entry.target, "linux-x86_64");
+  assert.equal(entry.policy, "hosts/linux/targets/x86_64/target.json");
   assert.equal(entry.file, "linux-x64.tar.gz");
   assert.equal(entry.benchmark, false);
-  assert.deepEqual(entry.build, ["bash", "source/packaging/linux-ci.sh", "build"]);
+  assert.equal(entry.diagnostics, "build/temp/linux-diagnostics");
 });
 
 test("a hostless consumer has an empty matrix, and partial contracts fail", t => {

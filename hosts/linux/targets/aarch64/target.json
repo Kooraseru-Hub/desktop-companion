@@ -1,0 +1,8 @@
+{
+  "$schema": "../../../source/packaging/target.schema.json",
+  "schemaVersion": 1,
+  "runtime": {
+    "entry": "hosts/linux/runtime/mod.rs"
+  },
+  "nativeBuild": null
+}

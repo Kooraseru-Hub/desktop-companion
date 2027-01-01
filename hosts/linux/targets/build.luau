@@ -1,9 +1,9 @@
--- hosts/linux/build.luau
+-- hosts/linux/targets/build.luau
 --!strict
 
 const Fs = require("@lune/fs")
 const Process = require("@lune/process")
-const Resources = require("../../source/packaging/resources")
+const Resources = require("../../../source/packaging/resources")
 
 local Linux = {}
 
@@ -62,7 +62,7 @@ function Linux.Run(platform: string)
 		"--load",
 		"--progress=plain",
 		"--file",
-		"hosts/linux/Dockerfile",
+		"hosts/linux/targets/Dockerfile",
 		"--tag",
 		image,
 		".",

@@ -69,4 +69,4 @@ and cancellation, click-through rendering, and roaming on the selected monitor.
 
 ## Native packaging
 
-The native matrix discovers Linux package commands in `source/hosts/linux-x64/ci.json` and the archive path in its `host.toml`. The shared CI contract comes from `tools.ciPackages`. Application packaging lives in `source/packaging/`.
+The native matrix discovers Linux package commands from `hosts/linux/targets/x86_64/target.json` via `source/packaging/targets.cjs`. The shared CI contract comes from `tools.ciPackages`. Application packaging lives in `source/packaging/`.

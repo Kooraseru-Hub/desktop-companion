@@ -118,7 +118,7 @@ function Resources.Stage(root: string, destination: string)
 	checkedPath(destination)
 	assert(destination:sub(1, 6) == "build/", "packaged resources must stay under build/")
 	local decodeToml: (Serde.Format, string) -> JsonValue = Serde.decode
-	local document = object(decodeToml("toml", Fs.readFile(root .. "/source/build.toml")), { "resources" })
+	local document = object(decodeToml("toml", Fs.readFile(root .. "/source/packaging/resources.toml")), { "resources" })
 	local declaration = object(document.resources, { "files", "defaults" })
 	local files: { [string]: { sha256: string } } = {}
 	local payloads: { [string]: string } = {}

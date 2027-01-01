@@ -47,7 +47,7 @@ jobs:
           set -euo pipefail
           layout="$(node dependencies/packages/core/hostRunner/layout.cjs)"
           if [[ "$layout" == legacy-native || "$layout" == canonical ]]; then
-            node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages >&2
+            node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages,workspace.npm >&2
           fi
           hosts="$(node .github/components/quality/workflows/native-contract.cjs)"
           has_hosts="$(jq 'length > 0' <<< "$hosts")"
@@ -299,7 +299,7 @@ jobs:
           architecture: ${{ matrix.host.node_arch }}
       - name: Load native compilation primitives
         if: matrix.host.id != 'hostless'
-        run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages
+        run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages,workspace.npm
       - name: Prepare declared native host
         if: matrix.host.id != 'hostless'
         env:
@@ -610,7 +610,7 @@ jobs:
           architecture: ${{ matrix.host.node_arch }}
       - name: Load native compilation primitives
         if: matrix.host.id != 'hostless'
-        run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages
+        run: node dependencies/packages/core/dependencyLoader/index.ts --only tools.ciPackages,workspace.npm
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         id: download-package
         if: matrix.host.id != 'hostless'

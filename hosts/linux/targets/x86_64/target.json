@@ -1,0 +1,36 @@
+{
+  "$schema": "../../../source/packaging/target.schema.json",
+  "schemaVersion": 1,
+  "runtime": {
+    "entry": "hosts/linux/runtime/mod.rs"
+  },
+  "nativeBuild": {
+    "releaseId": "linux-x64",
+    "runner": "ubuntu-24.04",
+    "containerPlatform": "linux/amd64",
+    "prepare": ["bash", "hosts/linux/targets/ci.sh", "prepare"],
+    "build": ["bash", "hosts/linux/targets/ci.sh", "build"],
+    "test": ["bash", "hosts/linux/targets/ci.sh", "test"],
+    "artifact": "build/artifacts/application/linux-x64.tar.gz",
+    "benchmark": false,
+    "diagnostics": "build/temp/linux-diagnostics",
+    "cache": {
+      "paths": [
+        "build/temp/cargo",
+        "build/temp/qt-release",
+        "build/temp/cmake/plasma",
+        "build/temp/cargo-home"
+      ],
+      "inputs": [
+        "hosts/linux/targets/Dockerfile",
+        "source/cargo/Cargo.toml",
+        "source/cargo/Cargo.lock",
+        "source/cargo/config.toml",
+        "source/qt/CMakeLists.txt",
+        "source/qt/material-worker/Cargo.toml",
+        "source/qt/material-worker/Cargo.lock",
+        "hosts/linux/runtime/plasma/CMakeLists.txt"
+      ]
+    }
+  }
+}
