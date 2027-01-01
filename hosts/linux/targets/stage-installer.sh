@@ -22,9 +22,42 @@ fi
 staging="$root/build/staging/linux-x64"
 payload="$staging/payload"
 
-qt_options=("-DDC_BUILD_KWIN_GLASS=${DC_BUILD_KWIN_GLASS:-ON}")
-if [[ -n ${ECM_DIR:-} ]]; then qt_options+=("-DECM_DIR=$ECM_DIR"); fi
+qt_options=("-DDC_BUILD_KWIN_GLASS=ON")
+if [[ -n ${ECM_DIR:-} ]]; then
+    qt_options+=("-DECM_DIR=$ECM_DIR")
+fi
+
+# Official Linux KDE builds include KWin Glass. Verify build-time ECM up front
+# so source builds report an actionable package hint instead of failing mid-CMake.
+check_ecm() {
+    if [[ -n ${ECM_DIR:-} && -f "$ECM_DIR/ECMConfig.cmake" ]]; then
+        return 0
+    fi
+    for candidate in \
+        /usr/share/ECM/cmake/ECMConfig.cmake \
+        /usr/lib/cmake/ECM/ECMConfig.cmake \
+        /usr/lib64/cmake/ECM/ECMConfig.cmake \
+        /usr/lib/x86_64-linux-gnu/cmake/ECM/ECMConfig.cmake \
+        /usr/local/share/ECM/cmake/ECMConfig.cmake; do
+        if [[ -f "$candidate" ]]; then
+            return 0
+        fi
+    done
+    cat >&2 <<'EOF'
+[stage] Missing build-time dependency: Extra CMake Modules (ECMConfig.cmake).
+KWin Glass is a supported Linux desktop integration and is built by default.
+Install the build package for your distribution (or set ECM_DIR):
+  Arch / Manjaro:  sudo pacman -S --needed extra-cmake-modules
+  Fedora:          sudo dnf install extra-cmake-modules
+  Debian / Ubuntu: sudo apt-get install extra-cmake-modules
+  openSUSE:        sudo zypper install extra-cmake-modules
+Note: End users installing prebuilt releases do not need extra-cmake-modules.
+EOF
+    return 1
+}
+
 echo "[stage] Checking the Qt and KWin build requirements..."
+check_ecm
 cmake -S source/qt -B build/temp/qt-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF "${qt_options[@]}"
 
 echo "[stage] Building Rust runtime (desktop-companion)..."

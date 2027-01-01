@@ -17,6 +17,18 @@ class MaterialStyle;
 class QEvent;
 class QVBoxLayout;
 
+// Distinct lifecycle states for a host-provided compositor effect backend
+// (such as KWin Glass on KDE Wayland). States are never conflated.
+struct CompositorEffectStatus
+{
+    bool available = false;
+    bool compatible = false;
+    bool installed = false;
+    bool enabled = false;
+    bool operational = false;
+    QString reason;
+};
+
 class AppearanceManager : public QObject
 {
     Q_OBJECT
@@ -55,6 +67,7 @@ public:
     void revertPreview();
 
     QString compositorSetupProgram(const ThemeEntry &entry) const;
+    CompositorEffectStatus compositorEffectStatus(const QString &backend) const;
     bool managesCompositorMaterial() const;
     bool canCustomizeManagedCompositor() const;
     bool parameterDependenciesMet(const ThemeEntry &entry, const ThemeParameter &parameter) const;

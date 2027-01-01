@@ -10,7 +10,7 @@ The Plasma applet, radial menu, and application launcher open
 default. Set `DESKTOP_COMPANION_DATA` to use an isolated profile while testing.
 
 Use **Run Installer** in VS Code to build, stage, and open the graphical
-installer. The task runs `bash source/qt/stage-installer.sh`.
+installer. The task runs `bash source/qt/stage-installer.sh`. Official Linux KDE builds include KWin Glass (`extra-cmake-modules` is a source-build prerequisite only; end users installing prebuilt releases do not need it). The installer offers Core (required), Management application, Plasma system tray, KWin Glass effect, and Spectacle as selectable components with runtime dependency detection.
 To carry over appearance choices from a preview, use the installed app's
 `--import-appearance /path/to/appearance.ini` option.
 

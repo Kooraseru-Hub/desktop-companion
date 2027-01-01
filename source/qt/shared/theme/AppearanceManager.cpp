@@ -95,30 +95,52 @@ void reportLiquidGlassFailure(const QString &component, const QString &error, co
                           + QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact));
 }
 
-bool compositorMaterialAvailable(const QString &backend, QString *errorOut = nullptr)
+CompositorEffectStatus queryCompositorEffectStatus(const QString &backend, bool reportErrors)
 {
-    if (backend != QStringLiteral("kwin-glass"))
-        return false;
+    CompositorEffectStatus status;
+    if (backend != QStringLiteral("kwin-glass")) {
+        status.reason = QStringLiteral("Unsupported compositor backend: %1").arg(backend);
+        return status;
+    }
 #ifdef Q_OS_LINUX
     const QString platform = QGuiApplication::platformName();
     if (platform != QStringLiteral("wayland")) {
-        const QString err = QStringLiteral("Liquid Glass requires a KDE Wayland session (active platform: %1)").arg(platform);
-        reportLiquidGlassFailure(QStringLiteral("platform"), err,
-                                 {QStringLiteral("backgroundRefraction"), QStringLiteral("bodyRefraction"),
-                                  QStringLiteral("edgeRefraction"), QStringLiteral("chromaticDispersion"),
-                                  QStringLiteral("diffusion"), QStringLiteral("surfaceTransparency")});
-        if (errorOut) *errorOut = err;
-        return false;
+        status.reason = QStringLiteral("KWin Glass requires a KDE Wayland session (active platform: %1)").arg(platform);
+        if (reportErrors) {
+            reportLiquidGlassFailure(QStringLiteral("platform"), status.reason,
+                                     {QStringLiteral("backgroundRefraction"), QStringLiteral("bodyRefraction"),
+                                      QStringLiteral("edgeRefraction"), QStringLiteral("chromaticDispersion"),
+                                      QStringLiteral("diffusion"), QStringLiteral("surfaceTransparency")});
+        }
+        return status;
     }
     const QString workerPath = OpticalTiles::workerExecutablePath();
+    const QString pluginPath = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("kwin-glass.so"));
     if (!QFileInfo(workerPath).isExecutable()) {
-        const QString err = QStringLiteral("qt-material-worker is missing or not executable: %1").arg(workerPath);
-        reportLiquidGlassFailure(QStringLiteral("qt-material-worker"), err,
-                                 {QStringLiteral("specularHighlights"), QStringLiteral("edgeGloss"),
-                                  QStringLiteral("controlRefraction"), QStringLiteral("controlLighting")});
-        if (errorOut) *errorOut = err;
-        return false;
+        status.reason = QStringLiteral("qt-material-worker is missing or not executable: %1").arg(workerPath);
+        if (reportErrors) {
+            reportLiquidGlassFailure(QStringLiteral("qt-material-worker"), status.reason,
+                                     {QStringLiteral("specularHighlights"), QStringLiteral("edgeGloss"),
+                                      QStringLiteral("controlRefraction"), QStringLiteral("controlLighting")});
+        }
+        return status;
     }
+    if (!QFileInfo::exists(pluginPath)) {
+        status.reason = QStringLiteral("Built KWin Glass plugin is missing beside executable: %1").arg(pluginPath);
+        if (reportErrors) {
+            reportLiquidGlassFailure(QStringLiteral("kwin-glass.so"), status.reason,
+                                     {QStringLiteral("backgroundRefraction"), QStringLiteral("bodyRefraction"),
+                                      QStringLiteral("edgeRefraction"), QStringLiteral("chromaticDispersion"),
+                                      QStringLiteral("diffusion")});
+        }
+        return status;
+    }
+    status.available = true;
+
+    const QString stateHome = qEnvironmentVariable("XDG_STATE_HOME",
+        QDir::home().filePath(QStringLiteral(".local/state")));
+    status.installed = QFileInfo::exists(QDir(stateHome).filePath(QStringLiteral("desktop-companion/kwin-glass/owned")));
+
     static QString verifiedWorker;
     if (verifiedWorker != workerPath) {
         QProcess worker;
@@ -128,23 +150,14 @@ bool compositorMaterialAvailable(const QString &backend, QString *errorOut = nul
                 worker.kill();
                 worker.waitForFinished();
             }
-            const QString err = QStringLiteral("The Liquid Glass optical worker could not initialize a graphics device.");
-            reportLiquidGlassFailure(QStringLiteral("qt-material-worker"), err,
-                                     {QStringLiteral("controlRefraction"), QStringLiteral("controlLighting")});
-            if (errorOut) *errorOut = err;
-            return false;
+            status.reason = QStringLiteral("The KWin Glass optical worker could not initialize a graphics device.");
+            if (reportErrors) {
+                reportLiquidGlassFailure(QStringLiteral("qt-material-worker"), status.reason,
+                                         {QStringLiteral("controlRefraction"), QStringLiteral("controlLighting")});
+            }
+            return status;
         }
         verifiedWorker = workerPath;
-    }
-    const QString pluginPath = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("kwin-glass.so"));
-    if (!QFileInfo::exists(pluginPath)) {
-        const QString err = QStringLiteral("Built KWin Glass plugin is missing beside executable: %1").arg(pluginPath);
-        reportLiquidGlassFailure(QStringLiteral("kwin-glass.so"), err,
-                                 {QStringLiteral("backgroundRefraction"), QStringLiteral("bodyRefraction"),
-                                  QStringLiteral("edgeRefraction"), QStringLiteral("chromaticDispersion"),
-                                  QStringLiteral("diffusion")});
-        if (errorOut) *errorOut = err;
-        return false;
     }
     QFile expectedVersion(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("kwin-glass.version")));
     QProcess kwin;
@@ -153,48 +166,70 @@ bool compositorMaterialAvailable(const QString &backend, QString *errorOut = nul
         || kwin.exitCode() != 0
         || !QString::fromUtf8(kwin.readAllStandardOutput()).trimmed().endsWith(
             u' ' + QString::fromUtf8(expectedVersion.readAll()).trimmed())) {
-        if (errorOut)
-            *errorOut = QStringLiteral("This Liquid Glass module requires a matching KWin version.");
-        return false;
+        status.reason = QStringLiteral("This KWin Glass module requires a matching KWin version.");
+        return status;
     }
+    status.compatible = true;
+
+#ifdef DC_HAVE_KWIN_CONFIG
+    {
+        KConfig config(QStringLiteral("kwinrc"), KConfig::SimpleConfig);
+        status.enabled = config.group(QStringLiteral("Plugins")).readEntry("glassEnabled", false);
+    }
+#endif
+
     auto message = QDBusMessage::createMethodCall(QStringLiteral("org.kde.KWin"),
         QStringLiteral("/Effects"), QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Get"));
     message << QStringLiteral("org.kde.kwin.Effects") << QStringLiteral("loadedEffects");
     const QDBusReply<QDBusVariant> reply = QDBusConnection::sessionBus().call(message, QDBus::Block, 300);
     if (!reply.isValid()) {
-        const QString err = QStringLiteral("Failed to query KWin loadedEffects over D-Bus: %1").arg(reply.error().message());
-        reportLiquidGlassFailure(QStringLiteral("kwin-dbus"), err,
-                                 {QStringLiteral("backgroundRefraction"), QStringLiteral("bodyRefraction"),
-                                  QStringLiteral("edgeRefraction"), QStringLiteral("chromaticDispersion"),
-                                  QStringLiteral("diffusion")});
-        if (errorOut) *errorOut = err;
-        return false;
+        status.reason = QStringLiteral("Failed to query KWin loadedEffects over D-Bus: %1").arg(reply.error().message());
+        if (reportErrors) {
+            reportLiquidGlassFailure(QStringLiteral("kwin-dbus"), status.reason,
+                                     {QStringLiteral("backgroundRefraction"), QStringLiteral("bodyRefraction"),
+                                      QStringLiteral("edgeRefraction"), QStringLiteral("chromaticDispersion"),
+                                      QStringLiteral("diffusion")});
+        }
+        return status;
     }
     const auto effects = reply.value().variant().toStringList();
     if (effects.contains(QStringLiteral("blur"))) {
-        const QString err = QStringLiteral("Conventional KWin blur effect is loaded; fallback to blur is not permitted.");
-        reportLiquidGlassFailure(QStringLiteral("kwin-glass"), err,
-                                 {QStringLiteral("backgroundRefraction"), QStringLiteral("bodyRefraction"),
-                                  QStringLiteral("edgeRefraction"), QStringLiteral("chromaticDispersion")});
-        if (errorOut) *errorOut = err;
-        return false;
+        status.reason = QStringLiteral("Conventional KWin blur effect is loaded; fallback to blur is not permitted.");
+        if (reportErrors) {
+            reportLiquidGlassFailure(QStringLiteral("kwin-glass"), status.reason,
+                                     {QStringLiteral("backgroundRefraction"), QStringLiteral("bodyRefraction"),
+                                      QStringLiteral("edgeRefraction"), QStringLiteral("chromaticDispersion")});
+        }
+        return status;
     }
     if (!effects.contains(QStringLiteral("glass"))) {
-        const QString err = QStringLiteral("KWin glass effect is not loaded in the active compositor session.");
-        reportLiquidGlassFailure(QStringLiteral("kwin-glass"), err,
-                                 {QStringLiteral("backgroundRefraction"), QStringLiteral("bodyRefraction"),
-                                  QStringLiteral("edgeRefraction"), QStringLiteral("chromaticDispersion"),
-                                  QStringLiteral("diffusion")});
-        if (errorOut) *errorOut = err;
-        return false;
+        status.reason = QStringLiteral("KWin Glass effect is not loaded in the active compositor session.");
+        if (reportErrors) {
+            reportLiquidGlassFailure(QStringLiteral("kwin-glass"), status.reason,
+                                     {QStringLiteral("backgroundRefraction"), QStringLiteral("bodyRefraction"),
+                                      QStringLiteral("edgeRefraction"), QStringLiteral("chromaticDispersion"),
+                                      QStringLiteral("diffusion")});
+        }
+        return status;
     }
-    return true;
+    status.enabled = true;
+    status.operational = true;
+    return status;
 #else
-    const QString err = QStringLiteral("kwin-glass compositor backend is only supported on Linux KDE Wayland.");
-    reportLiquidGlassFailure(QStringLiteral("platform"), err, {QStringLiteral("backgroundRefraction")});
-    if (errorOut) *errorOut = err;
-    return false;
+    status.reason = QStringLiteral("kwin-glass compositor backend is only supported on Linux KDE Wayland.");
+    if (reportErrors) {
+        reportLiquidGlassFailure(QStringLiteral("platform"), status.reason, {QStringLiteral("backgroundRefraction")});
+    }
+    return status;
 #endif
+}
+
+bool compositorMaterialAvailable(const QString &backend, QString *errorOut = nullptr)
+{
+    const CompositorEffectStatus status = queryCompositorEffectStatus(backend, true);
+    if (errorOut && !status.operational)
+        *errorOut = status.reason;
+    return status.operational;
 }
 
 QString backendUnavailableMessage(const ThemeEntry &entry)
@@ -542,6 +577,11 @@ bool mayEditGlassProfile(const KConfigGroup &group, bool managedInstall)
 #endif
 
 } // namespace
+
+CompositorEffectStatus AppearanceManager::compositorEffectStatus(const QString &backend) const
+{
+    return queryCompositorEffectStatus(backend, false);
+}
 
 bool AppearanceManager::managesCompositorMaterial() const
 {

@@ -12,6 +12,13 @@ impl HostControl for UnsupportedControl {
         HostCapabilities::default()
     }
 
+    fn compositor_effect_status(&self) -> crate::host_api::CompositorEffectStatus {
+        crate::host_api::CompositorEffectStatus {
+            reason: Some("Compositor effects are not implemented for this platform".into()),
+            ..Default::default()
+        }
+    }
+
     fn stop_managed(&self) -> anyhow::Result<()> {
         Ok(())
     }

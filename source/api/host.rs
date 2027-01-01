@@ -15,6 +15,25 @@ pub(crate) struct HostCapabilities {
     pub(crate) plasma_integration: bool,
 }
 
+/// Distinct lifecycle states for a host-provided compositor effect backend
+/// (for example KWin Glass on KDE Wayland). States are never conflated.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CompositorEffectStatus {
+    /// Plugin artifacts exist for this installation and host platform.
+    pub(crate) available: bool,
+    /// Plugin matches the running compositor version and graphics probe.
+    pub(crate) compatible: bool,
+    /// Owned integration module is installed in the compositor plugin path.
+    pub(crate) installed: bool,
+    /// Integration is enabled in compositor configuration.
+    pub(crate) enabled: bool,
+    /// Effect is actively loaded and running without conflicts.
+    pub(crate) operational: bool,
+    /// Diagnostic explanation when the effect is not operational.
+    pub(crate) reason: Option<String>,
+}
+
 /// Platform operations injected into application management.
 ///
 /// Tests inject fake implementations so lifecycle, wander-area and renderer
@@ -22,6 +41,11 @@ pub(crate) struct HostCapabilities {
 pub(crate) trait HostControl {
     /// Returns the capabilities declared by this host adapter.
     fn capabilities(&self) -> HostCapabilities;
+
+    /// Returns distinct lifecycle states for the host compositor effect backend.
+    fn compositor_effect_status(&self) -> CompositorEffectStatus {
+        CompositorEffectStatus::default()
+    }
 
     /// Stops managed renderer processes for this host.
     fn stop_managed(&self) -> Result<()>;

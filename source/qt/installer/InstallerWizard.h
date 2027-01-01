@@ -18,6 +18,7 @@ public:
     enum PageId {
         Page_Welcome = 0,
         Page_Home,
+        Page_Components,
         Page_Scope,
         Page_InstallPath,
         Page_StoragePaths,
@@ -48,6 +49,27 @@ private:
     QRadioButton *m_customRadio = nullptr;
     QRadioButton *m_expressRadio = nullptr;
     QRadioButton *m_repairRadio = nullptr;
+};
+
+class ComponentsPage : public QWizardPage {
+    Q_OBJECT
+
+public:
+    explicit ComponentsPage(QWidget *parent = nullptr);
+    void initializePage() override;
+    int nextId() const override;
+
+private slots:
+    void refreshDependencies();
+
+private:
+    QCheckBox *m_coreCheck = nullptr;
+    QCheckBox *m_managementCheck = nullptr;
+    QCheckBox *m_plasmaCheck = nullptr;
+    QCheckBox *m_glassCheck = nullptr;
+    QCheckBox *m_spectacleCheck = nullptr;
+    QFormLayout *m_depsLayout = nullptr;
+    QCheckBox *m_installMissingDepsCheck = nullptr;
 };
 
 class ScopePage : public QWizardPage {

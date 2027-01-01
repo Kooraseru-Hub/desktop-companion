@@ -48,6 +48,32 @@ impl HostControl for LinuxControl {
         Native::capabilities()
     }
 
+    fn compositor_effect_status(&self) -> crate::host_api::CompositorEffectStatus {
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|path| path.parent().map(std::path::Path::to_path_buf));
+        let available = exe_dir.as_ref().is_some_and(|dir| {
+            dir.join("kwin-glass.so").is_file() && dir.join("qt-material-worker").is_file()
+        }) && std::env::var_os("WAYLAND_DISPLAY").is_some();
+        let state_home = std::env::var_os("XDG_STATE_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/state"))
+            });
+        let installed = state_home
+            .as_ref()
+            .is_some_and(|base| base.join("desktop-companion/kwin-glass/owned").is_file());
+        crate::host_api::CompositorEffectStatus {
+            available,
+            compatible: false,
+            installed,
+            enabled: false,
+            operational: false,
+            reason: (!available)
+                .then(|| "KWin Glass artifacts or Wayland session unavailable".into()),
+        }
+    }
+
     fn stop_managed(&self) -> Result<()> {
         stop_managed()
     }

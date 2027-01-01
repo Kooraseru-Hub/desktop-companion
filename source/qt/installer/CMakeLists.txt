@@ -1,5 +1,7 @@
 qt_add_executable(desktop-companion-setup
     main.cpp
+    DesktopComponents.h
+    DesktopComponents.cpp
     InstallerWizard.h
     InstallerWizard.cpp
 )

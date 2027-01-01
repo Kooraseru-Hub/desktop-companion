@@ -41,11 +41,13 @@ fn main() -> anyhow::Result<()> {
         }
     }
     if std::env::args_os().skip(1).eq(["--management-probe"]) {
+        use host_api::DesktopHost;
         println!(
             "{}",
             serde_json::json!({
                 "protocolVersion": 1,
                 "runtimeVersion": env!("CARGO_PKG_VERSION"),
+                "compositorEffect": hosts::Native::control().compositor_effect_status(),
             })
         );
         return Ok(());

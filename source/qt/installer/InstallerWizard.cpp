@@ -1,4 +1,5 @@
 #include "InstallerWizard.h"
+#include "DesktopComponents.h"
 
 #include <QApplication>
 #include <QCoreApplication>
@@ -12,6 +13,7 @@
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPainter>
@@ -190,6 +192,7 @@ InstallerWizard::InstallerWizard(bool previewMode, const QString &payloadDir, QW
 
     setPage(Page_Welcome, welcome);
     setPage(Page_Home, new HomePage(this));
+    setPage(Page_Components, new ComponentsPage(this));
     setPage(Page_Scope, new ScopePage(this));
     setPage(Page_InstallPath, new InstallPathPage(this));
     setPage(Page_StoragePaths, new StoragePathsPage(this));
@@ -269,9 +272,117 @@ HomePage::HomePage(QWidget *parent)
 
 int HomePage::nextId() const
 {
-    if (m_expressRadio->isChecked())
+    return InstallerWizard::Page_Components;
+}
+
+// ---------------------------------------------------------------------------
+// Page 2: Components & Runtime Dependencies
+// ---------------------------------------------------------------------------
+
+ComponentsPage::ComponentsPage(QWidget *parent)
+    : QWizardPage(parent)
+{
+    setTitle(QStringLiteral("Components"));
+    setSubTitle(QStringLiteral("Choose Desktop Companion components and verify runtime dependencies."));
+
+    auto *layout = new QVBoxLayout(this);
+    layout->setSpacing(12);
+
+    auto *componentsGroup = new QGroupBox(QStringLiteral("Select components"), this);
+    auto *compLayout = new QVBoxLayout(componentsGroup);
+
+    m_coreCheck = new QCheckBox(QStringLiteral("Desktop Companion Core"), componentsGroup);
+    m_coreCheck->setChecked(true);
+    m_coreCheck->setEnabled(false);
+    auto *coreNote = new QLabel(QStringLiteral("Required application and background service."), componentsGroup);
+    coreNote->setStyleSheet(QStringLiteral("color: palette(placeholder-text); margin-left: 22px;"));
+
+    m_managementCheck = new QCheckBox(QStringLiteral("Management application"), componentsGroup);
+    m_plasmaCheck = new QCheckBox(QStringLiteral("Plasma system tray integration"), componentsGroup);
+    m_glassCheck = new QCheckBox(QStringLiteral("KWin Glass effect"), componentsGroup);
+    m_spectacleCheck = new QCheckBox(QStringLiteral("Spectacle integration"), componentsGroup);
+
+    compLayout->addWidget(m_coreCheck);
+    compLayout->addWidget(coreNote);
+    compLayout->addWidget(m_managementCheck);
+    compLayout->addWidget(m_plasmaCheck);
+    compLayout->addWidget(m_glassCheck);
+    compLayout->addWidget(m_spectacleCheck);
+    layout->addWidget(componentsGroup);
+
+    auto *depsGroup = new QGroupBox(QStringLiteral("Runtime dependencies"), this);
+    auto *depsOuter = new QVBoxLayout(depsGroup);
+    m_depsLayout = new QFormLayout();
+    m_depsLayout->setLabelAlignment(Qt::AlignLeft);
+    m_depsLayout->setFormAlignment(Qt::AlignLeft | Qt::AlignTop);
+    depsOuter->addLayout(m_depsLayout);
+
+    m_installMissingDepsCheck = new QCheckBox(
+        QStringLiteral("Install missing dependencies for selected components"), depsGroup);
+    m_installMissingDepsCheck->setChecked(false);
+    depsOuter->addWidget(m_installMissingDepsCheck);
+    layout->addWidget(depsGroup);
+    layout->addStretch(1);
+
+    for (auto *box : {m_managementCheck, m_plasmaCheck, m_glassCheck, m_spectacleCheck})
+        connect(box, &QCheckBox::toggled, this, &ComponentsPage::refreshDependencies);
+
+    registerField(QStringLiteral("compManagement"), m_managementCheck);
+    registerField(QStringLiteral("compPlasma"), m_plasmaCheck);
+    registerField(QStringLiteral("compGlass"), m_glassCheck);
+    registerField(QStringLiteral("compSpectacle"), m_spectacleCheck);
+    registerField(QStringLiteral("optInstallMissingDeps"), m_installMissingDepsCheck);
+}
+
+void ComponentsPage::initializePage()
+{
+    const auto *installer = qobject_cast<const InstallerWizard *>(wizard());
+    const QString payloadDir = installer ? installer->payloadDir() : QString();
+    const bool hasMgmt = DesktopComponents::payloadHasManagement(payloadDir);
+    const bool hasPlasma = DesktopComponents::payloadHasPlasma(payloadDir);
+    const bool hasGlass = DesktopComponents::payloadHasGlass(payloadDir);
+
+    m_managementCheck->setEnabled(hasMgmt || (installer && installer->isPreviewMode()));
+    m_managementCheck->setChecked(hasMgmt || (installer && installer->isPreviewMode()));
+    m_plasmaCheck->setEnabled(hasPlasma || (installer && installer->isPreviewMode()));
+    m_plasmaCheck->setChecked(hasPlasma);
+    m_glassCheck->setEnabled(hasGlass || (installer && installer->isPreviewMode()));
+    m_glassCheck->setChecked(hasGlass && qEnvironmentVariable("XDG_SESSION_TYPE") == QStringLiteral("wayland"));
+    m_spectacleCheck->setChecked(!QStandardPaths::findExecutable(QStringLiteral("spectacle")).isEmpty());
+
+    refreshDependencies();
+}
+
+void ComponentsPage::refreshDependencies()
+{
+    clearSettings(m_depsLayout);
+    ComponentSelection selection;
+    selection.management = m_managementCheck->isChecked();
+    selection.plasma = m_plasmaCheck->isChecked();
+    selection.glass = m_glassCheck->isChecked();
+    selection.spectacle = m_spectacleCheck->isChecked();
+
+    bool hasMissing = false;
+    for (const auto &dep : DesktopComponents::runtimeDependencies(selection)) {
+        auto *status = new QLabel(dep.installed ? QStringLiteral("Installed") : QStringLiteral("Missing"), this);
+        status->setStyleSheet(dep.installed
+            ? QStringLiteral("color: #2ecc71; font-weight: 600;")
+            : QStringLiteral("color: #e67e22; font-weight: 600;"));
+        if (!dep.installed)
+            hasMissing = true;
+        m_depsLayout->addRow(dep.label, status);
+    }
+    const bool canInstall = hasMissing && !DesktopComponents::detectPackageManager().isEmpty();
+    m_installMissingDepsCheck->setEnabled(canInstall);
+    if (!canInstall)
+        m_installMissingDepsCheck->setChecked(false);
+}
+
+int ComponentsPage::nextId() const
+{
+    if (field(QStringLiteral("modeExpress")).toBool())
         return InstallerWizard::Page_Summary;
-    if (m_repairRadio->isChecked())
+    if (field(QStringLiteral("modeRepair")).toBool())
         return InstallerWizard::Page_Integration;
     return InstallerWizard::Page_Scope;
 }
@@ -573,6 +684,17 @@ void SummaryPage::initializePage()
     addSetting(m_settings, QStringLiteral("Install for"), field(QStringLiteral("scopeSystem")).toBool()
         ? QStringLiteral("All users") : QStringLiteral("Current user"));
     addPathSettings(m_settings, wizard());
+    QStringList selectedComponents{QStringLiteral("Core")};
+    if (field(QStringLiteral("compManagement")).toBool())
+        selectedComponents.append(QStringLiteral("Management"));
+    if (field(QStringLiteral("compPlasma")).toBool())
+        selectedComponents.append(QStringLiteral("Plasma tray"));
+    if (field(QStringLiteral("compGlass")).toBool())
+        selectedComponents.append(QStringLiteral("KWin Glass"));
+    if (field(QStringLiteral("compSpectacle")).toBool())
+        selectedComponents.append(QStringLiteral("Spectacle"));
+    addSetting(m_settings, QStringLiteral("Components"), selectedComponents.join(QStringLiteral(", ")));
+    addSetting(m_settings, QStringLiteral("Install missing dependencies"), yesNo(QStringLiteral("optInstallMissingDeps")));
     addSetting(m_settings, QStringLiteral("Create an app launcher"), yesNo(QStringLiteral("optDesktopEntry")));
     addSetting(m_settings, QStringLiteral("Start at login"), yesNo(QStringLiteral("optAutostart")));
 }
@@ -726,6 +848,23 @@ void ProgressPage::advanceStep()
             failInstall(QStringLiteral("Could not create install directory: %1").arg(installPath));
             return;
         }
+        if (field(QStringLiteral("optInstallMissingDeps")).toBool()) {
+            ComponentSelection selection;
+            selection.management = field(QStringLiteral("compManagement")).toBool();
+            selection.plasma = field(QStringLiteral("compPlasma")).toBool();
+            selection.glass = field(QStringLiteral("compGlass")).toBool();
+            selection.spectacle = field(QStringLiteral("compSpectacle")).toBool();
+            const QStringList cmd = DesktopComponents::packageInstallCommand(selection);
+            if (!cmd.isEmpty()) {
+                m_statusLabel->setText(QStringLiteral("Installing missing runtime dependencies…"));
+                const int rc = QProcess::execute(cmd.first(), cmd.mid(1));
+                if (rc != 0) {
+                    addActivity(QStringLiteral("Runtime dependency installation skipped or failed; continuing with core install."), true);
+                } else {
+                    addActivity(QStringLiteral("Installed missing runtime dependencies."));
+                }
+            }
+        }
         addActivity(QStringLiteral("Directories ready."));
         break;
     }
@@ -763,11 +902,17 @@ void ProgressPage::advanceStep()
     }
     case 3: {
         m_statusLabel->setText(QStringLiteral("Writing installation configuration…"));
+        ComponentSelection selection;
+        selection.management = field(QStringLiteral("compManagement")).toBool();
+        selection.plasma = field(QStringLiteral("compPlasma")).toBool();
+        selection.glass = field(QStringLiteral("compGlass")).toBool();
+        selection.spectacle = field(QStringLiteral("compSpectacle")).toBool();
         QJsonObject manifest;
         manifest.insert(QStringLiteral("installedAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
         manifest.insert(QStringLiteral("installPath"), installPath);
         manifest.insert(QStringLiteral("storagePath"), storagePath);
         manifest.insert(QStringLiteral("cachePath"), cachePath);
+        manifest.insert(QStringLiteral("components"), QJsonArray::fromStringList(selection.ownedIds()));
 
         QSaveFile mf(installPath + QStringLiteral("/install-manifest.json"));
         const auto document = QJsonDocument(manifest).toJson(QJsonDocument::Indented);
@@ -781,18 +926,39 @@ void ProgressPage::advanceStep()
     case 4: {
         m_statusLabel->setText(QStringLiteral("Configuring desktop integration…"));
         const auto plasmaPackage = QDir(payloadDir).filePath(QStringLiteral("plasma/package"));
-        if (QFileInfo::exists(QDir(plasmaPackage).filePath(QStringLiteral("metadata.json")))) {
-            const QStringList kind{QStringLiteral("--type"), QStringLiteral("Plasma/Applet")};
-            QProcess probe;
-            probe.start(QStringLiteral("kpackagetool6"), kind
-                + QStringList{QStringLiteral("--show"), QStringLiteral("org.kooraseru.desktopcompanion")});
-            const bool installed = probe.waitForFinished() && probe.exitCode() == 0;
+        const QStringList kind{QStringLiteral("--type"), QStringLiteral("Plasma/Applet")};
+        const QString appletId = QStringLiteral("org.kooraseru.desktopcompanion");
+        QProcess probe;
+        probe.start(QStringLiteral("kpackagetool6"), kind + QStringList{QStringLiteral("--show"), appletId});
+        const bool plasmaInstalled = probe.waitForFinished() && probe.exitCode() == 0;
+        if (field(QStringLiteral("compPlasma")).toBool()
+            && QFileInfo::exists(QDir(plasmaPackage).filePath(QStringLiteral("metadata.json")))) {
             if (QProcess::execute(QStringLiteral("kpackagetool6"), kind + QStringList{
-                    installed ? QStringLiteral("--upgrade") : QStringLiteral("--install"), plasmaPackage}) != 0) {
-                failInstall(QStringLiteral("Could not register the Plasma tray applet."));
-                return;
+                    plasmaInstalled ? QStringLiteral("--upgrade") : QStringLiteral("--install"), plasmaPackage}) != 0) {
+                addActivity(QStringLiteral("Could not register the Plasma tray applet; continuing with core install."), true);
+            } else {
+                addActivity(QStringLiteral("Registered the Plasma tray applet."));
             }
-            addActivity(QStringLiteral("Registered the Plasma tray applet."));
+        } else if (!field(QStringLiteral("compPlasma")).toBool() && plasmaInstalled) {
+            if (QProcess::execute(QStringLiteral("kpackagetool6"), kind + QStringList{QStringLiteral("--remove"), appletId}) == 0)
+                addActivity(QStringLiteral("Removed the owned Plasma tray applet."));
+        }
+
+        const QString glassHelper = QDir(installPath).filePath(QStringLiteral("bin/desktop-companion-glass"));
+        const QString stateHome = qEnvironmentVariable("XDG_STATE_HOME",
+            QDir::home().filePath(QStringLiteral(".local/state")));
+        const bool glassOwned = QFileInfo::exists(QDir(stateHome).filePath(QStringLiteral("desktop-companion/kwin-glass/owned")));
+        if (QFileInfo(glassHelper).isExecutable()) {
+            if (field(QStringLiteral("compGlass")).toBool()) {
+                const QString action = glassOwned ? QStringLiteral("activate") : QStringLiteral("enable");
+                if (QProcess::execute(glassHelper, {QStringLiteral("--graphical"), action}) == 0)
+                    addActivity(QStringLiteral("Configured KWin Glass integration."));
+                else
+                    addActivity(QStringLiteral("KWin Glass was not enabled; appearance fallback remains active."), true);
+            } else if (glassOwned) {
+                if (QProcess::execute(glassHelper, {QStringLiteral("--graphical"), QStringLiteral("disable")}) == 0)
+                    addActivity(QStringLiteral("Removed the owned KWin Glass integration."));
+            }
         }
 
         const QString desktopEntry = QStringLiteral(
