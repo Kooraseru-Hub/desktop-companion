@@ -46,3 +46,6 @@
 .env
 .env.*
 !.env.example
+
+# File tree
+TREE.md
