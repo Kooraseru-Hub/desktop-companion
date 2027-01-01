@@ -22,6 +22,11 @@ jobs:
     uses: ./.github/workflows/build.yml
     permissions:
       contents: read
+    with:
+      persistent_cache: true
+    secrets:
+      RCLONE_OAUTH: ${{ secrets.RCLONE_OAUTH }}
+      RCLONE_CLIENT_SECRET: ${{ secrets.RCLONE_CLIENT_SECRET }}
   required:
     name: CI Required
     if: ${{ always() }}

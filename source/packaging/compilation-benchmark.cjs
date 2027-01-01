@@ -12,6 +12,15 @@ function record(directory, env) {
     restoreElapsedMs: Number(env.RESTORE_ELAPSED_MS) || null,
     saveElapsedMs: env.SAVE_STARTED_MS ? Date.now() - Number(env.SAVE_STARTED_MS) : null,
     saveOutcome: env.CACHE_SAVE_OUTCOME || null,
+    persistentCheckOutcome: env.PERSISTENT_CHECK_OUTCOME || null,
+    persistentRestoreOutcome: env.PERSISTENT_RESTORE_OUTCOME || null,
+    persistentRemoteExists: env.PERSISTENT_REMOTE_EXISTS === "true",
+    persistentPreflightMatch: env.PERSISTENT_PREFLIGHT_MATCH === "true",
+    persistentExtractOutcome: env.PERSISTENT_EXTRACT_OUTCOME || null,
+    persistentExtractMs: Number(env.PERSISTENT_EXTRACT_MS) || null,
+    persistentRestoredBytes: Number(env.PERSISTENT_RESTORED_BYTES) || null,
+    persistentPackMs: Number(env.PERSISTENT_PACK_MS) || null,
+    persistentStagedBytes: Number(env.PERSISTENT_STAGED_BYTES) || null,
   };
   fs.writeFileSync(path.join(directory, "cache-transport.json"), JSON.stringify(cache, null, 2) + "\n");
   if (build.status !== 0) return;
@@ -30,6 +39,8 @@ function record(directory, env) {
   if (cache.restoreElapsedMs !== null) metrics[prefix + ".cache.restore.ms"] = cache.restoreElapsedMs;
   if (cache.saveElapsedMs !== null && cache.saveOutcome === "success")
     metrics[prefix + ".cache.save.ms"] = cache.saveElapsedMs;
+  if (cache.persistentExtractMs !== null) metrics[prefix + ".persistent.extract.ms"] = cache.persistentExtractMs;
+  if (cache.persistentPackMs !== null) metrics[prefix + ".persistent.pack.ms"] = cache.persistentPackMs;
   assert.ok(Object.values(metrics).every(value => Number.isFinite(value) && value >= 0));
   const state = build.cacheExactHit ? "exact cache" : build.cacheRestored ? "prefix cache" : "cache miss";
   const engineLabel = build.target.startsWith("linux") ? "Linux hosted CI " : "Windows hosted CI ";
