@@ -14,6 +14,116 @@ pub struct Model {
     pub spring_chains: Vec<SpringChain>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub append_constraints: Vec<AppendConstraint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub physics: Option<PhysicsMetadata>,
+}
+
+/// Optional versioned authored physics metadata preserved from source formats (e.g. PMX).
+/// All integer fields fit within `u32` to satisfy the canonical VCA wire constraint.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PhysicsMetadata {
+    pub version: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rigid_bodies: Vec<RigidBodyDefinition>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joints: Vec<PhysicsJointDefinition>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsupported: Vec<UnsupportedPhysicsDefinition>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RigidBodyDefinition {
+    pub source_index: u32,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name_en: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<u32>,
+    pub group: u32,
+    pub non_collision_mask: u32,
+    pub shape: RigidShape,
+    /// Shape dimensions converted to meters (`[radius, 0, 0]` for sphere,
+    /// `[half_x, half_y, half_z]` for box, `[radius, height, 0]` for capsule).
+    pub size: [f32; 3],
+    /// Local/rest position converted to engine meters and right-handed basis.
+    pub position: [f32; 3],
+    /// Local/rest Euler angles (radians) in right-handed basis.
+    pub rotation: [f32; 3],
+    pub mass: f32,
+    pub linear_damping: f32,
+    pub angular_damping: f32,
+    pub restitution: f32,
+    pub friction: f32,
+    pub mode: RigidBodyMode,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RigidShape {
+    Sphere,
+    Box,
+    Capsule,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RigidBodyMode {
+    /// Mode 0: kinematic body following its bound bone transform.
+    FollowBone,
+    /// Mode 1: fully dynamic rigid body driven by gravity and joints.
+    Physics,
+    /// Mode 2: dynamic rigid body aligned to its bone position.
+    PhysicsWithBonePosition,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PhysicsJointDefinition {
+    pub source_index: u32,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name_en: String,
+    pub kind: PhysicsJointKind,
+    pub body_a: u32,
+    pub body_b: u32,
+    pub position: [f32; 3],
+    pub rotation: [f32; 3],
+    pub linear_lower: [f32; 3],
+    pub linear_upper: [f32; 3],
+    pub angular_lower: [f32; 3],
+    pub angular_upper: [f32; 3],
+    pub linear_spring: [f32; 3],
+    pub angular_spring: [f32; 3],
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PhysicsJointKind {
+    Spring6Dof,
+    SixDof,
+    PointToPoint,
+    ConeTwist,
+    Slider,
+    Hinge,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UnsupportedPhysicsDefinition {
+    pub source_index: u32,
+    pub kind: UnsupportedPhysicsKind,
+    pub name: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UnsupportedPhysicsKind {
+    RigidBody,
+    Joint,
+    SoftBody,
 }
 
 /// Format-declared bone evaluation ordering and constraint metadata.

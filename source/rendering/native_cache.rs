@@ -17,7 +17,7 @@ use serde_vrm::vrm1::vrmc_vrm::humanoid::HumanBoneName;
 use std::path::Path;
 use virtual_character_asset as vca;
 
-const MAGIC: &[u8; 8] = b"DCNC0006";
+const MAGIC: &[u8; 8] = b"DCNC0007";
 
 pub(super) struct CachedTexture {
     pub(super) width: u32,
@@ -81,6 +81,7 @@ pub(super) struct CachedModel {
     pub(super) expressions: Vec<vca::Expression>,
     pub(super) append_constraints: Vec<vca::AppendConstraint>,
     pub(super) node_evaluation: Vec<Option<vca::BoneEvaluationMetadata>>,
+    pub(super) physics: Option<vca::PhysicsMetadata>,
 }
 
 pub(super) fn read_bounds(path: &Path) -> Result<(Vec3, Vec3)> {
@@ -301,6 +302,7 @@ pub(super) fn from_vca(model: &vca::Model) -> Result<CachedModel> {
         expressions: model.expressions.clone(),
         append_constraints: model.append_constraints.clone(),
         node_evaluation: model.nodes.iter().map(|n| n.evaluation).collect(),
+        physics: model.physics.clone(),
     })
 }
 
@@ -467,6 +469,13 @@ pub(super) fn write(path: &Path, model: &CachedModel) -> Result<()> {
     );
     push_u32(&mut out, eval_meta.len() as u32);
     out.extend_from_slice(&eval_meta);
+    let physics = serde_json::to_vec(&model.physics)?;
+    ensure!(
+        physics.len() <= 8 * 1024 * 1024,
+        "Cached physics metadata exceeds size limit"
+    );
+    push_u32(&mut out, physics.len() as u32);
+    out.extend_from_slice(&physics);
 
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -752,6 +761,12 @@ pub(super) fn read(path: &Path) -> Result<CachedModel> {
     );
     let node_evaluation: Vec<Option<vca::BoneEvaluationMetadata>> =
         serde_json::from_slice(reader.take(eval_len)?)?;
+    let physics_len = reader.u32()? as usize;
+    ensure!(
+        physics_len <= 8 * 1024 * 1024,
+        "Cached physics metadata exceeds size limit"
+    );
+    let physics: Option<vca::PhysicsMetadata> = serde_json::from_slice(reader.take(physics_len)?)?;
     ensure!(reader.pos == bytes.len(), "Trailing bytes in model cache");
     Ok(CachedModel {
         center,
@@ -765,6 +780,7 @@ pub(super) fn read(path: &Path) -> Result<CachedModel> {
         expressions,
         append_constraints,
         node_evaluation,
+        physics,
     })
 }
 
@@ -1148,6 +1164,17 @@ mod tests {
             }],
             append_constraints: vec![],
             node_evaluation: vec![None],
+            physics: Some(vca::PhysicsMetadata {
+                version: 1,
+                rigid_bodies: vec![],
+                joints: vec![],
+                unsupported: vec![vca::UnsupportedPhysicsDefinition {
+                    source_index: 0,
+                    kind: vca::UnsupportedPhysicsKind::SoftBody,
+                    name: "cloth".into(),
+                    reason: "unsupported".into(),
+                }],
+            }),
         };
         write(&file, &sample).unwrap();
         assert_eq!(read_bounds(&file).unwrap(), (sample.center, sample.extent));
@@ -1156,6 +1183,7 @@ mod tests {
         assert_eq!(restored.textures[0].rgba, vec![255, 128, 64, 255]);
         assert_eq!(restored.meshes[0].primitives[0].morph_deltas.len(), 3);
         assert_eq!(restored.expressions[0].name, "あ");
+        assert_eq!(restored.physics, sample.physics);
 
         let bytes = std::fs::read(&file).unwrap();
         std::fs::write(&file, &bytes[..bytes.len() - 4]).unwrap();

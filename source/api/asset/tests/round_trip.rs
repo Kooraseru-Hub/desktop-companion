@@ -136,6 +136,7 @@ fn model() -> Model {
             }],
         }],
         append_constraints: vec![],
+        physics: None,
     }
 }
 
@@ -164,9 +165,77 @@ fn model_motion_and_combined_assets_round_trip_in_both_directions() {
         matcap_texture: None,
         rim_texture: None,
     }));
+    let mut physics_model = model();
+    physics_model.physics = Some(PhysicsMetadata {
+        version: 1,
+        rigid_bodies: vec![
+            RigidBodyDefinition {
+                source_index: 0,
+                name: "Head".into(),
+                name_en: "head".into(),
+                node: Some(1),
+                group: 0,
+                non_collision_mask: 0b0001,
+                shape: RigidShape::Sphere,
+                size: [0.1, 0.0, 0.0],
+                position: [0.0, 1.5, 0.0],
+                rotation: [0.0; 3],
+                mass: 0.0,
+                linear_damping: 0.0,
+                angular_damping: 0.0,
+                restitution: 0.0,
+                friction: 0.5,
+                mode: RigidBodyMode::FollowBone,
+            },
+            RigidBodyDefinition {
+                source_index: 1,
+                name: "Hair".into(),
+                name_en: "hair".into(),
+                node: Some(1),
+                group: 1,
+                non_collision_mask: 0b0010,
+                shape: RigidShape::Capsule,
+                size: [0.04, 0.2, 0.0],
+                position: [0.0, 1.3, 0.0],
+                rotation: [0.0; 3],
+                mass: 0.5,
+                linear_damping: 0.5,
+                angular_damping: 0.5,
+                restitution: 0.0,
+                friction: 0.5,
+                mode: RigidBodyMode::PhysicsWithBonePosition,
+            },
+        ],
+        joints: vec![PhysicsJointDefinition {
+            source_index: 0,
+            name: "HairJ".into(),
+            name_en: "hair_j".into(),
+            kind: PhysicsJointKind::Spring6Dof,
+            body_a: 0,
+            body_b: 1,
+            position: [0.0, 1.4, 0.0],
+            rotation: [0.0; 3],
+            linear_lower: [0.0; 3],
+            linear_upper: [0.0; 3],
+            angular_lower: [-0.2; 3],
+            angular_upper: [0.2; 3],
+            linear_spring: [0.0; 3],
+            angular_spring: [10.0; 3],
+        }],
+        unsupported: vec![UnsupportedPhysicsDefinition {
+            source_index: 0,
+            kind: UnsupportedPhysicsKind::SoftBody,
+            name: "Cloth".into(),
+            reason: "Not yet supported".into(),
+        }],
+    });
     for asset in [
         Asset {
             model: Some(model()),
+            clips: vec![],
+        },
+        Asset {
+            model: Some(physics_model),
             clips: vec![],
         },
         Asset {

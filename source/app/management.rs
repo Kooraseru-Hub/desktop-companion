@@ -2782,6 +2782,7 @@ mod tests {
             mapping_targets: vec![],
             append_constraints_count: 0,
             cycle_diagnostics: 0,
+            physics_summary: None,
             nodes: vec![
                 crate::management::RigNodeSnapshot {
                     id: "n:1".into(),

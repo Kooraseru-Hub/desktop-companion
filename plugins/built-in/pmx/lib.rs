@@ -392,6 +392,7 @@ pub fn import(path: &Path) -> Result<Asset> {
         .into_iter()
         .map(|(name, morphs)| Expression { name, morphs })
         .collect();
+    let physics = extract_physics(&source, bone_count);
     let asset = Asset {
         model: Some(Model {
             nodes,
@@ -403,11 +404,195 @@ pub fn import(path: &Path) -> Result<Asset> {
             expressions,
             spring_chains: vec![],
             append_constraints,
+            physics,
         }),
         clips: vec![],
     };
     validate(&asset)?;
     Ok(asset)
+}
+
+fn extract_physics(source: &pmx_parser::pmx::Pmx, bone_count: u32) -> Option<PhysicsMetadata> {
+    use pmx_parser::joint::JointType;
+    use pmx_parser::rigid_body::{RigidCalcMethod, RigidForm};
+
+    let mut rigid_bodies = Vec::new();
+    let mut body_remap: HashMap<usize, u32> = HashMap::new();
+    let mut joints = Vec::new();
+    let mut unsupported = Vec::new();
+
+    for (idx, rb) in source.rigid_bodies.rigid_bodies.iter().enumerate() {
+        let node = match u32::try_from(rb.bone_index) {
+            Ok(id) if id < bone_count => Some(id),
+            _ => None,
+        };
+        if rb.group >= 16 {
+            unsupported.push(UnsupportedPhysicsDefinition {
+                source_index: idx as u32,
+                kind: UnsupportedPhysicsKind::RigidBody,
+                name: rb.name.clone(),
+                reason: format!("Rigid body group {} exceeds PMX 0..15 range", rb.group),
+            });
+            continue;
+        }
+        let finite_non_neg = |v: f32| v.is_finite() && v >= 0.0;
+        let params_valid = rb.size.iter().all(|&v| finite_non_neg(v))
+            && rb.position.iter().all(|v| v.is_finite())
+            && rb.rotation.iter().all(|v| v.is_finite())
+            && finite_non_neg(rb.mass)
+            && finite_non_neg(rb.move_resist)
+            && finite_non_neg(rb.rotation_resist)
+            && finite_non_neg(rb.repulsion)
+            && finite_non_neg(rb.friction);
+        if !params_valid {
+            unsupported.push(UnsupportedPhysicsDefinition {
+                source_index: idx as u32,
+                kind: UnsupportedPhysicsKind::RigidBody,
+                name: rb.name.clone(),
+                reason: "Rigid body has non-finite or negative scalar parameters".into(),
+            });
+            continue;
+        }
+        let shape = match rb.form {
+            RigidForm::Sphere => RigidShape::Sphere,
+            RigidForm::Box => RigidShape::Box,
+            RigidForm::Capsule => RigidShape::Capsule,
+        };
+        let mode = match rb.calc_method {
+            RigidCalcMethod::Static => RigidBodyMode::FollowBone,
+            RigidCalcMethod::Dynamic => RigidBodyMode::Physics,
+            RigidCalcMethod::DynamicWithBonePosition => RigidBodyMode::PhysicsWithBonePosition,
+        };
+        let mapped = rigid_bodies.len() as u32;
+        body_remap.insert(idx, mapped);
+        rigid_bodies.push(RigidBodyDefinition {
+            source_index: idx as u32,
+            name: rb.name.clone(),
+            name_en: rb.name_en.clone(),
+            node,
+            group: u32::from(rb.group),
+            non_collision_mask: u32::from(rb.un_collision_group_flag),
+            shape,
+            size: rb.size.map(|v| v * METERS_PER_UNIT),
+            position: position(rb.position),
+            rotation: [-rb.rotation[0], -rb.rotation[1], rb.rotation[2]],
+            mass: rb.mass,
+            linear_damping: rb.move_resist,
+            angular_damping: rb.rotation_resist,
+            restitution: rb.repulsion,
+            friction: rb.friction,
+            mode,
+        });
+    }
+
+    for (idx, joint) in source.joints.joints.iter().enumerate() {
+        let a_opt = usize::try_from(joint.a_rigid_index)
+            .ok()
+            .and_then(|raw| body_remap.get(&raw).copied());
+        let b_opt = usize::try_from(joint.b_rigid_index)
+            .ok()
+            .and_then(|raw| body_remap.get(&raw).copied());
+        let (Some(body_a), Some(body_b)) = (a_opt, b_opt) else {
+            unsupported.push(UnsupportedPhysicsDefinition {
+                source_index: idx as u32,
+                kind: UnsupportedPhysicsKind::Joint,
+                name: joint.name.clone(),
+                reason: "Joint references a missing or rejected rigid body".into(),
+            });
+            continue;
+        };
+        if body_a == body_b {
+            unsupported.push(UnsupportedPhysicsDefinition {
+                source_index: idx as u32,
+                kind: UnsupportedPhysicsKind::Joint,
+                name: joint.name.clone(),
+                reason: "Joint references the same rigid body on both sides".into(),
+            });
+            continue;
+        }
+        let all_finite = [
+            joint.position,
+            joint.rotation,
+            joint.move_limit_down,
+            joint.move_limit_up,
+            joint.rotation_limit_down,
+            joint.rotation_limit_up,
+            joint.spring_const_move,
+            joint.spring_const_rotation,
+        ]
+        .iter()
+        .flatten()
+        .all(|v| v.is_finite());
+        if !all_finite {
+            unsupported.push(UnsupportedPhysicsDefinition {
+                source_index: idx as u32,
+                kind: UnsupportedPhysicsKind::Joint,
+                name: joint.name.clone(),
+                reason: "Joint has non-finite transform, limit or spring values".into(),
+            });
+            continue;
+        }
+        let kind = match joint.joint_type {
+            JointType::Spring6DOF => PhysicsJointKind::Spring6Dof,
+            JointType::SixDof => PhysicsJointKind::SixDof,
+            JointType::P2P => PhysicsJointKind::PointToPoint,
+            JointType::ConeTwist => PhysicsJointKind::ConeTwist,
+            JointType::Slider => PhysicsJointKind::Slider,
+            JointType::Hinge => PhysicsJointKind::Hinge,
+        };
+        joints.push(PhysicsJointDefinition {
+            source_index: idx as u32,
+            name: joint.name.clone(),
+            name_en: joint.name_en.clone(),
+            kind,
+            body_a,
+            body_b,
+            position: position(joint.position),
+            rotation: [-joint.rotation[0], -joint.rotation[1], joint.rotation[2]],
+            linear_lower: [
+                joint.move_limit_down[0] * METERS_PER_UNIT,
+                joint.move_limit_down[1] * METERS_PER_UNIT,
+                -joint.move_limit_up[2] * METERS_PER_UNIT,
+            ],
+            linear_upper: [
+                joint.move_limit_up[0] * METERS_PER_UNIT,
+                joint.move_limit_up[1] * METERS_PER_UNIT,
+                -joint.move_limit_down[2] * METERS_PER_UNIT,
+            ],
+            angular_lower: [
+                -joint.rotation_limit_up[0],
+                -joint.rotation_limit_up[1],
+                joint.rotation_limit_down[2],
+            ],
+            angular_upper: [
+                -joint.rotation_limit_down[0],
+                -joint.rotation_limit_down[1],
+                joint.rotation_limit_up[2],
+            ],
+            linear_spring: joint.spring_const_move,
+            angular_spring: joint.spring_const_rotation,
+        });
+    }
+
+    for (idx, sb) in source.soft_bodies.soft_bodies.iter().enumerate() {
+        unsupported.push(UnsupportedPhysicsDefinition {
+            source_index: idx as u32,
+            kind: UnsupportedPhysicsKind::SoftBody,
+            name: sb.name.clone(),
+            reason: "PMX soft bodies are not yet supported by the CPU solver".into(),
+        });
+    }
+
+    if rigid_bodies.is_empty() && joints.is_empty() && unsupported.is_empty() {
+        None
+    } else {
+        Some(PhysicsMetadata {
+            version: 1,
+            rigid_bodies,
+            joints,
+            unsupported,
+        })
+    }
 }
 
 fn is_descendant(nodes: &[Node], mut node: u32, ancestor: u32) -> bool {
@@ -615,5 +800,169 @@ mod tests {
         let error = read_texture(root, "missing-pmx-texture.png").unwrap_err();
         assert!(error.to_string().contains("missing-pmx-texture.png"));
         assert!(read_texture(root, r"C:\outside.png").is_err());
+    }
+
+    #[test]
+    fn extracts_pmx_physics_and_reports_unsupported_entries_individually() {
+        use pmx_parser::joint::{Joint, JointType};
+        use pmx_parser::rigid_body::{RigidBody, RigidCalcMethod, RigidForm};
+        use pmx_parser::soft_body::SoftBody;
+
+        let empty = pmx_parser::pmx::Pmx::default();
+        assert!(extract_physics(&empty, 2).is_none());
+
+        let mut pmx = pmx_parser::pmx::Pmx::default();
+        pmx.rigid_bodies.rigid_bodies.push(RigidBody {
+            name: "BadGroup".into(),
+            name_en: String::new(),
+            bone_index: 0,
+            group: 16,
+            un_collision_group_flag: 0,
+            form: RigidForm::Sphere,
+            size: [1.0, 0.0, 0.0],
+            position: [0.0; 3],
+            rotation: [0.0; 3],
+            mass: 0.0,
+            move_resist: 0.0,
+            rotation_resist: 0.0,
+            repulsion: 0.0,
+            friction: 0.5,
+            calc_method: RigidCalcMethod::Static,
+        });
+        pmx.rigid_bodies.rigid_bodies.push(RigidBody {
+            name: "Head".into(),
+            name_en: "head".into(),
+            bone_index: 0,
+            group: 0,
+            un_collision_group_flag: 0b1,
+            form: RigidForm::Sphere,
+            size: [1.0, 0.0, 0.0],
+            position: [0.0, 10.0, 2.0],
+            rotation: [0.1, 0.2, 0.3],
+            mass: 0.0,
+            move_resist: 0.0,
+            rotation_resist: 0.0,
+            repulsion: 0.0,
+            friction: 0.5,
+            calc_method: RigidCalcMethod::Static,
+        });
+        pmx.rigid_bodies.rigid_bodies.push(RigidBody {
+            name: "TwinTail".into(),
+            name_en: "tail".into(),
+            bone_index: 1,
+            group: 1,
+            un_collision_group_flag: 0b10,
+            form: RigidForm::Capsule,
+            size: [0.5, 2.0, 0.0],
+            position: [0.0, 8.0, 2.0],
+            rotation: [0.0; 3],
+            mass: 1.0,
+            move_resist: 0.5,
+            rotation_resist: 0.5,
+            repulsion: 0.0,
+            friction: 0.5,
+            calc_method: RigidCalcMethod::DynamicWithBonePosition,
+        });
+        pmx.joints.joints.push(Joint {
+            name: "Valid".into(),
+            name_en: String::new(),
+            joint_type: JointType::Spring6DOF,
+            a_rigid_index: 1,
+            b_rigid_index: 2,
+            position: [0.0, 9.0, 2.0],
+            rotation: [0.0; 3],
+            move_limit_down: [0.0, 0.0, -1.0],
+            move_limit_up: [0.0, 0.0, 2.0],
+            rotation_limit_down: [-0.1, -0.2, -0.3],
+            rotation_limit_up: [0.4, 0.5, 0.6],
+            spring_const_move: [0.0; 3],
+            spring_const_rotation: [1.0, 2.0, 3.0],
+        });
+        pmx.joints.joints.push(Joint {
+            name: "Self".into(),
+            name_en: String::new(),
+            joint_type: JointType::Hinge,
+            a_rigid_index: 1,
+            b_rigid_index: 1,
+            position: [0.0; 3],
+            rotation: [0.0; 3],
+            move_limit_down: [0.0; 3],
+            move_limit_up: [0.0; 3],
+            rotation_limit_down: [0.0; 3],
+            rotation_limit_up: [0.0; 3],
+            spring_const_move: [0.0; 3],
+            spring_const_rotation: [0.0; 3],
+        });
+        pmx.soft_bodies.soft_bodies.push(SoftBody {
+            name: "SkirtCloth".into(),
+            name_en: String::new(),
+            form: pmx_parser::soft_body::SoftBodyForm::try_from(0).unwrap(),
+            material_index: 0,
+            group: 0,
+            un_collision_group_flag: 0,
+            bit_flag: 0,
+            b_link_create_distance: 0,
+            clusters: 0,
+            mass: 0.0,
+            collision_margin: 0.0,
+            aero_model: pmx_parser::soft_body::SoftBodyAeroModel::VPoint,
+            vcf: 0.0,
+            dp: 0.0,
+            dg: 0.0,
+            lf: 0.0,
+            pr: 0.0,
+            vc: 0.0,
+            df: 0.0,
+            mt: 0.0,
+            chr: 0.0,
+            khr: 0.0,
+            shr: 0.0,
+            ahr: 0.0,
+            srhr_cl: 0.0,
+            skhr_cl: 0.0,
+            sshr_cl: 0.0,
+            sr_splt_cl: 0.0,
+            sk_splt_cl: 0.0,
+            ss_splt_cl: 0.0,
+            v_it: 0,
+            p_it: 0,
+            d_it: 0,
+            c_it: 0,
+            lst: 0.0,
+            ast: 0.0,
+            vst: 0.0,
+            anchor_rigid: Vec::new(),
+            pin_vertex_index: Vec::new(),
+        });
+
+        let extracted = extract_physics(&pmx, 2).expect("physics metadata present");
+        assert_eq!(extracted.version, 1);
+        assert_eq!(extracted.rigid_bodies.len(), 2);
+        assert_eq!(extracted.rigid_bodies[0].source_index, 1);
+        assert_eq!(extracted.rigid_bodies[1].source_index, 2);
+        assert_eq!(
+            extracted.rigid_bodies[1].mode,
+            RigidBodyMode::PhysicsWithBonePosition
+        );
+        // Body index 0 was rejected, so raw indices 1 & 2 remap to 0 & 1.
+        assert_eq!(extracted.joints.len(), 1);
+        assert_eq!(extracted.joints[0].body_a, 0);
+        assert_eq!(extracted.joints[0].body_b, 1);
+        assert_eq!(
+            extracted.joints[0].position,
+            [0.0, 9.0 * METERS_PER_UNIT, -2.0 * METERS_PER_UNIT]
+        );
+        assert_eq!(extracted.joints[0].linear_lower[2], -2.0 * METERS_PER_UNIT);
+        assert_eq!(extracted.joints[0].linear_upper[2], METERS_PER_UNIT);
+        assert_eq!(extracted.unsupported.len(), 3);
+        assert_eq!(
+            extracted.unsupported[0].kind,
+            UnsupportedPhysicsKind::RigidBody
+        );
+        assert_eq!(extracted.unsupported[1].kind, UnsupportedPhysicsKind::Joint);
+        assert_eq!(
+            extracted.unsupported[2].kind,
+            UnsupportedPhysicsKind::SoftBody
+        );
     }
 }

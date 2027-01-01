@@ -195,6 +195,70 @@ fn validate_model(model: &Model) -> Result<()> {
             );
         }
     }
+    if let Some(physics) = &model.physics {
+        validate_physics(model, physics)?;
+    }
+    Ok(())
+}
+
+fn validate_physics(model: &Model, physics: &PhysicsMetadata) -> Result<()> {
+    ensure!(
+        physics.version == 1,
+        "Unsupported physics metadata version {}",
+        physics.version
+    );
+    unique(
+        physics.rigid_bodies.iter().map(|body| body.source_index),
+        "rigid body source index",
+    )?;
+    unique(
+        physics.joints.iter().map(|joint| joint.source_index),
+        "physics joint source index",
+    )?;
+    for body in &physics.rigid_bodies {
+        if let Some(node) = body.node {
+            get(&model.nodes, node, "rigid body node")?;
+        }
+        ensure!(
+            body.group < 16 && body.non_collision_mask <= u16::MAX as u32,
+            "Invalid rigid body collision group or mask"
+        );
+        ensure!(
+            body.size.iter().all(|v| v.is_finite() && *v >= 0.0)
+                && body.position.iter().all(|v| v.is_finite())
+                && body.rotation.iter().all(|v| v.is_finite())
+                && body.mass.is_finite()
+                && body.mass >= 0.0
+                && body.linear_damping.is_finite()
+                && body.linear_damping >= 0.0
+                && body.angular_damping.is_finite()
+                && body.angular_damping >= 0.0
+                && body.restitution.is_finite()
+                && body.restitution >= 0.0
+                && body.friction.is_finite()
+                && body.friction >= 0.0,
+            "Invalid rigid body parameters"
+        );
+    }
+    for joint in &physics.joints {
+        get(&physics.rigid_bodies, joint.body_a, "joint body A")?;
+        get(&physics.rigid_bodies, joint.body_b, "joint body B")?;
+        ensure!(
+            joint.body_a != joint.body_b,
+            "Physics joint references itself"
+        );
+        ensure!(
+            joint.position.iter().all(|v| v.is_finite())
+                && joint.rotation.iter().all(|v| v.is_finite())
+                && joint.linear_lower.iter().all(|v| v.is_finite())
+                && joint.linear_upper.iter().all(|v| v.is_finite())
+                && joint.angular_lower.iter().all(|v| v.is_finite())
+                && joint.angular_upper.iter().all(|v| v.is_finite())
+                && joint.linear_spring.iter().all(|v| v.is_finite())
+                && joint.angular_spring.iter().all(|v| v.is_finite()),
+            "Invalid physics joint parameters"
+        );
+    }
     Ok(())
 }
 

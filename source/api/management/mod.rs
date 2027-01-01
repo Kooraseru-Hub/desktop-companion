@@ -752,6 +752,19 @@ pub struct RigSnapshot {
     pub append_constraints_count: usize,
     #[serde(default)]
     pub cycle_diagnostics: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub physics_summary: Option<PhysicsSummary>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PhysicsSummary {
+    pub version: u32,
+    pub rigid_bodies: usize,
+    pub joints: usize,
+    pub unsupported: usize,
+    pub islands: usize,
+    pub diagnostics: usize,
 }
 
 #[derive(Clone, Deserialize, Serialize)]

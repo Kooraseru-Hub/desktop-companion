@@ -325,6 +325,7 @@ mod tests {
             expressions: vec![],
             spring_chains: vec![],
             append_constraints: vec![],
+            physics: None,
         };
         let cached = crate::app::rendering::native_cache::from_vca(&model).unwrap();
         crate::app::rendering::native_cache::spawn_cached(

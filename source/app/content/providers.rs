@@ -448,12 +448,62 @@ fn vca_rig_snapshot(model: &vca::Model) -> RigSnapshot {
             }
         })
         .collect();
+    let physics_summary = model.physics.as_ref().map(|physics| {
+        let mut skinned_nodes = std::collections::HashSet::new();
+        for skin in &model.skins {
+            for &joint in &skin.joints {
+                skinned_nodes.insert(joint);
+            }
+        }
+        let body_inputs: Vec<_> = physics
+            .rigid_bodies
+            .iter()
+            .map(|b| companion_physics::GraphBodyInput {
+                source_index: b.source_index,
+                node: b.node,
+                group: b.group,
+                non_collision_mask: b.non_collision_mask,
+                mode: match b.mode {
+                    vca::RigidBodyMode::FollowBone => companion_physics::GraphBodyMode::FollowBone,
+                    vca::RigidBodyMode::Physics => companion_physics::GraphBodyMode::Physics,
+                    vca::RigidBodyMode::PhysicsWithBonePosition => {
+                        companion_physics::GraphBodyMode::PhysicsWithBonePosition
+                    }
+                },
+                mass: b.mass,
+                has_skin_weights: b.node.is_some_and(|n| skinned_nodes.contains(&n)),
+            })
+            .collect();
+        let joint_inputs: Vec<_> = physics
+            .joints
+            .iter()
+            .map(|j| companion_physics::GraphJointInput {
+                source_index: j.source_index,
+                body_a: j.body_a,
+                body_b: j.body_b,
+                linear_lower: j.linear_lower,
+                linear_upper: j.linear_upper,
+                angular_lower: j.angular_lower,
+                angular_upper: j.angular_upper,
+            })
+            .collect();
+        let graph = companion_physics::PhysicsModelGraph::compile(&body_inputs, &joint_inputs);
+        crate::management::PhysicsSummary {
+            version: physics.version,
+            rigid_bodies: physics.rigid_bodies.len(),
+            joints: physics.joints.len(),
+            unsupported: physics.unsupported.len(),
+            islands: graph.islands.len(),
+            diagnostics: graph.diagnostics.len(),
+        }
+    });
     RigSnapshot {
         nodes,
         mapping_targets: Vec::new(),
         automatic_springs: Vec::new(),
         append_constraints_count: model.append_constraints.len(),
         cycle_diagnostics: 0,
+        physics_summary,
     }
 }
 
@@ -586,6 +636,7 @@ fn gltf_rig_snapshot(path: &Path) -> Result<RigSnapshot> {
         automatic_springs: Vec::new(),
         append_constraints_count: 0,
         cycle_diagnostics: 0,
+        physics_summary: None,
     })
 }
 

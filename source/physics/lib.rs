@@ -4,11 +4,16 @@
 //! invariants, swept contacts and read-only validation can run in isolation.
 
 pub mod clock;
+pub mod graph;
 pub mod scene;
 pub mod springs;
 pub mod validation;
 
 pub use clock::{FixedStepClock, StepEvent, StepOutcome};
+pub use graph::{
+    GraphBodyInput, GraphBodyMode, GraphDiagnostic, GraphJointInput, IslandId, PhysicsIsland,
+    PhysicsModelGraph,
+};
 pub use scene::{
     ActorId, ColliderCapsule, SpringChainState, SpringNodeInput, SpringParams, SweptContact,
 };
