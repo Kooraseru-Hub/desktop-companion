@@ -116,7 +116,7 @@ try{
  if(relocated)relocateConfiguration();
  else legacyConfiguration();
  // Replace only the disposable checkout's authored inputs; never the real project.
- for(const p of ["source",configPath("branches"),configPath("publishing/packages"),"releases","content/docs/repository","content/images/badges"])reset(p);
+ for(const p of ["source","hosts",configPath("branches"),configPath("publishing/packages"),"releases","content/docs/repository","content/images/badges"])reset(p);
  write("source/Library.luau","--!strict\nreturn table.freeze({ value = 42 })\n");
  write(configPath("branches/main.toml"),'[branch]\nsource = ["source/**"]\n');
  write(configPath("publishing/releases/settings.json"),JSON.stringify({release:{on_existing:"skip",source:"HEAD",assets:["source/Library.luau"],format:"semver",prerelease_identifier:"pre",allow_build_metadata:false}}));
