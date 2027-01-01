@@ -102,3 +102,15 @@ pub enum Bone {
     RightLittleIntermediate,
     RightLittleDistal,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Asset;
+
+    #[test]
+    fn default_asset_is_empty() {
+        let asset = Asset::default();
+        assert!(asset.model.is_none());
+        assert!(asset.clips.is_empty());
+    }
+}
