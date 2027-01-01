@@ -254,7 +254,7 @@ mod tests {
     #[test]
     fn vrm0_and_vrm1_expression_bindings_accept_mmd_mouth_tracks() {
         let vrm0 = gltf::Gltf::from_slice_without_validation(include_bytes!(
-            "../../../content/workshop/characters/demo.vrm"
+            "../../content/workshop/characters/demo.vrm"
         ))
         .unwrap();
         let old = bevy_vrm::extensions::expression_bindings(&vrm0);

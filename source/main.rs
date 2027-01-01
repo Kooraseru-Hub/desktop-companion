@@ -1,11 +1,15 @@
 mod app;
 #[cfg(target_os = "linux")]
+#[path = "diagnostics/artifacts.rs"]
 mod debug_artifacts;
 #[cfg(target_os = "linux")]
+#[path = "diagnostics/cli.rs"]
 mod debug_cli;
 #[cfg(target_os = "linux")]
+#[path = "diagnostics/mcp.rs"]
 mod debug_mcp;
 #[cfg(target_os = "linux")]
+#[path = "diagnostics/scenario.rs"]
 mod debug_scenario;
 #[cfg(target_os = "linux")]
 #[path = "api/diagnostics/mod.rs"]

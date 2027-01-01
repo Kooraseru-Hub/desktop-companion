@@ -1,19 +1,26 @@
 //! Linux application integration and native Wayland/Plasma coordination.
 
 pub(crate) mod attach_surface;
+#[path = "../../../source/rendering/backdrop.rs"]
 pub(crate) mod backdrop;
+#[path = "../../../source/runtime/behavior.rs"]
 mod behavior;
 pub(crate) mod cursor;
 pub(crate) mod diagnostics;
 mod diagnostics_control;
+#[path = "../../../source/diagnostics/profile.rs"]
 mod diagnostics_profile;
+#[path = "../../../source/rendering/frame.rs"]
 mod frame;
+#[path = "../../../source/runtime/input.rs"]
 mod hit_area;
 mod managed;
 pub(crate) use managed::{
     run_managed, run_shared_world, start_managed, start_shared_world, stop_managed,
 };
+#[path = "../../../source/runtime/panels.rs"]
 pub(crate) mod panels;
+#[path = "../../../source/runtime/playlist.rs"]
 mod playlist;
 pub(crate) mod present;
 mod session;

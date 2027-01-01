@@ -1,6 +1,8 @@
 //! Linux socket adapter. Only renderer state and requests cross onto its event loop.
 mod compositor;
+#[path = "../../../../source/diagnostics/inspection.rs"]
 mod inspection;
+#[path = "../../../../source/diagnostics/telemetry.rs"]
 mod telemetry;
 
 pub(super) use inspection::{Actor, AppliedOcclusion, attachment_offset, desktop, inspect};

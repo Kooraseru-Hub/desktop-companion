@@ -1,13 +1,16 @@
 //! Shared animation evaluation, rig binding and post-pose constraints.
 
 pub(crate) mod canonical;
+#[path = "../physics/collision.rs"]
 mod collision;
 mod face;
 pub(crate) mod ik;
 pub(crate) mod look;
 pub(crate) mod mate;
 mod plant;
+#[path = "../physics/ragdoll.rs"]
 pub(crate) mod ragdoll;
+#[path = "../physics/secondary_auto.rs"]
 pub(crate) mod secondary_auto;
 pub(crate) mod vmd;
 
@@ -610,7 +613,7 @@ impl Playback {
     }
     pub(crate) fn bundled_walk() -> Clip {
         Clip::from_bytes(include_bytes!(
-            "../../../content/workshop/animations/walk.vrma"
+            "../../content/workshop/animations/walk.vrma"
         ))
         .expect("embedded CC0 walking clip")
     }
@@ -3047,7 +3050,7 @@ mod tests {
         let fixture: Fixture =
             serde_json::from_str(include_str!("tests/animation.json")).expect("animation fixtures");
         let clip = Clip::from_bytes(include_bytes!(
-            "../../../content/workshop/animations/idle.vrma"
+            "../../content/workshop/animations/idle.vrma"
         ))
         .expect("original VRMA clip");
         assert_eq!(clip.duration, fixture.duration);

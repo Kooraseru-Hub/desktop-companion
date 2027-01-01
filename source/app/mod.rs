@@ -1,5 +1,6 @@
 //! Shared application startup and headless rendering; native sessions belong to hosts.
 
+#[path = "../animation/mod.rs"]
 pub(crate) mod animation;
 pub(crate) mod audio;
 pub(crate) mod cli;
@@ -8,7 +9,9 @@ pub(crate) mod emotes;
 pub(crate) mod management;
 pub(crate) mod navigation;
 pub(crate) mod preferences;
+#[path = "../rendering/mod.rs"]
 pub(crate) mod rendering;
+#[path = "../animation/root_motion/mod.rs"]
 pub(crate) mod root_motion;
 
 // Existing provider-specific model preparation remains explicit until the
