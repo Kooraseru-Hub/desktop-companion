@@ -1,4 +1,5 @@
 # Application container recipe; repository root is the build context.
+# Dual-miss cache verification key marker.
 FROM fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80 AS environment
 RUN dnf install -y gcc gcc-c++ clang lld make cmake ninja-build pkgconf-pkg-config \
     curl ca-certificates git wayland-devel libxkbcommon-devel systemd-devel \
