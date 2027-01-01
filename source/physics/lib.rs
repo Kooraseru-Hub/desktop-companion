@@ -5,6 +5,7 @@
 
 pub mod clock;
 pub mod graph;
+pub mod rigid;
 pub mod scene;
 pub mod springs;
 pub mod validation;
@@ -13,6 +14,10 @@ pub use clock::{FixedStepClock, StepEvent, StepOutcome};
 pub use graph::{
     GraphBodyInput, GraphBodyMode, GraphDiagnostic, GraphJointInput, IslandId, PhysicsIsland,
     PhysicsModelGraph,
+};
+pub use rigid::{
+    CheckpointStore, IslandBackend, IslandCheckpoint, IslandFallbackReason, IslandSelection,
+    RigidBodyCheckpoint, RigidPilotPolicy, can_collide, select_island_backend,
 };
 pub use scene::{
     ActorId, ColliderCapsule, SpringChainState, SpringNodeInput, SpringParams, SweptContact,

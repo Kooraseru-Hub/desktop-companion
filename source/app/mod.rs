@@ -8,6 +8,9 @@ pub(crate) mod content;
 pub(crate) mod emotes;
 pub(crate) mod management;
 pub(crate) mod navigation;
+#[allow(dead_code)]
+#[path = "../runtime/prediction.rs"]
+pub(crate) mod prediction;
 pub(crate) mod preferences;
 #[path = "../rendering/mod.rs"]
 pub(crate) mod rendering;
