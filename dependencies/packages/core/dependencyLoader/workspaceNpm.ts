@@ -15,7 +15,7 @@ function npm(cwd: string, args: string[]) {
 	}
 	const result = spawnSync(program, [...args, "--ignore-scripts", "--no-audit", "--no-fund"], {
 		cwd, stdio: ["ignore", 2, 2], windowsHide: true, timeout: 120_000,
-		env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+		env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", npm_config_allow_remote: process.env.npm_config_allow_remote ?? "root" },
 	});
 	if (result.error) throw result.error;
 	if (result.status !== 0) throw new Error("npm exited with status " + result.status);
