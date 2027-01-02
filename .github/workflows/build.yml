@@ -342,14 +342,6 @@ jobs:
             fs.appendFileSync(process.env.GITHUB_OUTPUT,'compat_key='+actualCompatKey+'\npreflight_match='+match+'\n');
             console.log('actual-runner:', JSON.stringify({runnerEnvironment,runnerImage,actualCompatKey,preflightCompatKey,preflightMatch:match}));
           "
-      - name: Upload compilation runner cache metadata
-        if: steps.actual-runner.outputs.compat_key != ''
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: build-cache-meta-${{ matrix.host.id }}
-          path: ${{ runner.temp }}/build-cache-meta/meta.json
-          retention-days: 1
       - name: Start cache restore timer
         if: matrix.host.id != 'hostless' && matrix.host.cache_paths != ''
         run: node -e "require('node:fs').appendFileSync(process.env.GITHUB_ENV, 'RESTORE_STARTED_MS=' + Date.now() + '\n')"
@@ -469,6 +461,29 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 1
+      - name: Record staged archive status in runner cache metadata
+        if: ${{ !cancelled() && steps.actual-runner.outputs.compat_key != '' }}
+        continue-on-error: true
+        env:
+          CACHE_STAGED: ${{ steps.pack-cache-stage.outputs.archive_created == 'true' }}
+        run: |
+          node -e "
+            const fs=require('node:fs');
+            const p=process.env.RUNNER_TEMP+'/build-cache-meta/meta.json';
+            if(fs.existsSync(p)){
+              const m=JSON.parse(fs.readFileSync(p,'utf8'));
+              m.staged=process.env.CACHE_STAGED==='true';
+              fs.writeFileSync(p,JSON.stringify(m,null,2)+'\n');
+            }
+          "
+      - name: Upload compilation runner cache metadata
+        if: ${{ !cancelled() && steps.actual-runner.outputs.compat_key != '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: build-cache-meta-${{ matrix.host.id }}
+          path: ${{ runner.temp }}/build-cache-meta/meta.json
+          retention-days: 1
       - name: Prepare compilation benchmark data
         if: ${{ !cancelled() && matrix.host.id != 'hostless' && matrix.host.diagnostics != '' }}
         env:
@@ -533,7 +548,7 @@ jobs:
           node -e "
             const fs=require('node:fs');
             const m=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+'/build-cache-meta/meta.json','utf8'));
-            fs.appendFileSync(process.env.GITHUB_OUTPUT,'compat_key='+m.compatKey+'\n');
+            fs.appendFileSync(process.env.GITHUB_OUTPUT,'compat_key='+m.compatKey+'\nstaged='+Boolean(m.staged)+'\n');
           "
       - name: install rclone
         if: matrix.host.id != 'hostless' && matrix.host.cache_paths != '' && steps.build-meta.outputs.compat_key != ''
@@ -546,7 +561,7 @@ jobs:
         if: matrix.host.id != 'hostless' && matrix.host.cache_paths != '' && steps.build-meta.outputs.compat_key != ''
         run: node dependencies/managed/packages/ci-packages/storage/storage.cjs resolve > "$RUNNER_TEMP/storage-policy.json"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        if: matrix.host.id != 'hostless' && matrix.host.cache_paths != '' && steps.build-meta.outputs.compat_key != ''
+        if: matrix.host.id != 'hostless' && matrix.host.cache_paths != '' && steps.build-meta.outputs.compat_key != '' && steps.build-meta.outputs.staged == 'true'
         continue-on-error: true
         id: staged-cache
         with:
