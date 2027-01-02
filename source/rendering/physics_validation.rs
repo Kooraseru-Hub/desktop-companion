@@ -19,6 +19,63 @@ pub(crate) const MIN_RESERVE_MS: f32 = 2.0;
 pub(crate) const RESERVE_INTERVAL_SHARE: f32 = 0.15;
 pub(crate) const HYSTERESIS_DISABLE_STREAK: u32 = 3;
 pub(crate) const HYSTERESIS_REENABLE_STREAK: u32 = 12;
+pub(crate) const PARITY_DEPTH_TOLERANCE_MM: f32 = 0.1;
+
+/// Generation-tagged read-only validation batch shared between CPU oracle and GPU pilot.
+#[derive(Clone, Debug)]
+pub(crate) struct ValidationBatch {
+    pub(crate) generation: u64,
+    pub(crate) tick: u64,
+    pub(crate) capsules: Vec<companion_physics::ColliderCapsule>,
+}
+
+/// Completed generation-tagged validation batch output.
+#[derive(Clone, Debug)]
+pub(crate) struct ValidationBatchResult {
+    pub(crate) generation: u64,
+    pub(crate) tick: u64,
+    pub(crate) report: companion_physics::ValidationReport,
+}
+
+pub(crate) fn run_cpu_oracle_batch(batch: &ValidationBatch) -> ValidationBatchResult {
+    ValidationBatchResult {
+        generation: batch.generation,
+        tick: batch.tick,
+        report: companion_physics::validate_scene(&batch.capsules),
+    }
+}
+
+/// Drops speculative/async results whose generation no longer matches the active scene.
+pub(crate) fn accept_batch_result(
+    active_generation: u64,
+    result: ValidationBatchResult,
+) -> Option<ValidationBatchResult> {
+    (result.generation == active_generation).then_some(result)
+}
+
+/// Verifies GPU validator output parity against the CPU oracle baseline.
+pub(crate) fn verify_batch_parity(
+    cpu: &ValidationBatchResult,
+    candidate: &ValidationBatchResult,
+) -> bool {
+    if cpu.generation != candidate.generation
+        || cpu.tick != candidate.tick
+        || cpu.report.contacts.len() != candidate.report.contacts.len()
+    {
+        return false;
+    }
+    cpu.report
+        .contacts
+        .iter()
+        .zip(&candidate.report.contacts)
+        .all(|(a, b)| {
+            (a.penetration_mm - b.penetration_mm).abs() <= PARITY_DEPTH_TOLERANCE_MM
+                && a.first_actor == b.first_actor
+                && a.second_actor == b.second_actor
+                && a.first_node == b.first_node
+                && a.second_node == b.second_node
+        })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GpuValidatorState {
@@ -152,5 +209,46 @@ mod tests {
             assert!(!gate.allow_dispatch(overloaded));
         }
         assert_eq!(gate.state(), GpuValidatorState::ThrottledFallback);
+    }
+
+    #[test]
+    fn batch_parity_and_generation_discard_work_against_cpu_oracle() {
+        use bevy::math::Vec3;
+        use companion_physics::{ActorId, ColliderCapsule};
+
+        let batch = ValidationBatch {
+            generation: 7,
+            tick: 120,
+            capsules: vec![
+                ColliderCapsule {
+                    actor: ActorId("a".into()),
+                    node: "hips".into(),
+                    group: None,
+                    start: Vec3::ZERO,
+                    end: Vec3::Y,
+                    radius: 0.1,
+                    allowed_overlap: false,
+                },
+                ColliderCapsule {
+                    actor: ActorId("b".into()),
+                    node: "hips".into(),
+                    group: None,
+                    start: Vec3::new(0.15, 0.0, 0.0),
+                    end: Vec3::new(0.15, 1.0, 0.0),
+                    radius: 0.1,
+                    allowed_overlap: false,
+                },
+            ],
+        };
+        let cpu = run_cpu_oracle_batch(&batch);
+        assert_eq!(cpu.report.contacts.len(), 1);
+        assert!(verify_batch_parity(&cpu, &cpu));
+
+        let mut drifted = cpu.clone();
+        drifted.report.contacts[0].penetration_mm += PARITY_DEPTH_TOLERANCE_MM * 2.0;
+        assert!(!verify_batch_parity(&cpu, &drifted));
+
+        assert!(accept_batch_result(7, cpu.clone()).is_some());
+        assert!(accept_batch_result(8, cpu).is_none());
     }
 }

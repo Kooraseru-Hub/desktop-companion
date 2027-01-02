@@ -444,6 +444,7 @@ pub(crate) struct Playback {
     spring_tails: HashMap<(String, String), SpringTail>,
     physics_clock: companion_physics::FixedStepClock,
     pub(crate) foreign_colliders: Vec<collision::Collider>,
+    pub(crate) foreign_contact_count: u32,
     legs: Vec<LegDebug>,
     pub(crate) seconds: f32,
     last: f32,
@@ -709,6 +710,7 @@ impl Playback {
             spring_tails: HashMap::new(),
             physics_clock: companion_physics::FixedStepClock::default(),
             foreign_colliders: Vec::new(),
+            foreign_contact_count: 0,
             legs: Vec::new(),
             seconds: 0.0,
             last: 0.0,
@@ -1285,6 +1287,7 @@ pub(crate) fn animate_playback(
         collision_filter,
         spring_tails,
         foreign_colliders,
+        foreign_contact_count,
         seat_height,
         dance_root_offset,
         automatic_edges,
@@ -1423,7 +1426,7 @@ pub(crate) fn animate_playback(
         None
     };
     evaluate_append_constraints(world, scope_root, false);
-    apply_secondary_motion(
+    *foreign_contact_count = apply_secondary_motion(
         world,
         rig,
         spring_groups,
@@ -1833,7 +1836,7 @@ fn apply_secondary_motion(
     foreign_colliders: &[collision::Collider],
     preserve_humanoid: bool,
     automatic_edges: &[secondary_auto::Edge],
-) {
+) -> u32 {
     let legacy_collision_filter = grouping.map(crate::management::BoneGrouping::collision_filter);
     let collision_rules = collision_filter
         .or(legacy_collision_filter.as_ref())
@@ -2101,6 +2104,7 @@ fn apply_secondary_motion(
     colliders.extend_from_slice(foreign_colliders);
     let collision_index = collision::CollisionIndex::new(colliders, rig.hips_height * 0.25);
     let dt = fixed_dt.clamp(0.0, 0.05);
+    let mut foreign_contacts = 0_u32;
     let mut configs: Vec<_> = configs.into_iter().collect();
     configs.sort_by_key(|(node_id, (group_id, _))| {
         let mut depth = 0_u32;
@@ -2212,6 +2216,9 @@ fn apply_secondary_motion(
                                 corrected
                             };
                             changed = true;
+                            if is_foreign {
+                                foreign_contacts = foreign_contacts.saturating_add(1);
+                            }
                         }
                     }
                     if !changed {
@@ -2236,6 +2243,7 @@ fn apply_secondary_motion(
             local.rotation = desired_local;
         }
     }
+    foreign_contacts
 }
 
 fn first_descendant_node(

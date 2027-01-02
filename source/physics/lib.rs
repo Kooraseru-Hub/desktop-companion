@@ -15,7 +15,8 @@ pub mod validation;
 
 pub use clock::{FixedStepClock, StepEvent, StepOutcome};
 pub use garment::{
-    DistanceConstraint, GarmentMetrics, GarmentParticle, GarmentPilotPolicy, step_garment_xpbd,
+    DistanceConstraint, GarmentMetrics, GarmentParticle, GarmentPilotPolicy, GarmentTopologyError,
+    step_garment_xpbd, validate_garment_topology,
 };
 pub use graph::{
     GraphBodyInput, GraphBodyMode, GraphDiagnostic, GraphJointInput, IslandId, PhysicsIsland,

@@ -2270,6 +2270,8 @@ impl SharedWorldRenderer {
     }
 }
 
+const MAX_FOREIGN_COLLIDERS_PER_ACTOR: usize = 64;
+
 fn animate_world_actors(world: &mut bevy::prelude::World) {
     let roots: Vec<Entity> = world
         .query_filtered::<Entity, With<WorldActorRoot>>()
@@ -2288,16 +2290,30 @@ fn animate_world_actors(world: &mut bevy::prelude::World) {
     }
     for root in roots {
         let static_model = world.get::<StaticWorldActor>(root).is_some();
+        let root_pos = world
+            .get::<Transform>(root)
+            .map_or(Vec3::ZERO, |t| t.translation);
         let Some(mut playback) = world.entity_mut(root).take::<ActorPlayback>() else {
             continue;
         };
         if actor_colliders.len() > 1 {
-            playback.foreign_colliders.clear();
+            let mut candidates = Vec::new();
             for (other, capsules) in &actor_colliders {
                 if *other != root {
-                    playback.foreign_colliders.extend_from_slice(capsules);
+                    candidates.extend_from_slice(capsules);
                 }
             }
+            if candidates.len() > MAX_FOREIGN_COLLIDERS_PER_ACTOR {
+                candidates.sort_by(|a, b| {
+                    let da = a.start.lerp(a.end, 0.5).distance_squared(root_pos);
+                    let db = b.start.lerp(b.end, 0.5).distance_squared(root_pos);
+                    da.total_cmp(&db)
+                });
+                candidates.truncate(MAX_FOREIGN_COLLIDERS_PER_ACTOR);
+            }
+            playback.foreign_colliders = candidates;
+        } else {
+            playback.foreign_colliders.clear();
         }
         let mut look = world.entity_mut(root).take::<ActorLook>();
         if let Some(look) = look.as_mut() {
@@ -2399,6 +2415,71 @@ mod tests {
             .id();
         animate_world_actors(&mut world);
         assert_eq!(*world.get::<Visibility>(root).unwrap(), Visibility::Visible);
+    }
+
+    #[test]
+    fn shared_actors_cap_foreign_colliders_and_preserve_primary_pose() {
+        let make_world = |actor_x_positions: &[f32]| {
+            let mut world = World::new();
+            let mut roots = Vec::new();
+            let mut hips_entities = Vec::new();
+            for &x in actor_x_positions {
+                let root = world
+                    .spawn((
+                        WorldActorRoot,
+                        Transform::from_xyz(x, 0.0, 0.0),
+                        Visibility::Hidden,
+                        ActorPlayback(crate::app::animation::Playback::new(
+                            Some(crate::app::animation::Clip::bundled_idle().unwrap()),
+                            false,
+                        )),
+                    ))
+                    .id();
+                let hips = world
+                    .spawn((
+                        Bone::Hips,
+                        Transform::from_xyz(0.0, 1.0, 0.0),
+                        ChildOf(root),
+                    ))
+                    .id();
+                world.spawn((
+                    Bone::LeftFoot,
+                    Transform::from_xyz(-0.1, -1.0, 0.0),
+                    ChildOf(hips),
+                ));
+                world.spawn((
+                    Bone::RightFoot,
+                    Transform::from_xyz(0.1, -1.0, 0.0),
+                    ChildOf(hips),
+                ));
+                roots.push(root);
+                hips_entities.push(hips);
+            }
+            (world, roots, hips_entities)
+        };
+
+        let (mut solo_world, solo_roots, solo_hips) = make_world(&[0.0]);
+        animate_world_actors(&mut solo_world);
+        assert_eq!(
+            solo_world
+                .get::<ActorPlayback>(solo_roots[0])
+                .unwrap()
+                .foreign_contact_count,
+            0
+        );
+        let solo_hips_tf = *solo_world.get::<Transform>(solo_hips[0]).unwrap();
+
+        let (mut duo_world, duo_roots, duo_hips) = make_world(&[0.0, 0.05]);
+        animate_world_actors(&mut duo_world);
+        let duo_hips_tf = *duo_world.get::<Transform>(duo_hips[0]).unwrap();
+        assert_eq!(duo_hips_tf, solo_hips_tf);
+        assert!(
+            duo_world
+                .get::<ActorPlayback>(duo_roots[0])
+                .unwrap()
+                .foreign_colliders
+                .is_empty()
+        );
     }
 
     #[derive(serde::Deserialize)]

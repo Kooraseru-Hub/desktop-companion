@@ -40,6 +40,41 @@ pub struct GarmentMetrics {
     pub contact_count: u32,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GarmentTopologyError {
+    EmptyMesh,
+    NoPinnedAnchor,
+    InvalidConstraintEndpoint { index: usize },
+    SelfConstraint { index: usize },
+    DegenerateRestLength { index: usize },
+}
+
+/// Validates garment topology before enabling the XPBD pilot for an island.
+/// Infeasible islands fall back cleanly to the accepted spring/rigid solution.
+pub fn validate_garment_topology(
+    particles: &[GarmentParticle],
+    constraints: &[DistanceConstraint],
+) -> Result<(), GarmentTopologyError> {
+    if particles.is_empty() || constraints.is_empty() {
+        return Err(GarmentTopologyError::EmptyMesh);
+    }
+    if !particles.iter().any(|p| p.inv_mass <= 0.0) {
+        return Err(GarmentTopologyError::NoPinnedAnchor);
+    }
+    for (index, c) in constraints.iter().enumerate() {
+        if c.a >= particles.len() || c.b >= particles.len() {
+            return Err(GarmentTopologyError::InvalidConstraintEndpoint { index });
+        }
+        if c.a == c.b {
+            return Err(GarmentTopologyError::SelfConstraint { index });
+        }
+        if !c.rest_length.is_finite() || c.rest_length <= 1.0e-5 {
+            return Err(GarmentTopologyError::DegenerateRestLength { index });
+        }
+    }
+    Ok(())
+}
+
 /// Solves one fixed tick of a low-resolution XPBD garment panel with pin vertices,
 /// distance constraints, and capsule collision projection.
 pub fn step_garment_xpbd(
@@ -196,5 +231,145 @@ mod tests {
         assert!(metrics.max_penetration_m < 0.002);
         assert!(metrics.max_stretch_ratio < 1.05);
         assert_eq!(particles[0].position, Vec3::new(0.0, 0.5, 0.0));
+    }
+
+    #[test]
+    fn topology_validation_rejects_unpinned_and_degenerate_islands() {
+        let free = vec![
+            GarmentParticle {
+                position: Vec3::ZERO,
+                prev_position: Vec3::ZERO,
+                inv_mass: 1.0,
+                radius: 0.01,
+            },
+            GarmentParticle {
+                position: Vec3::NEG_Y,
+                prev_position: Vec3::NEG_Y,
+                inv_mass: 1.0,
+                radius: 0.01,
+            },
+        ];
+        let edge = DistanceConstraint {
+            a: 0,
+            b: 1,
+            rest_length: 0.2,
+            compliance: 0.0,
+        };
+        assert_eq!(
+            validate_garment_topology(&free, std::slice::from_ref(&edge)),
+            Err(GarmentTopologyError::NoPinnedAnchor)
+        );
+        let mut pinned = free;
+        pinned[0].inv_mass = 0.0;
+        assert!(validate_garment_topology(&pinned, &[edge]).is_ok());
+        let bad = DistanceConstraint {
+            a: 0,
+            b: 0,
+            rest_length: 0.2,
+            compliance: 0.0,
+        };
+        assert_eq!(
+            validate_garment_topology(&pinned, &[bad]),
+            Err(GarmentTopologyError::SelfConstraint { index: 0 })
+        );
+    }
+
+    #[test]
+    fn xpbd_beats_unconstrained_baseline_on_p95_penetration_and_above_5mm_gate() {
+        let build = || {
+            let particles = vec![
+                GarmentParticle {
+                    position: Vec3::new(0.0, 0.5, 0.0),
+                    prev_position: Vec3::new(0.0, 0.5, 0.0),
+                    inv_mass: 0.0,
+                    radius: 0.01,
+                },
+                GarmentParticle {
+                    position: Vec3::new(0.0, 0.3, 0.0),
+                    prev_position: Vec3::new(0.0, 0.3, 0.0),
+                    inv_mass: 1.0,
+                    radius: 0.01,
+                },
+                GarmentParticle {
+                    position: Vec3::new(0.0, 0.1, 0.0),
+                    prev_position: Vec3::new(0.0, 0.1, 0.0),
+                    inv_mass: 1.0,
+                    radius: 0.01,
+                },
+            ];
+            let constraints = vec![
+                DistanceConstraint {
+                    a: 0,
+                    b: 1,
+                    rest_length: 0.2,
+                    compliance: 1.0e-5,
+                },
+                DistanceConstraint {
+                    a: 1,
+                    b: 2,
+                    rest_length: 0.2,
+                    compliance: 1.0e-5,
+                },
+            ];
+            (particles, constraints)
+        };
+        let thigh = ColliderCapsule {
+            actor: ActorId("a".into()),
+            node: "thigh".into(),
+            group: Some("body".into()),
+            start: Vec3::new(0.0, 0.05, -0.02),
+            end: Vec3::new(0.0, 0.35, -0.02),
+            radius: 0.06,
+            allowed_overlap: false,
+        };
+        let (mut base_p, base_c) = build();
+        let (mut xpbd_p, xpbd_c) = build();
+        let mut base_pens = Vec::new();
+        let mut xpbd_pens = Vec::new();
+        let mut base_over5 = 0u32;
+        let mut xpbd_over5 = 0u32;
+
+        for _ in 0..60 {
+            step_garment_xpbd(
+                &mut base_p,
+                &base_c,
+                &[],
+                Vec3::new(0.0, -9.81, 0.0),
+                1.0 / 60.0,
+                4,
+            );
+            let mut max_base = 0.0f32;
+            for p in &base_p {
+                let d = closest_segment_distance(p.position, p.position, thigh.start, thigh.end);
+                max_base = max_base.max((p.radius + thigh.radius - d).max(0.0));
+            }
+            if max_base > 0.005 {
+                base_over5 += 1;
+            }
+            base_pens.push(max_base);
+
+            let m = step_garment_xpbd(
+                &mut xpbd_p,
+                &xpbd_c,
+                std::slice::from_ref(&thigh),
+                Vec3::new(0.0, -9.81, 0.0),
+                1.0 / 60.0,
+                4,
+            );
+            if m.max_penetration_m > 0.005 {
+                xpbd_over5 += 1;
+            }
+            xpbd_pens.push(m.max_penetration_m);
+        }
+        base_pens.sort_by(|a, b| a.total_cmp(b));
+        xpbd_pens.sort_by(|a, b| a.total_cmp(b));
+        let base_p95 = base_pens[56];
+        let xpbd_p95 = xpbd_pens[56];
+        assert!(base_p95 > 0.02);
+        assert!(xpbd_p95 <= base_p95 * 0.5, "p95 {xpbd_p95} vs {base_p95}");
+        assert!(
+            xpbd_over5 * 2 <= base_over5,
+            "over5 {xpbd_over5} vs {base_over5}"
+        );
     }
 }
