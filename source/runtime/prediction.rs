@@ -5,8 +5,10 @@
 //! discontinuity event discards speculative entries without disturbing
 //! committed state or leaking future data.
 
-use companion_physics::{ActorId, ValidationReport};
+use companion_physics::{ActorId, ColliderCapsule, ValidationReport, validate_scene};
 use std::collections::VecDeque;
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::thread::{self, JoinHandle};
 
 pub(crate) const MIN_LOOKAHEAD_SECONDS: f32 = 0.15;
 pub(crate) const MAX_LOOKAHEAD_SECONDS: f32 = 0.30;
@@ -150,11 +152,71 @@ impl BoundedPredictionCache {
     }
 }
 
+#[derive(Debug)]
+pub(crate) struct PredictionJob {
+    pub(crate) key: PredictionKey,
+    pub(crate) capsules: Vec<ColliderCapsule>,
+}
+
+/// Non-blocking single-thread prediction worker backed by a bounded queue.
+/// Never blocks the render thread; stale generations are filtered at completion.
+pub(crate) struct PredictionWorker {
+    tx: SyncSender<PredictionJob>,
+    rx: Receiver<PredictionFrame>,
+    _handle: JoinHandle<()>,
+}
+
+impl PredictionWorker {
+    pub(crate) fn spawn(queue_depth: usize) -> Self {
+        let cap = queue_depth.clamp(1, 32);
+        let (job_tx, job_rx) = mpsc::sync_channel::<PredictionJob>(cap);
+        let (res_tx, res_rx) = mpsc::sync_channel::<PredictionFrame>(cap);
+        let handle = thread::Builder::new()
+            .name("dc-physics-predict".into())
+            .spawn(move || {
+                while let Ok(job) = job_rx.recv() {
+                    let report = validate_scene(&job.capsules);
+                    let payload_bytes = report.contacts.len()
+                        * std::mem::size_of::<companion_physics::ContactReport>();
+                    let _ = res_tx.send(PredictionFrame {
+                        key: job.key,
+                        payload_bytes,
+                        validation: report,
+                    });
+                }
+            })
+            .expect("spawn prediction worker thread");
+        Self {
+            tx: job_tx,
+            rx: res_rx,
+            _handle: handle,
+        }
+    }
+
+    /// Submits a speculative job without blocking; returns false when the queue is full.
+    pub(crate) fn try_submit(&self, job: PredictionJob) -> bool {
+        match self.tx.try_send(job) {
+            Ok(()) => true,
+            Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => false,
+        }
+    }
+
+    /// Drains completed speculative frames into `cache`, discarding stale generations.
+    pub(crate) fn drain_into(&self, cache: &mut BoundedPredictionCache) -> usize {
+        let mut accepted = 0usize;
+        while let Ok(frame) = self.rx.try_recv() {
+            if cache.push(frame) {
+                accepted += 1;
+            }
+        }
+        accepted
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use bevy::math::Vec3;
-    use companion_physics::{ColliderCapsule, validate_scene};
 
     const GEN1: PredictionGeneration = PredictionGeneration {
         asset_generation: 1,
@@ -221,5 +283,38 @@ mod tests {
         assert_eq!(cache.sync_generation(GEN2), 1);
         assert_eq!(cache.stats().buffered_frames, 0);
         assert_eq!(cache.stats().bytes_used, 0);
+    }
+
+    #[test]
+    fn prediction_worker_runs_off_thread_and_filters_stale_generations() {
+        let worker = PredictionWorker::spawn(4);
+        let mut cache = BoundedPredictionCache::new(0.20, MAX_CACHE_BYTES, GEN1);
+        assert!(worker.try_submit(PredictionJob {
+            key: PredictionKey {
+                actor_id: ActorId("actor-1".into()),
+                tick: 1,
+                generation: GEN1,
+            },
+            capsules: vec![],
+        }));
+        assert!(worker.try_submit(PredictionJob {
+            key: PredictionKey {
+                actor_id: ActorId("actor-1".into()),
+                tick: 2,
+                generation: GEN2,
+            },
+            capsules: vec![],
+        }));
+        // Wait briefly for the worker thread to finish both trivial jobs.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while cache.stats().buffered_frames == 0 && std::time::Instant::now() < deadline {
+            worker.drain_into(&mut cache);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // Drain any remaining result too.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        worker.drain_into(&mut cache);
+        assert_eq!(cache.stats().buffered_frames, 1);
+        assert!(cache.stats().generation_discards >= 1);
     }
 }

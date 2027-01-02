@@ -3,7 +3,8 @@
 use bevy::math::Vec3;
 use std::collections::{HashMap, HashSet};
 
-pub(super) struct Collider {
+#[derive(Clone)]
+pub(crate) struct Collider {
     pub node: String,
     pub group: Option<String>,
     pub start: Vec3,

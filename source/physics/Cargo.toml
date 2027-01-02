@@ -8,8 +8,14 @@ publish = false
 [lib]
 path = "lib.rs"
 
+[features]
+default = []
+# Feature-gated Rapier3D rigid solver pilot (Apache-2.0). Never enabled by default.
+rapier-pilot = ["dep:rapier3d"]
+
 [dependencies]
 glam = { version = "0.33", features = ["serde"] }
+rapier3d = { version = "0.36", optional = true }
 serde = { version = "1", features = ["derive"] }
 
 [lints.rust]

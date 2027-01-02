@@ -442,6 +442,8 @@ pub(crate) struct Playback {
     selected_skeleton: Vec<(Vec3, Vec3)>,
     bone_labels: Vec<(Vec3, String)>,
     spring_tails: HashMap<(String, String), SpringTail>,
+    physics_clock: companion_physics::FixedStepClock,
+    pub(crate) foreign_colliders: Vec<collision::Collider>,
     legs: Vec<LegDebug>,
     pub(crate) seconds: f32,
     last: f32,
@@ -478,6 +480,46 @@ impl Playback {
 
     pub(crate) fn rig_ready(&self) -> bool {
         self.rig.is_some()
+    }
+
+    /// A6.1: extracts kinematic torso/head/limb capsules for cross-actor secondary collision.
+    pub(crate) fn extract_kinematic_colliders(
+        &self,
+        world: &World,
+        actor_tag: u64,
+    ) -> Vec<collision::Collider> {
+        let Some(rig) = &self.rig else {
+            return Vec::new();
+        };
+        let mut out = Vec::with_capacity(10);
+        for (a, b, factor) in [
+            (Bone::Hips, Bone::Spine, 0.32),
+            (Bone::Spine, Bone::Chest, 0.38),
+            (Bone::Chest, Bone::Neck, 0.36),
+            (Bone::Neck, Bone::Head, 0.42),
+            (Bone::LeftUpperLeg, Bone::LeftLowerLeg, 0.20),
+            (Bone::RightUpperLeg, Bone::RightLowerLeg, 0.20),
+            (Bone::LeftLowerLeg, Bone::LeftFoot, 0.14),
+            (Bone::RightLowerLeg, Bone::RightFoot, 0.14),
+            (Bone::LeftUpperArm, Bone::LeftLowerArm, 0.14),
+            (Bone::RightUpperArm, Bone::RightLowerArm, 0.14),
+        ] {
+            if let (Some(start), Some(end)) = (rig.joints.get(&a), rig.joints.get(&b)) {
+                let p = position(world, start.entity);
+                let q = position(world, end.entity);
+                if p.distance_squared(q) <= 1.0e-8 {
+                    continue;
+                }
+                out.push(collision::Collider {
+                    node: format!("foreign:{actor_tag}:{a:?}"),
+                    group: Some("foreign".into()),
+                    start: p,
+                    end: q,
+                    radius: (p.distance(q) * factor).clamp(0.015, 0.18),
+                });
+            }
+        }
+        out
     }
 
     #[cfg(target_os = "linux")]
@@ -665,6 +707,8 @@ impl Playback {
             selected_skeleton: Vec::new(),
             bone_labels: Vec::new(),
             spring_tails: HashMap::new(),
+            physics_clock: companion_physics::FixedStepClock::default(),
+            foreign_colliders: Vec::new(),
             legs: Vec::new(),
             seconds: 0.0,
             last: 0.0,
@@ -1172,6 +1216,24 @@ pub(crate) fn animate_playback(
         }
         playback.unmatched_morphs = unmatched;
     }
+    let raw_delta = f64::from(playback.seconds - playback.last);
+    if playback.emote_hold {
+        playback
+            .physics_clock
+            .apply_event(companion_physics::StepEvent::Pause);
+    } else if playback.physics_clock.is_paused() {
+        playback
+            .physics_clock
+            .apply_event(companion_physics::StepEvent::Resume);
+    }
+    let mut reset_spring_velocity = false;
+    if raw_delta < 0.0 && !playback.emote_hold {
+        let sought = playback
+            .physics_clock
+            .apply_event(companion_physics::StepEvent::Seek);
+        reset_spring_velocity = sought.reset_velocity;
+    }
+    let physics_step = playback.physics_clock.advance(raw_delta.max(0.0));
     let dt = if playback.emote_hold {
         0.0
     } else {
@@ -1222,11 +1284,17 @@ pub(crate) fn animate_playback(
         motion_owners,
         collision_filter,
         spring_tails,
+        foreign_colliders,
         seat_height,
         dance_root_offset,
         automatic_edges,
         ..
     } = &mut *playback;
+    if reset_spring_velocity {
+        for tail in spring_tails.values_mut() {
+            tail.previous = tail.current;
+        }
+    }
     let rig = rig.as_mut().expect("initialized rig");
     // Start each frame from the imported base pose. This prevents an
     // untracked bone's simulated rotation from accumulating as its rest pose.
@@ -1363,10 +1431,13 @@ pub(crate) fn animate_playback(
         motion_owners,
         collision_filter.as_ref(),
         spring_tails,
-        dt,
+        physics_step.ticks,
+        physics_step.fixed_dt,
+        foreign_colliders,
         authored,
         if auto_secondary { automatic_edges } else { &[] },
     );
+    foreign_colliders.clear();
     if authored {
         evaluate_append_constraints(world, scope_root, true);
         playback.legs.clear();
@@ -1757,7 +1828,9 @@ fn apply_secondary_motion(
     motion_owners: &std::collections::BTreeMap<String, String>,
     collision_filter: Option<&crate::management::CollisionFilter>,
     tails: &mut HashMap<(String, String), SpringTail>,
-    dt: f32,
+    step_count: u32,
+    fixed_dt: f32,
+    foreign_colliders: &[collision::Collider],
     preserve_humanoid: bool,
     automatic_edges: &[secondary_auto::Edge],
 ) {
@@ -2024,8 +2097,10 @@ fn apply_secondary_motion(
             radius: (tail.length * 0.08).clamp(0.005, 0.05),
         });
     }
+    // A6.1: append foreign actor kinematic capsules without altering primary choreography.
+    colliders.extend_from_slice(foreign_colliders);
     let collision_index = collision::CollisionIndex::new(colliders, rig.hips_height * 0.25);
-    let dt = dt.clamp(0.0, 0.05);
+    let dt = fixed_dt.clamp(0.0, 0.05);
     let mut configs: Vec<_> = configs.into_iter().collect();
     configs.sort_by_key(|(node_id, (group_id, _))| {
         let mut depth = 0_u32;
@@ -2071,7 +2146,7 @@ fn apply_secondary_motion(
         let translation = origin - state.origin;
         state.previous += translation;
         state.current += translation;
-        if group_id.starts_with("auto.") && dt > 0.0 {
+        if group_id.starts_with("auto.") && step_count > 0 && dt > 0.0 {
             state.current -= (translation * 0.18).clamp_length_max(length * 0.20);
         }
         if (length - state.length).abs() > state.length.max(1.0e-4) * 0.25 {
@@ -2081,7 +2156,7 @@ fn apply_secondary_motion(
         state.origin = origin;
         state.length = length;
 
-        if dt > 0.0 {
+        for _ in 0..step_count {
             let inertia = (state.current - state.previous) * (1.0 - config.damping);
             let gravity = config.gravity_direction.normalize_or_zero()
                 * (9.81 * config.gravity_power.clamp(0.0, 30.0) * dt * dt);
@@ -2103,17 +2178,20 @@ fn apply_secondary_motion(
                         if collider.node == node_id {
                             continue;
                         }
-                        if let Some(other) = rig.nodes.get(&collider.node)
-                            && neighbors.contains(&(bone.entity, other.entity))
-                        {
-                            continue;
-                        }
-                        if let Some(rules) = &collision_rules {
-                            if !rules.collides(&node_id, &collider.node) {
+                        let is_foreign = collider.node.starts_with("foreign:");
+                        if !is_foreign {
+                            if let Some(other) = rig.nodes.get(&collider.node)
+                                && neighbors.contains(&(bone.entity, other.entity))
+                            {
                                 continue;
                             }
-                        } else if collider.group.as_deref() == Some(group_id.as_str()) {
-                            continue;
+                            if let Some(rules) = &collision_rules {
+                                if !rules.collides(&node_id, &collider.node) {
+                                    continue;
+                                }
+                            } else if collider.group.as_deref() == Some(group_id.as_str()) {
+                                continue;
+                            }
                         }
                         let radius = collider.radius * config.collision_scale + own_radius;
                         if let Some(corrected) =
@@ -2330,7 +2408,9 @@ mod tests {
                 &Default::default(),
                 None,
                 &mut tails,
+                1,
                 1.0 / 60.0,
+                &[],
                 false,
                 &[],
             );
@@ -2418,7 +2498,9 @@ mod tests {
             &Default::default(),
             None,
             &mut tails,
+            1,
             1.0 / 60.0,
+            &[],
             false,
             &[],
         );
@@ -2432,7 +2514,9 @@ mod tests {
             &Default::default(),
             None,
             &mut tails,
+            1,
             1.0 / 60.0,
+            &[],
             false,
             &[],
         );
@@ -2518,7 +2602,9 @@ mod tests {
             &Default::default(),
             None,
             &mut tails,
+            1,
             1.0 / 60.0,
+            &[],
             false,
             &[],
         );
@@ -2542,7 +2628,9 @@ mod tests {
             &Default::default(),
             None,
             &mut tails,
+            1,
             1.0 / 60.0,
+            &[],
             false,
             &[],
         );

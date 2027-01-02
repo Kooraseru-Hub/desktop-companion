@@ -192,4 +192,45 @@ mod tests {
         assert_eq!(a.current_tail, b.current_tail);
         assert!((a.current_tail.length() - 0.3).abs() < 1.0e-5);
     }
+
+    #[test]
+    fn spring_trajectory_matches_across_30_60_144_hz_and_stall() {
+        use crate::clock::FixedStepClock;
+
+        let input = SpringNodeInput {
+            root: Vec3::ZERO,
+            rest_tail: Vec3::new(0.0, -0.3, 0.0),
+            length: 0.3,
+        };
+        let params = SpringParams::default();
+        let run_rate = |frame_dts: &[f64]| -> (u64, Vec3) {
+            let mut clock = FixedStepClock::default();
+            let mut state = SpringChainState::at_rest(Vec3::new(0.15, -0.26, 0.0));
+            for &dt in frame_dts {
+                let outcome = clock.advance(dt);
+                for _ in 0..outcome.ticks {
+                    step_spring_tail(&mut state, input, params, outcome.fixed_dt, &[]);
+                }
+            }
+            (clock.tick_index(), state.current_tail)
+        };
+        let hz30: Vec<f64> = vec![1.0 / 30.0; 30];
+        let hz60: Vec<f64> = vec![1.0 / 60.0; 60];
+        let hz144: Vec<f64> = vec![1.0 / 144.0; 144];
+        let (t30, p30) = run_rate(&hz30);
+        let (t60, p60) = run_rate(&hz60);
+        let (t144, p144) = run_rate(&hz144);
+        assert_eq!(t30, 60);
+        assert_eq!(t60, 60);
+        assert_eq!(t144, 60);
+        assert!((p30 - p60).length() < 1.0e-5);
+        assert!((p144 - p60).length() < 1.0e-5);
+
+        // Verify a 100 ms stall stays bounded and matches the same 6-tick step count.
+        let (ts, ps) = run_rate(&[0.1]);
+        assert_eq!(ts, 6);
+        let (tref, pref) = run_rate(&[1.0 / 60.0; 6]);
+        assert_eq!(tref, 6);
+        assert!((ps - pref).length() < 1.0e-5);
+    }
 }

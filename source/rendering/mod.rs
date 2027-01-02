@@ -6,6 +6,7 @@ pub(crate) mod attachment;
 mod hit_mask;
 mod native_cache;
 pub(crate) mod native_model;
+pub(crate) mod physics_validation;
 pub(crate) mod skin;
 
 use crate::app::model::Model;
@@ -2274,11 +2275,30 @@ fn animate_world_actors(world: &mut bevy::prelude::World) {
         .query_filtered::<Entity, With<WorldActorRoot>>()
         .iter(world)
         .collect();
+    // A6.1: snapshot sibling actors' kinematic capsules for secondary-only foreign contacts.
+    let mut actor_colliders = Vec::with_capacity(roots.len());
+    if roots.len() > 1 {
+        for &root in &roots {
+            let capsules = world
+                .get::<ActorPlayback>(root)
+                .map(|p| p.extract_kinematic_colliders(world, root.to_bits()))
+                .unwrap_or_default();
+            actor_colliders.push((root, capsules));
+        }
+    }
     for root in roots {
         let static_model = world.get::<StaticWorldActor>(root).is_some();
         let Some(mut playback) = world.entity_mut(root).take::<ActorPlayback>() else {
             continue;
         };
+        if actor_colliders.len() > 1 {
+            playback.foreign_colliders.clear();
+            for (other, capsules) in &actor_colliders {
+                if *other != root {
+                    playback.foreign_colliders.extend_from_slice(capsules);
+                }
+            }
+        }
         let mut look = world.entity_mut(root).take::<ActorLook>();
         if let Some(look) = look.as_mut() {
             crate::app::animation::animate_character(world, &mut playback, &mut look.0, Some(root));

@@ -4,13 +4,19 @@
 //! invariants, swept contacts and read-only validation can run in isolation.
 
 pub mod clock;
+pub mod garment;
 pub mod graph;
 pub mod rigid;
+#[cfg(feature = "rapier-pilot")]
+pub mod rigid_rapier;
 pub mod scene;
 pub mod springs;
 pub mod validation;
 
 pub use clock::{FixedStepClock, StepEvent, StepOutcome};
+pub use garment::{
+    DistanceConstraint, GarmentMetrics, GarmentParticle, GarmentPilotPolicy, step_garment_xpbd,
+};
 pub use graph::{
     GraphBodyInput, GraphBodyMode, GraphDiagnostic, GraphJointInput, IslandId, PhysicsIsland,
     PhysicsModelGraph,
